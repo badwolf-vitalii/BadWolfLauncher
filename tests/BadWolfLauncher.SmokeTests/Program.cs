@@ -115,7 +115,10 @@ static void CheckWindowsStartup(string executable)
         startup.RestoreRegistration(null);
         Check(startup.ReadRegistration() is null, "Absent startup registration can be restored");
         var missingExecutable = new WindowsStartup(testKey, () => executable + ".missing");
-        Throws<InvalidOperationException>(() => missingExecutable.SetEnabled(true));
+        var rejected = false;
+        try { missingExecutable.SetEnabled(true); }
+        catch (InvalidOperationException) { rejected = true; }
+        Check(rejected, "Missing executable cannot be registered for startup");
         Check(missingExecutable.ReadRegistration() is null, "Failed startup enable leaves registration unchanged");
     }
     finally
