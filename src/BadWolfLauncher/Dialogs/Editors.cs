@@ -341,6 +341,13 @@ internal sealed class SettingsEditor : EditorWindow
         var key = new ComboBox { ItemsSource = keys, SelectedItem = keys.First(x => x.Equals(settings.Hotkey.Key, StringComparison.OrdinalIgnoreCase)) };
         AddField("Global hotkey key", key);
 
+        var modifierHotkey = new CheckBox
+        {
+            Content = "Also open with Ctrl+Alt+Win",
+            IsChecked = settings.EnableModifierHotkey
+        };
+        AddField("Additional global shortcut", modifierHotkey);
+
         Fields.Children.Add(new TextBlock
         {
             Text = "External applications — leave blank for automatic detection.",
@@ -375,6 +382,7 @@ internal sealed class SettingsEditor : EditorWindow
             var updated = new LauncherSettings
             {
                 Hotkey = hotkey,
+                EnableModifierHotkey = modifierHotkey.IsChecked == true,
                 StartWithWindows = startWithWindows.IsChecked == true
             };
             foreach (var (mode, box) in paths)

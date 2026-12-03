@@ -57,17 +57,23 @@ try
     var settingsPath = Path.Combine(root, "settings.json");
     var settingsStore = new SettingsStore(settingsPath);
     Check(settingsStore.Load().Hotkey.Key == "Space", "Default hotkey");
+    Check(settingsStore.Load().EnableModifierHotkey, "Ctrl+Alt+Win enabled by default");
     Check(settingsStore.Load().StartWithWindows, "Automatic startup enabled by default");
     File.WriteAllText(settingsPath, "{}");
     Check(settingsStore.Load().StartWithWindows, "Existing settings default to startup enabled");
+    Check(settingsStore.Load().EnableModifierHotkey, "Existing settings enable the additional modifier hotkey");
     var settings = new LauncherSettings { StartWithWindows = false, Hotkey = new() { Key = "F8", Alt = false, Shift = true } };
     settings.ProgramPaths[LaunchMode.Firefox] = exe;
     settingsStore.Save(settings);
     Check(settingsStore.Load().Hotkey == settings.Hotkey &&
         settingsStore.Load().ProgramPaths[LaunchMode.Firefox] == exe, "Settings persistence");
     Check(!settingsStore.Load().StartWithWindows, "Disabled startup survives settings reload");
-    settingsStore.Save(settings with { StartWithWindows = true });
+    settingsStore.Save(settings with { StartWithWindows = true, EnableModifierHotkey = false });
     Check(settingsStore.Load().StartWithWindows, "Re-enabled startup survives settings reload");
+    Check(!settingsStore.Load().EnableModifierHotkey, "Disabled modifier hotkey survives settings reload");
+    settingsStore.Save(settings with { EnableModifierHotkey = true });
+    Check(settingsStore.Load().EnableModifierHotkey && settingsStore.Load().Hotkey == settings.Hotkey,
+          "Additional hotkey can be enabled without changing the configured shortcut");
 
     if (OperatingSystem.IsWindows())
         CheckWindowsStartup(exe);

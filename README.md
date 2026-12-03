@@ -9,7 +9,7 @@ It is designed to run in the background in the Windows system tray and to be acc
 ## General behavior
 
 - Enable startup with Windows by default, with an option to disable or re-enable it in Settings. Launch directly into the system tray without showing the main window.
-- Open the main window in full-screen mode using the system tray icon or a configurable global keyboard shortcut.
+- Open the main window in full-screen mode using the system tray icon, the configurable global keyboard shortcut, or Ctrl+Alt+Win (enabled by default).
 - Press `Esc` in the main window to hide it and return to the system tray without terminating the application.
 - Hide the main window after Windows accepts a launch request; keep it visible when a launch fails or an elevation request is cancelled.
 - Open full-screen on the monitor containing the mouse pointer. Only one launcher instance runs per Windows session.
@@ -136,7 +136,7 @@ Application shortcuts support installed and portable programs, as well as existi
 
 ## Settings and persistence
 
-- Configurable global keyboard shortcut for opening the main window.
+- Configurable global keyboard shortcut for opening the main window, plus an independently enabled Ctrl+Alt+Win modifier chord.
 - A persistent **Start BadWolfLauncher automatically with Windows** setting, enabled by default. Saving the setting adds or removes only the launcher's current-user registry Run value; no administrator privileges or application restart are required.
 - Configurable executable paths for external applications, such as Total Commander, Notepad++, Firefox, and Visual Studio, when automatic detection is unavailable.
 - Local persistence of shortcuts, descriptions, groups, and application settings.
@@ -163,7 +163,7 @@ Application shortcuts support installed and portable programs, as well as existi
 | Shortcut and group storage | SQLite |
 | Application settings | JSON |
 | System tray | Windows NotifyIcon |
-| Global keyboard shortcut | Win32 RegisterHotKey |
+| Global keyboard shortcut | Win32 RegisterHotKey; modifier-only chord observed with GetAsyncKeyState |
 | Windows startup | Current-user registry Run entry |
 | Administrator-mode launching | Windows Shell / UAC |
 
@@ -178,7 +178,7 @@ dotnet build BadWolfLauncher.sln -c Release
 dotnet run --project src/BadWolfLauncher -c Release
 ```
 
-By default, the first run registers the executable for current-user Windows startup. Use Settings to disable or re-enable automatic startup. Open the tray icon or press **Ctrl+Alt+Space** to show the launcher. Change the hotkey and external application paths in Settings. Exit using the tray menu.
+By default, the first run registers the executable for current-user Windows startup. Use Settings to disable or re-enable automatic startup. Open the tray icon or press **Ctrl+Alt+Space** (the configurable default) or **Ctrl+Alt+Win** to show the launcher. The latter is enabled by default, including for existing settings files, and can be disabled independently in Settings. It opens once per press when Ctrl, Alt and either Windows key are held without Shift; release at least one of the three modifiers before activating again. The launcher observes only modifier key states on the normal interactive desktop; it does not intercept other keys or suppress Windows shortcuts. Very brief presses may be missed, and Windows or another program may retain focus for its own shortcuts. Change the hotkey and external application paths in Settings. Exit using the tray menu.
 
 Data is stored locally in `%LOCALAPPDATA%\BadWolfLauncher\shortcuts.db` and `settings.json`. Back up both files while the launcher is closed. Before uninstalling, disable startup in Settings and exit the launcher. If the launcher is unavailable, remove the `BadWolfLauncher` value from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` before uninstalling or deleting the executable.
 
@@ -198,7 +198,7 @@ The current interface uses a light WPF palette with explicit foreground/backgrou
 ## Windows acceptance checklist
 
 - [ ] Startup registration and hidden launch after signing in. Disable startup in Settings, restart the launcher and verify that it remains disabled; re-enable startup and confirm the registry registration is restored.
-- [ ] Tray show/hide/exit, single-instance protection and configurable global hotkeys (including conflicts).
+- [ ] Tray show/hide/exit, single-instance protection and configurable global hotkeys (including conflicts). Verify Ctrl+Alt+Win with either Windows key, in different press orders, while held, after release, and after disabling/re-enabling it; ensure the existing hotkey remains usable.
 - [ ] Full-screen display on monitors with different DPI settings; ESC hides the window.
 - [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. F3 focuses and selects the name filter. Name filters, shortcut CRUD, descriptions and groups survive restart.
 - [ ] Single clicks select; double clicks launch once; clicking two different rows does not launch.

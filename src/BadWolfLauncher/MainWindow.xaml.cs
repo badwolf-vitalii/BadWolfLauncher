@@ -24,6 +24,7 @@ public partial class MainWindow : Window, IDisposable
     private readonly LaunchPlanner _planner;
     private readonly WindowsStartup _startup = new();
     private GlobalHotkey? _hotkey;
+    private ModifierHotkey? _modifierHotkey;
     private Forms.NotifyIcon? _tray;
     private Forms.ContextMenuStrip? _menu;
     private const string DragFormat = "BadWolfLauncher.TreeItem";
@@ -52,6 +53,8 @@ public partial class MainWindow : Window, IDisposable
         var handle = new WindowInteropHelper(this).EnsureHandle();
         var source = HwndSource.FromHwnd(handle) ?? throw new InvalidOperationException("The launcher window could not be initialized.");
         _hotkey = new GlobalHotkey(source, () => Dispatcher.BeginInvoke(new Action(ShowLauncher)));
+        _modifierHotkey = new ModifierHotkey(Dispatcher, ShowLauncher);
+        _modifierHotkey.SetEnabled(_model.Settings.EnableModifierHotkey);
 
         _menu = new Forms.ContextMenuStrip();
         _menu.Items.Add("Open BadWolfLauncher", null, (_, _) => Dispatcher.BeginInvoke(new Action(ShowLauncher)));
@@ -499,6 +502,7 @@ public partial class MainWindow : Window, IDisposable
             _startup.SetEnabled(settings.StartWithWindows);
             startupApplied = true;
             _model.SaveSettings(settings);
+            _modifierHotkey?.SetEnabled(settings.EnableModifierHotkey);
         }
         catch (Exception saveError)
         {
@@ -546,6 +550,7 @@ public partial class MainWindow : Window, IDisposable
         _disposed = true;
         _model.Error -= ShowError;
         _model.PropertyChanged -= Model_PropertyChanged;
+        _modifierHotkey?.Dispose();
         _hotkey?.Dispose();
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
         _menu?.Dispose();

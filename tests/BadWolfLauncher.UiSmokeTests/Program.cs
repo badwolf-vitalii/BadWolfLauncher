@@ -297,6 +297,29 @@ internal static class Program
             Check(converter.Convert(iconEntry with { Target = Path.Combine(root, "Missing shortcut.lnk") },
                   typeof(ImageSource), null!, CultureInfo.InvariantCulture) is ImageSource,
                   "Missing shortcut has a fallback icon");
+            var chord = new ModifierChord();
+            Check(!chord.Update(false, false), "Partial modifier chord does not activate");
+            Check(chord.Update(true, false), "Ctrl+Alt+Win activates when all three modifiers are down");
+            Check(!chord.Update(true, false), "Holding modifier chord does not repeat");
+            Check(!chord.Update(false, false) && chord.Update(true, false), "Releasing a modifier rearms the chord");
+            chord.Reset(false);
+            Check(!chord.Update(true, true) && !chord.Update(true, false),
+                  "Shift prevents activation and releasing Shift alone does not retrigger");
+            Check(!chord.Update(false, false) && chord.Update(true, false), "New chord works after releasing an activation modifier");
+            chord.Reset(true);
+            Check(!chord.Update(true, false), "Enabling while chord is already held does not activate");
+            using (var modifierMonitor = new ModifierHotkey(Dispatcher.CurrentDispatcher, () => { }))
+            {
+                modifierMonitor.SetEnabled(true);
+                modifierMonitor.SetEnabled(false);
+            }
+            Check(true, "Modifier hotkey monitor supports enabling, disabling and disposal");
+
+            var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false }, _ => { });
+            Check(LogicalDescendants(settingsEditor).OfType<CheckBox>().Any(x =>
+                Equals(x.Content, "Also open with Ctrl+Alt+Win") && x.IsChecked == false),
+                "Settings editor exposes the additional modifier hotkey toggle");
+            settingsEditor.Close();
             Console.WriteLine("All BadWolfLauncher WPF smoke tests passed.");
         }
         finally { Directory.Delete(root, true); }
