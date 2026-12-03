@@ -8,6 +8,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\BadWolfLauncher.ico</ApplicationIcon>
     <!-- WPF owns the process and sets DPI awareness in its manifest;
          WinForms is used only for the tray icon. -->
     <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>
@@ -16,6 +17,8 @@
     <RootNamespace>BadWolfLauncher</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Assets\BadWolfLauncher.ico" />
+    <Resource Include="Assets\BadWolfLauncher.png" />
     <ProjectReference Include="../BadWolfLauncher.Core/BadWolfLauncher.Core.csproj" />
     <InternalsVisibleTo Include="BadWolfLauncher.UiSmokeTests" />
   </ItemGroup>

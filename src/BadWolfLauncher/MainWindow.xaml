@@ -5,6 +5,7 @@
         xmlns:local="clr-namespace:BadWolfLauncher"
         xmlns:controls="clr-namespace:BadWolfLauncher.Controls"
         Title="BadWolfLauncher" WindowStyle="None" ResizeMode="NoResize"
+        Icon="/BadWolfLauncher;component/Assets/BadWolfLauncher.ico"
         ShowInTaskbar="False" WindowStartupLocation="Manual" Width="1100" Height="700"
         Style="{StaticResource {x:Type Window}}" PreviewKeyDown="Window_PreviewKeyDown"
         PreviewMouseWheel="Window_PreviewMouseWheel"
@@ -221,14 +222,13 @@
                             <Button Style="{StaticResource CompactButton}" Content="Hide" Click="Hide_Click" ToolTip="Hide launcher (Esc)" AutomationProperties.AcceleratorKey="Esc" Margin="0,0,0,3"/>
                         </WrapPanel>
                         <StackPanel x:Name="HeaderBrand" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border Background="{DynamicResource Accent}" CornerRadius="7" Width="30" Height="30" Margin="0,0,8,0">
-                                <Viewbox Width="20" Height="20">
-                                    <Path Data="M 0,0 L 8,5 L 14,3 L 20,5 L 28,0 L 25,15 L 20,23 L 14,28 L 8,23 L 3,15 Z M 6,10 L 12,13 L 8,15 Z M 22,10 L 16,13 L 20,15 Z M 11,20 L 17,20 L 14,23 Z"
-                                          Fill="White" Stretch="Uniform"/>
-                                </Viewbox>
-                            </Border>
+                            <Image x:Name="HeaderIcon" Width="30" Height="30" Margin="0,0,8,0"
+                                   Source="/BadWolfLauncher;component/Assets/BadWolfLauncher.png"
+                                   RenderOptions.BitmapScalingMode="HighQuality" Stretch="Uniform"/>
                             <TextBlock Text="BadWolfLauncher" FontSize="19" FontWeight="SemiBold"
                                        Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="HeaderVersion" FontSize="12" Margin="9,0,0,0"
+                                       Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Grid>
                 </Border>

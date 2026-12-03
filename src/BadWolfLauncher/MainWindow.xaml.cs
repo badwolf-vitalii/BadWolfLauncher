@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
@@ -32,6 +33,7 @@ public partial class MainWindow : Window, IDisposable
     private GlobalHotkey? _hotkey;
     private ModifierHotkey? _modifierHotkey;
     private Forms.NotifyIcon? _tray;
+    private System.Drawing.Icon? _trayIcon;
     private Forms.ContextMenuStrip? _menu;
     private const string DragFormat = "BadWolfLauncher.TreeItem";
     private TreeRowViewModel? _dragCandidate;
@@ -59,12 +61,33 @@ public partial class MainWindow : Window, IDisposable
         _planner = new LaunchPlanner(new WindowsLauncher(() => _model.Settings));
         ThemeManager.Apply(_model.Settings.Theme);
         InitializeComponent();
+        HeaderVersion.Text = VersionLabel;
         UpdateThemeButton();
         DataContext = model;
         ApplyZoom();
         _model.Error += ShowError;
         _model.PropertyChanged += Model_PropertyChanged;
         IsVisibleChanged += Window_IsVisibleChanged;
+    }
+
+    internal static string VersionLabel
+    {
+        get
+        {
+            var assembly = typeof(MainWindow).Assembly;
+            var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+                .InformationalVersion.Split('+')[0] ?? assembly.GetName().Version!.ToString(3);
+            return "v" + version;
+        }
+    }
+
+    internal static System.Drawing.Icon LoadTrayIcon()
+    {
+        var uri = new Uri("pack://application:,,,/BadWolfLauncher;component/Assets/BadWolfLauncher.ico");
+        using var stream = System.Windows.Application.GetResourceStream(uri)?.Stream
+            ?? throw new InvalidOperationException("The launcher icon resource is unavailable.");
+        using var icon = new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize);
+        return (System.Drawing.Icon)icon.Clone();
     }
 
     internal void InitializeBackground()
@@ -79,10 +102,11 @@ public partial class MainWindow : Window, IDisposable
         _menu.Items.Add("Settings", null, (_, _) => Dispatcher.BeginInvoke(new Action(() => { ShowLauncher(); ShowSettings(); })));
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add("Exit", null, (_, _) => Dispatcher.BeginInvoke(new Action(ExitLauncher)));
+        _trayIcon = LoadTrayIcon();
         _tray = new Forms.NotifyIcon
         {
             Text = "BadWolfLauncher",
-            Icon = System.Drawing.SystemIcons.Application,
+            Icon = _trayIcon,
             ContextMenuStrip = _menu,
             Visible = true
         };
@@ -442,7 +466,7 @@ public partial class MainWindow : Window, IDisposable
     private void HeaderLayout_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (HeaderActions is null || HeaderBrand is null) return;
-        var compact = e.NewSize.Width < 650;
+        var compact = e.NewSize.Width < 720;
         Grid.SetRow(HeaderActions, compact ? 1 : 0);
         Grid.SetColumn(HeaderActions, compact ? 0 : 1);
         Grid.SetColumnSpan(HeaderActions, compact ? 2 : 1);
@@ -1040,6 +1064,7 @@ public partial class MainWindow : Window, IDisposable
         _modifierHotkey?.Dispose();
         _hotkey?.Dispose();
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
+        _trayIcon?.Dispose();
         _menu?.Dispose();
     }
 

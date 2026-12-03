@@ -444,6 +444,7 @@ internal static class Program
                 Check(modifierMonitor.Enabled, "Raw Input can be re-enabled");
             }
 
+            CheckBranding(window);
             CheckShortcutLabels(window);
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
@@ -922,6 +923,46 @@ internal static class Program
         Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
               launched.Count == 4 && launched[^1].FileName == url && !launched[^1].Elevated &&
               !window.IsVisible, "Successful keyboard launch hides the launcher just like a double click");
+    }
+
+    private static void CheckBranding(MainWindow window)
+    {
+        var assembly = typeof(MainWindow).Assembly;
+        var informational = (System.Reflection.AssemblyInformationalVersionAttribute?)Attribute.GetCustomAttribute(
+            assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute));
+        var expectedVersion = "v" + (informational?.InformationalVersion.Split('+')[0]
+            ?? assembly.GetName().Version!.ToString(3));
+        var version = (TextBlock)window.FindName("HeaderVersion");
+        var headerIcon = (Image)window.FindName("HeaderIcon");
+        Check(version.Text == expectedVersion && MainWindow.VersionLabel == expectedVersion &&
+              !version.Text.Contains('+'), "Header displays the assembly version without build metadata");
+        Check(headerIcon.Source is System.Windows.Media.Imaging.BitmapSource bitmap &&
+              bitmap.PixelWidth >= 64 && bitmap.PixelHeight == bitmap.PixelWidth &&
+              window.Icon is System.Windows.Media.Imaging.BitmapSource,
+              "Header and window load the packaged wolf icon");
+
+        var uri = new Uri("pack://application:,,,/BadWolfLauncher;component/Assets/BadWolfLauncher.ico");
+        using var stream = System.Windows.Application.GetResourceStream(uri)?.Stream
+            ?? throw new InvalidOperationException("Missing launcher ICO resource");
+        using var reader = new BinaryReader(stream);
+        Check(reader.ReadUInt16() == 0 && reader.ReadUInt16() == 1, "The packaged resource is an ICO");
+        var count = reader.ReadUInt16();
+        var sizes = new HashSet<int>();
+        for (var i = 0; i < count; i++)
+        {
+            var width = (int)reader.ReadByte();
+            var height = (int)reader.ReadByte();
+            sizes.Add(width == 0 ? 256 : width);
+            Check(width == height, "Each ICO frame is square");
+            reader.ReadBytes(6);
+            var length = reader.ReadUInt32();
+            var offset = reader.ReadUInt32();
+            Check(length > 0 && (long)offset + length <= stream.Length, "ICO frame data is present");
+        }
+        Check(new[] { 16, 24, 32, 48, 64, 128, 256 }.All(sizes.Contains),
+              "ICO contains small tray and high-resolution Explorer sizes");
+        using var trayIcon = MainWindow.LoadTrayIcon();
+        Check(trayIcon.Handle != IntPtr.Zero && trayIcon.Width > 0, "Tray icon loads as a native Windows icon");
     }
 
     private static void CheckShortcutLabels(MainWindow window)

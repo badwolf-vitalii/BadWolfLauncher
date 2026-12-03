@@ -19,6 +19,8 @@ It is designed to run in the background in the Windows system tray and to be acc
 
 ## Main window
 
+The header displays the application version from the assembly's informational version (without build metadata). The executable, window, system tray and header use the same wolf icon; the multi-resolution ICO and editable SVG source are in `src/BadWolfLauncher/Assets`.
+
 The main window contains four tabs. Each tab is accessible by clicking its header or pressing the corresponding Ctrl+number shortcut.
 
 | Key | Tab | Purpose |
@@ -225,6 +227,7 @@ The interface uses custom Light and Dark WPF palettes, indigo navigation and pri
 - [ ] On Applications, Alt+Enter and Alt+double left-click on an application with a Windows Recent list display its documents in most-recent order. Verify keyboard and mouse opening in the correct application, elevation cancellation, successful hide, empty/no-selection behavior, and unchanged normal double-click behavior on other tabs. During a slow lookup, verify the busy indicator animates, repeated gestures do not start extra lookups, and Escape hides the launcher without a delayed dialog. Check both direct executables and classic Start-menu shortcuts. Windows/app-specific custom history is outside this feature.
 
 - [ ] Startup registration and hidden launch after signing in. Disable startup in Settings, restart the launcher and verify that it remains disabled; re-enable startup and confirm the registry registration is restored.
+- [ ] Confirm the header shows the current assembly version and the wolf icon appears in the header, Explorer and Windows system tray at normal and high DPI.
 - [ ] Tray show/hide/exit, single-instance protection and configurable global hotkeys (including conflicts). Verify Ctrl+Alt+Win with either Windows key, in different press/release orders, while held, after release, and after disabling/re-enabling it. The launcher must open only after all three modifiers are released. Verify that Ctrl+Alt+Win+F9, Ctrl+Alt+Win+O, additional Shift, and quick extra-key taps never open the launcher; ensure other shortcuts and the existing configurable hotkey remain usable.
 - [ ] Full-screen display on monitors with different DPI settings; ESC hides the window.
 - [ ] Verify the compact header and toolbar leave room for cards at 100% zoom, and wrap or scroll at high zoom. Test F10, Ctrl+N, Ctrl+Shift+N, Del, Ctrl+C and Ctrl+Left/Right, including disabled actions, delete confirmation and native text editing in the filter. Confirm keyboard combinations appear in tooltips, not next to visible labels.
