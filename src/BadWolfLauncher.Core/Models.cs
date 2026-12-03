@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
 
 namespace BadWolfLauncher.Core;
 
@@ -8,8 +9,27 @@ public enum ShortcutKind { Folders, Files, Websites, Applications }
 
 public enum LaunchMode { Explorer, TotalCommander, Cmd, PowerShell, Default, NotepadPlusPlus, Firefox, VisualStudio }
 
+public static class LaunchModes
+{
+    public static IReadOnlyList<LaunchMode> Available(ShortcutKind kind) => kind switch
+    {
+        ShortcutKind.Folders => new[] { LaunchMode.Explorer, LaunchMode.TotalCommander, LaunchMode.Cmd, LaunchMode.PowerShell },
+        ShortcutKind.Files => new[] { LaunchMode.Default, LaunchMode.NotepadPlusPlus, LaunchMode.Firefox, LaunchMode.VisualStudio },
+        _ => Array.Empty<LaunchMode>()
+    };
+
+    public static LaunchMode DefaultFor(ShortcutKind kind) =>
+        kind == ShortcutKind.Folders ? LaunchMode.Explorer : LaunchMode.Default;
+
+    public static bool IsAllowed(ShortcutKind kind, LaunchMode mode) => Available(kind).Contains(mode);
+}
+
 public sealed record Shortcut(Guid Id, ShortcutKind Kind, string Name, string Description, string Target, Guid? GroupId,
-    int SortOrder = 0);
+    int SortOrder = 0, LaunchMode? PreferredMode = null)
+{
+    [JsonIgnore]
+    public LaunchMode EffectiveMode => PreferredMode ?? LaunchModes.DefaultFor(Kind);
+}
 
 public sealed record ShortcutGroup(Guid Id, ShortcutKind Kind, string Name, bool IsExpanded = true,
     Guid? ParentId = null, int SortOrder = 0);
@@ -192,7 +212,8 @@ public sealed record LauncherState(IReadOnlyList<ShortcutGroup> Groups, IReadOnl
                 string.IsNullOrWhiteSpace(x.Name) || x.SortOrder < 0) ||
             Shortcuts.Any(x => x is null || x.Id == Guid.Empty || !Enum.IsDefined(x.Kind) ||
                 string.IsNullOrWhiteSpace(x.Name) || string.IsNullOrWhiteSpace(x.Target) ||
-                x.Description is null || x.SortOrder < 0) ||
+                x.Description is null || x.SortOrder < 0 ||
+                (x.PreferredMode is LaunchMode mode && !LaunchModes.IsAllowed(x.Kind, mode))) ||
             Groups.Select(x => x.Id).Concat(Shortcuts.Select(x => x.Id)).Distinct().Count() != Groups.Count + Shortcuts.Count)
             throw new InvalidOperationException("The saved groups or shortcuts are invalid.");
 

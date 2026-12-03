@@ -23,7 +23,7 @@ internal sealed class WindowsLauncher(Func<LauncherSettings> settings) : IProgra
         _ => mode.ToString()
     };
 
-    public static bool Launch(LaunchPlan plan)
+    internal static ProcessStartInfo CreateStartInfo(LaunchPlan plan)
     {
         var info = new ProcessStartInfo(plan.FileName)
         {
@@ -33,12 +33,35 @@ internal sealed class WindowsLauncher(Func<LauncherSettings> settings) : IProgra
         };
         if (plan.RawArguments is not null) info.Arguments = plan.RawArguments;
         else foreach (var argument in plan.Arguments) info.ArgumentList.Add(argument);
+        return info;
+    }
+
+    public static bool Launch(LaunchPlan plan)
+    {
+        var info = CreateStartInfo(plan);
         try
         {
             using var process = Process.Start(info);
             return true;
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { return false; }
+        catch (Win32Exception ex)
+        {
+            throw new InvalidOperationException(DescribeLaunchError(plan, ex), ex);
+        }
+    }
+
+    internal static string DescribeLaunchError(LaunchPlan plan, Win32Exception error)
+    {
+        var details = $"Target: {plan.FileName}\n" +
+            $"Requested mode: {(plan.Elevated ? "Administrator (runas)" : "Normal")}\n" +
+            $"Windows error: {error.NativeErrorCode} (0x{error.NativeErrorCode:X})\n\n" + error.Message;
+        return error.NativeErrorCode == 1260
+            ? "Windows blocked this launch through an application control policy. " +
+              "Administrator elevation does not override these policies. " +
+              "Compare the target and launch settings with the original shortcut, check AppLocker/CodeIntegrity logs, " +
+              "and contact your system administrator if the policy blocks this application.\n\n" + details
+            : "Windows could not open the requested target.\n\n" + details;
     }
 
     public string Resolve(LaunchMode mode)

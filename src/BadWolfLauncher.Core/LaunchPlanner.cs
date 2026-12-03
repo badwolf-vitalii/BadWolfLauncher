@@ -30,10 +30,17 @@ public sealed class LaunchPlanner(IProgramResolver programs)
         }
         if (!Path.IsPathFullyQualified(target))
             throw new ArgumentException("Enter an absolute file or folder path.");
-        if (kind == ShortcutKind.Applications &&
-            !string.Equals(Path.GetExtension(target), ".exe", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Select an executable (.exe) file.");
+        if (kind == ShortcutKind.Applications && !IsExecutable(target) && !IsShellShortcut(target))
+            throw new ArgumentException("Select an executable (.exe) or Windows shortcut (.lnk).");
     }
+
+    public static bool IsExecutable(string path) =>
+        string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsShellShortcut(string path) =>
+        string.Equals(Path.GetExtension(path), ".lnk", StringComparison.OrdinalIgnoreCase);
+
+    public LaunchPlan Create(Shortcut entry, bool elevated) => Create(entry, entry.EffectiveMode, elevated);
 
     public LaunchPlan Create(Shortcut entry, LaunchMode mode, bool elevated)
     {
@@ -53,7 +60,12 @@ public sealed class LaunchPlanner(IProgramResolver programs)
         if (!File.Exists(path)) throw new FileNotFoundException($"File not found: {path}", path);
         var directory = Path.GetDirectoryName(path);
         if (entry.Kind == ShortcutKind.Applications)
-            return new(path, Array.Empty<string>(), directory, elevated);
+        {
+            // Let Windows resolve an explicitly selected shortcut's target,
+            // arguments and working directory. Never retry a policy-denied
+            // launch through a different target or mechanism.
+            return new(path, Array.Empty<string>(), IsShellShortcut(path) ? null : directory, elevated);
+        }
 
         return mode switch
         {
