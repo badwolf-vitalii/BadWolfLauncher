@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BadWolfLauncher.Core/BadWolfLauncher.Core.csproj" />
+    <Project Path="src/BadWolfLauncher/BadWolfLauncher.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BadWolfLauncher.SmokeTests/BadWolfLauncher.SmokeTests.csproj" />
+  </Folder>
+</Solution>
