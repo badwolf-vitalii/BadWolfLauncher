@@ -436,27 +436,44 @@ internal static class Program
         var text = new TextBox { Style = (Style)app.FindResource(typeof(TextBox)), Text = "Theme test" };
         var combo = new ComboBoxItem { Style = (Style)app.FindResource(typeof(ComboBoxItem)), Content = "Selected", IsSelected = true };
         var button = new Button { Style = (Style)app.FindResource("PrimaryButton"), Content = "Save" };
+        var panel = new StackPanel();
+        panel.Children.Add(text);
+        panel.Children.Add(combo);
+        panel.Children.Add(button);
+        var host = new Window
+        {
+            Width = 320, Height = 210, Left = -10000, Top = -10000,
+            WindowStyle = WindowStyle.None, ShowActivated = false,
+            ShowInTaskbar = false, Content = panel
+        };
+        host.Show();
+        host.UpdateLayout();
+        PumpBindings();
         var lightBackground = ColorOf(text.Background);
 
-        foreach (var theme in new[] { LauncherTheme.Dark, LauncherTheme.Light })
+        try
         {
-            ThemeManager.Apply(theme);
-            PumpBindings();
-            var bg = ColorOf(text.Background);
-            var fg = ColorOf(text.Foreground);
-            Check((theme == LauncherTheme.Dark) == (bg != lightBackground), "Existing controls update when switching " + theme);
-            Check(Contrast(fg, bg) >= 4.5 && Contrast(ColorOf(text.CaretBrush), bg) >= 4.5, theme + " input and caret contrast");
-            Check(Contrast(fg, Blend(bg, ColorOf(text.SelectionBrush), text.SelectionOpacity)) >= 4.5 &&
-                  Contrast(Blend(fg, ColorOf(text.SelectionBrush), text.SelectionOpacity),
-                      Blend(bg, ColorOf(text.SelectionBrush), text.SelectionOpacity)) >= 4.5, theme + " selection contrast");
-            Check(Contrast(ColorOf(combo.Foreground), ColorOf(combo.Background)) >= 4.5, theme + " dropdown selection contrast");
-            Check(Contrast(ColorOf(button.Foreground), ColorOf(button.Background)) >= 4.5, theme + " primary action contrast");
-            Check(Contrast(ColorOf((Brush)app.FindResource("Muted")), ColorOf((Brush)app.FindResource("GroupSurface"))) >= 4.5,
-                  theme + " secondary text contrast");
-            text.IsEnabled = false;
-            Check(Contrast(ColorOf(text.Foreground), ColorOf(text.Background)) >= 4.5, theme + " disabled input contrast");
-            text.IsEnabled = true;
+            foreach (var theme in new[] { LauncherTheme.Dark, LauncherTheme.Light })
+            {
+                ThemeManager.Apply(theme);
+                PumpBindings();
+                var bg = ColorOf(text.Background);
+                var fg = ColorOf(text.Foreground);
+                Check((theme == LauncherTheme.Dark) == (bg != lightBackground), "Existing controls update when switching " + theme);
+                Check(Contrast(fg, bg) >= 4.5 && Contrast(ColorOf(text.CaretBrush), bg) >= 4.5, theme + " input and caret contrast");
+                Check(Contrast(fg, Blend(bg, ColorOf(text.SelectionBrush), text.SelectionOpacity)) >= 4.5 &&
+                      Contrast(Blend(fg, ColorOf(text.SelectionBrush), text.SelectionOpacity),
+                          Blend(bg, ColorOf(text.SelectionBrush), text.SelectionOpacity)) >= 4.5, theme + " selection contrast");
+                Check(Contrast(ColorOf(combo.Foreground), ColorOf(combo.Background)) >= 4.5, theme + " dropdown selection contrast");
+                Check(Contrast(ColorOf(button.Foreground), ColorOf(button.Background)) >= 4.5, theme + " primary action contrast");
+                Check(Contrast(ColorOf((Brush)app.FindResource("Muted")), ColorOf((Brush)app.FindResource("GroupSurface"))) >= 4.5,
+                      theme + " secondary text contrast");
+                text.IsEnabled = false;
+                Check(Contrast(ColorOf(text.Foreground), ColorOf(text.Background)) >= 4.5, theme + " disabled input contrast");
+                text.IsEnabled = true;
+            }
         }
+        finally { host.Close(); }
     }
 
     private static void CheckRenderedLibrary(string root)
