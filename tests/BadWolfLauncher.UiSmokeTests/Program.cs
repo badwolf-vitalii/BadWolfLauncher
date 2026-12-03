@@ -402,6 +402,7 @@ internal static class Program
                 Equals(x.Content, "Also open with Ctrl+Alt+Win") && x.IsChecked == false),
                 "Settings editor exposes the additional modifier hotkey toggle");
             settingsEditor.Close();
+            CheckRenderedLibrary(root);
             Console.WriteLine("All BadWolfLauncher WPF smoke tests passed.");
         }
         finally { Directory.Delete(root, true); }
@@ -415,6 +416,75 @@ internal static class Program
             yield return child;
             foreach (var descendant in VisualDescendants(child)) yield return descendant;
         }
+    }
+
+    private static void CheckRenderedLibrary(string root)
+    {
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "preview.db")),
+            new SettingsStore(Path.Combine(root, "preview-settings.json")));
+        model.SelectedTab = 3;
+        var development = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Development");
+        var utilities = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Utilities");
+        var nested = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Diagnostics", ParentId: utilities.Id);
+        model.SaveGroup(development);
+        var sys = Environment.SystemDirectory;
+        string Add(string name, string file, string description, Guid? parent)
+        {
+            var id = Guid.NewGuid();
+            model.SaveShortcut(new Shortcut(id, ShortcutKind.Applications, name, description, Path.Combine(sys, file), parent));
+            return id.ToString();
+        }
+        var first = Guid.Parse(Add("Command Prompt", "cmd.exe", "Command-line tools", development.Id));
+        var second = Guid.Parse(Add("Notepad", "notepad.exe", "Quick notes and source files", development.Id));
+        Add("PowerShell", @"WindowsPowerShell\v1.0\powershell.exe", "Scripts and automation", development.Id);
+        Add("Registry Editor", "regedit.exe", "", development.Id);
+        Add("Task Manager", "Taskmgr.exe", "Processes and performance", development.Id);
+        Add("File Explorer", "explorer.exe", "Browse folders", development.Id);
+        model.SaveGroup(utilities);
+        Add("Calculator", "calc.exe", "Quick calculations", utilities.Id);
+        Add("Paint", "mspaint.exe", "Edit screenshots", utilities.Id);
+        model.SaveGroup(nested);
+        Add("Event Viewer", "eventvwr.exe", "Inspect Windows events", nested.Id);
+        Add("System Information", "msinfo32.exe", "Hardware and system details", nested.Id);
+        Add("Resource Monitor", "resmon.exe", "Live resource usage", nested.Id);
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == second);
+
+        using var preview = new MainWindow(model);
+        var rootVisual = (FrameworkElement)preview.Content;
+        var library = (ListBox)preview.FindName("LibraryList");
+        var output = Environment.GetEnvironmentVariable("BADWOLF_UI_PREVIEW_DIR");
+
+        void LayoutAndRender(int width, int height, string filename)
+        {
+            rootVisual.Measure(new Size(width, height));
+            rootVisual.Arrange(new Rect(0, 0, width, height));
+            rootVisual.UpdateLayout();
+            PumpBindings();
+            rootVisual.UpdateLayout();
+            var a = library.ItemContainerGenerator.ContainerFromItem(model.VisibleRows.Single(x => x.Id == first)) as ListBoxItem;
+            var b = library.ItemContainerGenerator.ContainerFromItem(model.VisibleRows.Single(x => x.Id == second)) as ListBoxItem;
+            Check(a is not null && b is not null, "Rendered library realizes its shortcut cards");
+            var pa = a!.TranslatePoint(new Point(), rootVisual);
+            var pb = b!.TranslatePoint(new Point(), rootVisual);
+            Check(pb.X > pa.X && Math.Abs(pb.Y - pa.Y) < 1,
+                  $"Rendered {width}px library places sibling shortcuts side by side");
+            Check(b.IsSelected, "Rendered library retains selected card");
+
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(rootVisual);
+            Check(bitmap.PixelWidth == width && bitmap.PixelHeight == height, "WPF library renders to a bitmap at the requested size");
+            if (!string.IsNullOrWhiteSpace(output))
+            {
+                Directory.CreateDirectory(output);
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                using var stream = File.Create(Path.Combine(output, filename));
+                encoder.Save(stream);
+            }
+        }
+
+        LayoutAndRender(1440, 900, "launcher-wide.png");
+        LayoutAndRender(900, 700, "launcher-compact.png");
     }
 
     private static void CheckAdaptiveLayout()
