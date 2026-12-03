@@ -334,7 +334,7 @@ public partial class MainWindow : Window, IDisposable
         var scale = ZoomPercent / 100.0;
         RootLayout.LayoutTransform = new ScaleTransform(scale, scale);
         FooterKeyboardHint.Text =
-            $"Ctrl+1–4: tabs   ·   F2: edit   ·   F3: filter   ·   Ctrl+wheel: zoom ({ZoomPercent}%)   ·   Esc: hide";
+            $"Zoom: {ZoomPercent}%";
 
         // Modal editors use the same setting, including nested Start-menu pickers.
         void UpdateEditors(Window owner)

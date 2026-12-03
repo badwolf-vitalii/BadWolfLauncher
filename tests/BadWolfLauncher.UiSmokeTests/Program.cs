@@ -443,6 +443,7 @@ internal static class Program
                 Check(modifierMonitor.Enabled, "Raw Input can be re-enabled");
             }
 
+            CheckShortcutLabels(window);
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
             var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false, ZoomPercent = 130 }, _ => { });
@@ -525,6 +526,64 @@ internal static class Program
             }
         }
         finally { host.Close(); }
+    }
+
+    private static void CheckShortcutLabels(MainWindow window)
+    {
+        static void CheckLabel(FrameworkElement element, string label, string key, object? content)
+        {
+            Check(Equals(content, label) && element.ToolTip is string hint && hint.Contains(key, StringComparison.Ordinal),
+                  $"{label} has a clean label and advertises {key} only in its tooltip");
+        }
+
+        var tabs = (TabControl)window.FindName("Tabs");
+        var tabLabels = new[] { "Folders", "Files", "Websites", "Applications" };
+        for (var i = 0; i < tabLabels.Length; i++)
+        {
+            var tab = (TabItem)tabs.Items[i];
+            CheckLabel(tab, tabLabels[i], $"Ctrl+{i + 1}", tab.Header);
+        }
+        var radios = new (string Name, string Label, string Key)[]
+        {
+            ("FolderExplorerRadio", "Explorer", "Alt+1"),
+            ("FolderCommanderRadio", "Total Commander", "Alt+2"),
+            ("FolderCmdRadio", "CMD", "Alt+3"),
+            ("FolderPowerShellRadio", "PowerShell", "Alt+4"),
+            ("FolderGitExtensionsRadio", "Git Extensions", "Alt+5"),
+            ("FileDefaultRadio", "Default", "Alt+1"),
+            ("FileNotepadRadio", "Notepad++", "Alt+2"),
+            ("FileFirefoxRadio", "Firefox", "Alt+3"),
+            ("FileVisualStudioRadio", "Visual Studio", "Alt+4")
+        };
+        foreach (var (name, label, key) in radios)
+        {
+            var radio = (RadioButton)window.FindName(name);
+            CheckLabel(radio, label, key, radio.Content);
+        }
+        var controls = LogicalDescendants(window).OfType<FrameworkElement>().ToArray();
+        foreach (var (label, key) in new[]
+        {
+            ("Settings", "F10"), ("Hide", "Esc"), ("+ Shortcut", "Ctrl+N"),
+            ("Edit", "F2"), ("Delete", "Del"), ("Copy", "Ctrl+C"),
+            ("← Earlier", "Ctrl+Left"), ("Later →", "Ctrl+Right")
+        })
+        {
+            var button = controls.OfType<Button>().Single(x => Equals(x.Content, label));
+            CheckLabel(button, label, key, button.Content);
+        }
+        var groupButton = controls.OfType<Button>().Single(x =>
+            x.ToolTip is string tip && tip.Contains("Ctrl+Shift+N", StringComparison.Ordinal));
+        Check(groupButton.Content is string groupLabel && groupLabel is "+ Group" or "+ Subgroup",
+              "Group button displays only its action name");
+        var filter = controls.OfType<TextBlock>().Single(x => x.Text == "Filter by name");
+        CheckLabel(filter, "Filter by name", "F3", filter.Text);
+        var filterBox = (TextBox)window.FindName("FilterBox");
+        Check(filterBox.ToolTip is string filterHint && filterHint.Contains("F3"),
+              "Filter input exposes its keyboard shortcut");
+        var footer = (TextBlock)window.FindName("FooterKeyboardHint");
+        Check(footer.Text == $"Zoom: {window.ZoomPercent}%" && footer.ToolTip is string shortcuts &&
+              shortcuts.Contains("Ctrl+mouse wheel") && shortcuts.Contains("F10"),
+              "Footer shows the scale without a visible keyboard shortcut legend");
     }
 
     private static void CheckLibraryShortcuts(MainWindow window, MainViewModel model, string root)
