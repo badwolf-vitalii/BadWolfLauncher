@@ -32,7 +32,7 @@ internal sealed class TreeRowViewModel(TreeItem item, Shortcut? shortcut, Shortc
     public string Target => Shortcut?.Target ?? "";
     public string Chevron => Expanded ? "▾" : "▸";
     public bool Expanded { get; } = expanded;
-    public Thickness Indent => new(10 + Math.Min(depth, 16) * 24, 5, 10, 5);
+    public int Depth { get; } = depth;
 }
 
 internal sealed class MainViewModel : NotifyModel
@@ -120,10 +120,19 @@ internal sealed class MainViewModel : NotifyModel
     public IReadOnlyList<TreeRowViewModel> VisibleRows
     {
         get => _visibleRows;
-        private set { _visibleRows = value; Changed(); Changed(nameof(IsEmpty)); }
+        private set { _visibleRows = value; Changed(); Changed(nameof(IsEmpty)); Changed(nameof(LibrarySummary)); }
     }
 
     public bool IsEmpty => VisibleRows.Count == 0;
+    public string LibrarySummary
+    {
+        get
+        {
+            var shortcuts = VisibleRows.Count(x => x.IsShortcut);
+            var groups = VisibleRows.Count - shortcuts;
+            return $"{shortcuts} visible shortcut{(shortcuts == 1 ? "" : "s")}  ·  {groups} group{(groups == 1 ? "" : "s")}";
+        }
+    }
     public TreeRowViewModel? SelectedRow
     {
         get => _selectedRow;

@@ -35,11 +35,11 @@ Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Unmodifie
 All four tabs support the following functionality:
 
 - Add, edit, and remove saved shortcuts. Edit a selected shortcut using the Edit button or F2.
-- Display shortcuts as selectable icons with their names and optional short descriptions.
+- Display shortcuts in responsive, selectable cards with larger icons, names and short descriptions (or a target-path preview). Full names, descriptions and targets remain available in tooltips. Group headings span the available width; cards wrap to fit each monitor.
 - Filter shortcuts by name using a search field at the top of the tab.
 - Organize shortcuts into named, expandable and collapsible groups, including nested groups (up to 64 levels).
 - Create, rename, move, and remove groups. Select a group and use **+ Subgroup**, or select a parent in the group editor.
-- Preserve a single custom order of shortcuts and groups among siblings. Use **Up** and **Down** or drag and drop; the order persists across restarts.
+- Preserve a single custom order of shortcuts and groups among siblings. Use **Earlier** and **Later** or drag and drop; the order persists across restarts.
 - Select a shortcut and click **Copy** to open a prefilled editor for a new shortcut. Saving creates a new ID; cancelling creates nothing and the original stays unchanged.
 - Preserve saved shortcuts, descriptions, nested groups, ordering, collapse state, and configuration between application restarts.
 
@@ -71,9 +71,9 @@ Removing a saved shortcut must never delete the original folder, file, or applic
 
 ### Organizing the library
 
-- Drag an item to the upper or lower edge of another row to insert it before or after that row.
-- Drop an item in the center of a group row to move it inside that group.
-- Drop an item on the **Root** area to move it outside all groups in the current tab.
+- Drag an item to the left or right half of another shortcut card to insert it before or after that shortcut. Group headers retain upper/lower drop regions for before/after.
+- Drop an item in the center of a full-width group header to move it inside that group.
+- Drop an item on the **Drop here to move to root** area to move it outside all groups in the current tab.
 - The drop indicator shows the insertion edge or destination group. A group cannot be moved into itself or any descendant, and items cannot be moved across tabs.
 - Reordering and drag-and-drop are disabled while a name filter is active. Filtering reveals matching shortcuts and their ancestor groups without changing saved expansion states.
 - The original flat SQLite schema is migrated transactionally on startup. Existing shortcuts, IDs, descriptions, and groups are preserved. The initial display order is migrated from alphabetical order; subsequent ordering is manual. Schema version 2 adds nullable per-shortcut opening preferences to either existing schema version, without changing hierarchy or order. Schema version 3 adds nullable application launch arguments. Old databases and JSON archives without these fields retain their original launch behavior.
@@ -193,7 +193,7 @@ The smoke tests cover persistence, filtering, group removal, target validation, 
 
 ## UI readability
 
-The current interface uses a light WPF palette with explicit foreground/background pairs for text inputs, drop-down items, and shortcut rows. Keep names, descriptions, editable text, caret, and selection text readable in normal, hover, selected, focused, and disabled states. Any future UI library or theme changes must be checked in both light and dark themes (when implemented), including open drop-down lists and selected items; do not inherit incompatible foreground and background colors.
+The interface uses a custom cool-light WPF palette, indigo navigation and primary actions, rounded controls, and responsive shortcut cards with full-width group headers. The layout preserves the existing flattened list and selection model; it realizes all currently visible items rather than using the previous virtualized vertical panel. Collapsed groups and filtering reduce the number of rendered items. Text inputs, drop-down items, cards and group headers use explicit foreground/background pairs. Keep names, descriptions, editable text, caret, and selection text readable in normal, hover, selected, focused, and disabled states. Any future UI library or theme changes must be checked in both light and dark themes (when implemented), including open drop-down lists and selected items; do not inherit incompatible foreground and background colors.
 
 ## Windows acceptance checklist
 
@@ -203,6 +203,7 @@ The current interface uses a light WPF palette with explicit foreground/backgrou
 - [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. F3 focuses and selects the name filter. Name filters, shortcut CRUD, descriptions and groups survive restart.
 - [ ] Single clicks select; double clicks launch once; clicking two different rows does not launch.
 - [ ] Create nested groups, reorder with Up/Down and drag-and-drop, move groups and shortcuts between groups and root, reject cyclic moves, preserve the order after restart.
+- [ ] Verify several cards fit on wide displays, the grid reflows on narrower displays, group headers and nesting remain distinct, and card left/right drop indicators agree with the resulting order.
 - [ ] Copy a shortcut, edit its copy, save or cancel without modifying the original.
 - [ ] Export all tabs and import using both Merge and Replace; confirm backup and preservation of hierarchy.
 - [ ] Text fields and open drop-down lists remain readable, including selected text, highlighted items, and disabled controls; selected shortcut names and descriptions remain visible. In particular, select part of a name with the mouse or Shift+arrow and verify all selected characters are still readable.

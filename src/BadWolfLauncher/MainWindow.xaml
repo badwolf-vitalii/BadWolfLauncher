@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:core="clr-namespace:BadWolfLauncher.Core;assembly=BadWolfLauncher.Core"
         xmlns:local="clr-namespace:BadWolfLauncher"
+        xmlns:controls="clr-namespace:BadWolfLauncher.Controls"
         Title="BadWolfLauncher" WindowStyle="None" ResizeMode="NoResize"
         ShowInTaskbar="False" WindowStartupLocation="Manual" Width="1100" Height="700"
         Style="{StaticResource {x:Type Window}}" PreviewKeyDown="Window_PreviewKeyDown"
@@ -10,23 +11,72 @@
     <Window.Resources>
         <local:ModeConverter x:Key="ModeConverter"/>
         <local:ShortcutIconConverter x:Key="ShortcutIconConverter"/>
+        <DataTemplate x:Key="ShortcutCard">
+            <Grid Margin="13,9" ClipToBounds="True">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Border Width="46" Height="46" CornerRadius="10" VerticalAlignment="Center"
+                        Background="{StaticResource IconSurface}">
+                    <Image Width="32" Height="32" Stretch="Uniform"
+                           Source="{Binding Shortcut, Converter={StaticResource ShortcutIconConverter}}"/>
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Foreground="{StaticResource Muted}" FontSize="12"
+                               TextTrimming="CharacterEllipsis" Margin="0,4,0,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Text" Value="{Binding Description}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Description}" Value="">
+                                        <Setter Property="Text" Value="{Binding Target}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="GroupHeader">
+            <Grid Margin="10,4">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Button Content="{Binding Chevron}" Click="ToggleGroup_Click" Width="28" Height="28" Padding="0" Margin="0"
+                        MinHeight="0" FontSize="18" VerticalAlignment="Center" ToolTip="Expand or collapse group"/>
+                <Viewbox Grid.Column="1" Width="22" Height="22" VerticalAlignment="Center">
+                    <Path Data="M 0,4 L 0,20 L 24,20 L 24,6 L 11,6 L 9,3 L 1,3 Z" Fill="#C28C35" Stretch="Uniform"/>
+                </Viewbox>
+                <TextBlock Grid.Column="2" Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="7,0,0,0"/>
+            </Grid>
+        </DataTemplate>
         <Style x:Key="EntryContainer" TargetType="ListBoxItem">
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
             <Setter Property="Padding" Value="0"/>
-            <Setter Property="Margin" Value="0,2"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="AllowDrop" Value="True"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Foreground" Value="{StaticResource Ink}"/>
             <Setter Property="Background" Value="{StaticResource InputSurface}"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="{StaticResource CardBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="ToolTip">
+                <Setter.Value>
+                    <ToolTip MaxWidth="520">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Description}" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Target}" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </ToolTip>
+                </Setter.Value>
+            </Setter>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
                         <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5"
-                                Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10"
+                                Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True" ClipToBounds="True">
                             <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                         </Border>
@@ -39,8 +89,12 @@
             <EventSetter Event="DragLeave" Handler="Row_DragLeave"/>
             <EventSetter Event="Drop" Handler="Row_Drop"/>
             <Style.Triggers>
+                <DataTrigger Binding="{Binding IsGroup}" Value="True">
+                    <Setter Property="Background" Value="{StaticResource GroupSurface}"/>
+                </DataTrigger>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Background" Value="{StaticResource HoverSurface}"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource SelectedBorder}"/>
                 </Trigger>
                 <Trigger Property="IsSelected" Value="True">
                     <Setter Property="Background" Value="{StaticResource SelectedSurface}"/>
@@ -48,19 +102,69 @@
                 </Trigger>
                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
                     <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+                    <Setter Property="BorderThickness" Value="2"/>
                 </Trigger>
                 <Trigger Property="Tag" Value="Before">
                     <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
-                    <Setter Property="BorderThickness" Value="0,3,0,0"/>
+                    <Setter Property="BorderThickness" Value="3,0,0,0"/>
                 </Trigger>
                 <Trigger Property="Tag" Value="After">
                     <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
-                    <Setter Property="BorderThickness" Value="0,0,0,3"/>
+                    <Setter Property="BorderThickness" Value="0,0,3,0"/>
                 </Trigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsGroup}" Value="True"/>
+                        <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="Before"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="BorderThickness" Value="0,3,0,0"/>
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsGroup}" Value="True"/>
+                        <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="After"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="BorderThickness" Value="0,0,0,3"/>
+                </MultiDataTrigger>
                 <Trigger Property="Tag" Value="Inside">
                     <Setter Property="Background" Value="{StaticResource SelectedSurface}"/>
                     <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
                     <Setter Property="BorderThickness" Value="2"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="NavigationTab" TargetType="TabItem">
+            <Setter Property="Padding" Value="20,10"/>
+            <Setter Property="Margin" Value="0,0,7,0"/>
+            <Setter Property="MinWidth" Value="116"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border CornerRadius="8" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{StaticResource HoverSurface}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+                </Trigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="{StaticResource Accent}"/>
+                    <Setter Property="Foreground" Value="White"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource SelectedBorder}"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -73,7 +177,7 @@
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <Border Grid.Row="0" Background="#182B49" Padding="30,20">
+        <Border Grid.Row="0" Background="{StaticResource InputSurface}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,0,0,1" Padding="30,18">
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="Import" Click="Import_Click"/>
@@ -81,41 +185,51 @@
                     <Button Content="Settings" Click="Settings_Click"/>
                     <Button Content="Hide (Esc)" Click="Hide_Click" Margin="0"/>
                 </StackPanel>
-                <StackPanel>
-                    <TextBlock Text="BadWolfLauncher" FontSize="26" FontWeight="SemiBold" Foreground="White"/>
-                    <TextBlock Text="Your shortcuts, one keyboard shortcut away" Foreground="#C1D1EA" Margin="0,4,0,0"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="{StaticResource Accent}" CornerRadius="11" Width="46" Height="46" Margin="0,0,13,0">
+                        <Viewbox Width="28" Height="28">
+                            <Path Data="M 0,0 L 8,5 L 14,3 L 20,5 L 28,0 L 25,15 L 20,23 L 14,28 L 8,23 L 3,15 Z M 6,10 L 12,13 L 8,15 Z M 22,10 L 16,13 L 20,15 Z M 11,20 L 17,20 L 14,23 Z"
+                                  Fill="White" Stretch="Uniform"/>
+                        </Viewbox>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="BadWolfLauncher" FontSize="25" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+                        <TextBlock Text="Your personal shortcut library" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
+                    </StackPanel>
                 </StackPanel>
             </DockPanel>
         </Border>
-        <TabControl x:Name="Tabs" Grid.Row="1" Margin="26,16,26,0" Height="46"
-                    SelectedIndex="{Binding SelectedTab, Mode=TwoWay}" Background="Transparent">
-            <TabControl.Resources>
-                <Style TargetType="TabItem">
-                    <Setter Property="Padding" Value="20,9"/>
-                    <Setter Property="FontSize" Value="15"/>
-                    <Setter Property="MinWidth" Value="115"/>
-                </Style>
-            </TabControl.Resources>
-            <TabItem Header="Ctrl+1   Folders"/>
-            <TabItem Header="Ctrl+2   Files"/>
-            <TabItem Header="Ctrl+3   Websites"/>
-            <TabItem Header="Ctrl+4   Applications"/>
+        <TabControl x:Name="Tabs" Grid.Row="1" Margin="28,16,28,0" Height="47"
+                    SelectedIndex="{Binding SelectedTab, Mode=TwoWay}" Background="Transparent"
+                    ItemContainerStyle="{StaticResource NavigationTab}">
+            <TabControl.Template>
+                <ControlTemplate TargetType="TabControl">
+                    <Grid>
+                        <TabPanel IsItemsHost="True" KeyboardNavigation.TabIndex="1" VerticalAlignment="Center"/>
+                        <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" Visibility="Collapsed"/>
+                    </Grid>
+                </ControlTemplate>
+            </TabControl.Template>
+            <TabItem Header="Folders  ·  Ctrl+1"/>
+            <TabItem Header="Files  ·  Ctrl+2"/>
+            <TabItem Header="Websites  ·  Ctrl+3"/>
+            <TabItem Header="Applications  ·  Ctrl+4"/>
         </TabControl>
-        <Border Grid.Row="2" Margin="26,12,26,16" Background="White" BorderBrush="#D9E1EC"
-                BorderThickness="1" CornerRadius="7" Padding="16">
+        <Border Grid.Row="2" Margin="28,13,28,15" Background="{StaticResource InputSurface}" BorderBrush="{StaticResource CardBorder}"
+                BorderThickness="1" CornerRadius="12" Padding="14">
             <StackPanel>
                 <WrapPanel VerticalAlignment="Center">
-                    <TextBlock Text="Filter by name" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{StaticResource Muted}"/>
-                    <TextBox x:Name="FilterBox" Width="260" Margin="0,0,16,0"
+                    <TextBlock Text="Filter by name  ·  F3" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{StaticResource Muted}"/>
+                    <TextBox x:Name="FilterBox" Width="260" Margin="0,0,8,0" AutomationProperties.Name="Filter by name"
                              Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"/>
                     <Button Content="Clear" Click="ClearFilter_Click"/>
-                    <Button Content="+ Shortcut" Click="Add_Click"/>
+                    <Button Content="+ Shortcut" Click="Add_Click" Style="{StaticResource PrimaryButton}"/>
                     <Button Content="Edit (F2)" Click="Edit_Click" IsEnabled="{Binding HasSelection}"/>
                     <Button Content="Delete" Click="Delete_Click" IsEnabled="{Binding HasSelection}"/>
                     <Button Content="{Binding AddGroupLabel}" Click="AddGroup_Click"/>
                     <Button Content="Copy" Click="Copy_Click" IsEnabled="{Binding HasShortcutSelection}"/>
-                    <Button Content="↑ Up" Click="MoveUp_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position up"/>
-                    <Button Content="↓ Down" Click="MoveDown_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position down"/>
+                    <Button Content="← Earlier" Click="MoveUp_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position earlier among its siblings"/>
+                    <Button Content="Later →" Click="MoveDown_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position later among its siblings"/>
                 </WrapPanel>
                 <WrapPanel Margin="0,13,0,0">
                     <WrapPanel.Style>
@@ -161,30 +275,38 @@
                 </WrapPanel>
             </StackPanel>
         </Border>
-        <Grid Grid.Row="3" Margin="26,0,26,12">
+        <Grid Grid.Row="3" Margin="28,0,28,13">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
-            <Border x:Name="RootDropArea" Grid.Row="0" CornerRadius="6" Padding="12,9" Margin="0,0,0,8"
-                    BorderBrush="{StaticResource InputBorder}" BorderThickness="1" AllowDrop="True"
-                    DragOver="Root_DragOver" DragLeave="Root_DragLeave" Drop="Root_Drop">
-                <Border.Style>
-                    <Style TargetType="Border">
-                        <Setter Property="Background" Value="{StaticResource InputSurface}"/>
-                        <Style.Triggers>
-                            <Trigger Property="Tag" Value="Inside">
-                                <Setter Property="Background" Value="{StaticResource SelectedSurface}"/>
-                            </Trigger>
-                        </Style.Triggers>
-                    </Style>
-                </Border.Style>
-                <StackPanel>
-                    <TextBlock Text="Root  ·  Drop here to move an item outside all groups" FontWeight="SemiBold"/>
-                    <TextBlock Foreground="{StaticResource Muted}" FontSize="12">
+            <DockPanel Grid.Row="0" Margin="0,0,0,11" LastChildFill="True">
+                <Border x:Name="RootDropArea" DockPanel.Dock="Right" CornerRadius="8" Padding="12,8"
+                        BorderBrush="{StaticResource InputBorder}" BorderThickness="1" AllowDrop="True"
+                        DragOver="Root_DragOver" DragLeave="Root_DragLeave" Drop="Root_Drop"
+                        ToolTip="Drop an item here to move it outside all groups.">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="{StaticResource InputSurface}"/>
+                            <Style.Triggers>
+                                <Trigger Property="Tag" Value="Inside">
+                                    <Setter Property="Background" Value="{StaticResource SelectedSurface}"/>
+                                    <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                </Trigger>
+                                <DataTrigger Binding="{Binding IsFiltering}" Value="True">
+                                    <Setter Property="Opacity" Value="0.65"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="↖  Drop here to move to root" FontWeight="SemiBold"/>
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{Binding LibrarySummary}" FontWeight="SemiBold" FontSize="14"/>
+                    <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="0,3,0,0">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
-                                <Setter Property="Text" Value="Drag to the top or bottom of a row to reorder; drop in the middle of a group to move inside it."/>
+                                <Setter Property="Text" Value="Drag to either side of a card to reorder; drop in the middle of a group to move inside it."/>
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsFiltering}" Value="True">
                                         <Setter Property="Text" Value="Clear the name filter to reorder or drag items."/>
@@ -194,72 +316,55 @@
                         </TextBlock.Style>
                     </TextBlock>
                 </StackPanel>
-            </Border>
-            <Border Grid.Row="1" Background="{StaticResource InputSurface}" BorderBrush="#D9E1EC"
-                    BorderThickness="1" CornerRadius="7" Padding="6">
-                <Grid>
-                    <ListBox x:Name="LibraryList" ItemsSource="{Binding VisibleRows}"
-                             SelectedItem="{Binding SelectedRow, Mode=TwoWay}" ItemContainerStyle="{StaticResource EntryContainer}"
-                             Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto" VirtualizingPanel.IsVirtualizing="True"
-                             VirtualizingPanel.VirtualizationMode="Recycling">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Margin="{Binding Indent}" MinHeight="42" ToolTip="{Binding Target}">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="34"/>
-                                        <ColumnDefinition Width="45"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Button Grid.Column="0" Content="{Binding Chevron}" Click="ToggleGroup_Click"
-                                            Width="27" Height="29" Padding="0" Margin="0" MinHeight="0"
-                                            FontSize="18" VerticalAlignment="Center"
-                                            ToolTip="Expand or collapse group"
-                                            Visibility="{Binding IsGroup, Converter={StaticResource BoolVisibility}}"/>
-                                    <Border Grid.Column="1" Width="36" Height="36" CornerRadius="6"
-                                            Background="{StaticResource HoverSurface}" VerticalAlignment="Center">
-                                        <Grid>
-                                            <Image Source="{Binding Shortcut, Converter={StaticResource ShortcutIconConverter}}"
-                                                   Width="24" Height="24" Stretch="Uniform"
-                                                   Visibility="{Binding IsShortcut, Converter={StaticResource BoolVisibility}}"/>
-                                            <Viewbox Width="23" Height="23" Visibility="{Binding IsGroup, Converter={StaticResource BoolVisibility}}">
-                                                <Path Data="M 0,4 L 0,20 L 24,20 L 24,6 L 11,6 L 9,3 L 1,3 Z"
-                                                      Fill="#D6A53D" Stretch="Uniform"/>
-                                            </Viewbox>
-                                        </Grid>
-                                    </Border>
-                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="6,0,0,0">
-                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding Description}" Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Visibility" Value="Visible"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding Description}" Value="">
-                                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                        <TextBlock Text="Group" Foreground="{StaticResource Muted}" FontSize="12"
-                                                   Visibility="{Binding IsGroup, Converter={StaticResource BoolVisibility}}"/>
-                                    </StackPanel>
-                                </Grid>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"
-                                Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}">
-                        <TextBlock Text="No shortcuts to display" FontSize="21" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                        <TextBlock Text="Add a shortcut or group, or change the name filter." Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
-                    </StackPanel>
-                </Grid>
-            </Border>
+            </DockPanel>
+            <Grid Grid.Row="1">
+                <ListBox x:Name="LibraryList" ItemsSource="{Binding VisibleRows}"
+                         SelectedItem="{Binding SelectedRow, Mode=TwoWay}" ItemContainerStyle="{StaticResource EntryContainer}"
+                         Background="Transparent" BorderThickness="0" Padding="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="False"
+                         VirtualizingPanel.IsVirtualizing="False" FocusVisualStyle="{x:Null}">
+                    <ListBox.Template>
+                        <ControlTemplate TargetType="ListBox">
+                            <ScrollViewer x:Name="LibraryScrollViewer" Focusable="False" CanContentScroll="False"
+                                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                <ItemsPresenter Margin="0,0,6,0"/>
+                            </ScrollViewer>
+                        </ControlTemplate>
+                    </ListBox.Template>
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><controls:AdaptiveLibraryPanel KeyboardNavigation.DirectionalNavigation="Contained"/></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <ContentControl Content="{Binding}" Focusable="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                                <ContentControl.Style>
+                                    <Style TargetType="ContentControl">
+                                        <Setter Property="ContentTemplate" Value="{StaticResource ShortcutCard}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsGroup}" Value="True">
+                                                <Setter Property="ContentTemplate" Value="{StaticResource GroupHeader}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ContentControl.Style>
+                            </ContentControl>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"
+                            Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}">
+                    <Border Width="62" Height="62" Background="{StaticResource GroupSurface}" CornerRadius="16" HorizontalAlignment="Center" Margin="0,0,0,14">
+                        <TextBlock Text="+" FontSize="34" Foreground="{StaticResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="No shortcuts to display" FontSize="21" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                    <TextBlock Text="Add a shortcut or group, or change the name filter." Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+                </StackPanel>
+            </Grid>
         </Grid>
-        <Border Grid.Row="4" Padding="28,12" Background="#E5EBF5">
+        <Border Grid.Row="4" Padding="28,12" Background="{StaticResource InputSurface}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,1,0,0">
             <DockPanel>
-                <TextBlock Text="Ctrl+1–4: switch tabs   |   F2: edit   |   Esc: hide" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/>
+                <TextBlock Text="Ctrl+1–4: switch tabs   ·   F2: edit   ·   F3: filter   ·   Esc: hide" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/>
                 <TextBlock Text="{Binding LaunchHint}" Foreground="{StaticResource Ink}"/>
             </DockPanel>
         </Border>

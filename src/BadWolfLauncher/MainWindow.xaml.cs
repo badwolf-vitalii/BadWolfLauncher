@@ -272,10 +272,13 @@ public partial class MainWindow : Window, IDisposable
             e.Data.GetData(DragFormat) is string text && Guid.TryParse(text, out id);
     }
 
-    private static DropPlacement Placement(ListBoxItem item, TreeRowViewModel row, DragEventArgs e)
+    private static DropPlacement Placement(ListBoxItem item, TreeRowViewModel row, DragEventArgs e) =>
+        GetDropPlacement(row.IsGroup, e.GetPosition(item), item.ActualWidth, item.ActualHeight);
+
+    internal static DropPlacement GetDropPlacement(bool isGroup, Point point, double width, double height)
     {
-        var fraction = e.GetPosition(item).Y / Math.Max(1, item.ActualHeight);
-        if (!row.IsGroup) return fraction < 0.5 ? DropPlacement.Before : DropPlacement.After;
+        if (!isGroup) return point.X / Math.Max(1, width) < 0.5 ? DropPlacement.Before : DropPlacement.After;
+        var fraction = point.Y / Math.Max(1, height);
         return fraction < 0.25 ? DropPlacement.Before :
             fraction > 0.75 ? DropPlacement.After : DropPlacement.Inside;
     }

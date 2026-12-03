@@ -11,6 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BadWolfLauncher.Core;
+using BadWolfLauncher.Controls;
 using BadWolfLauncher.Dialogs;
 using BadWolfLauncher.Services;
 using BadWolfLauncher.ViewModels;
@@ -47,6 +48,14 @@ internal static class Program
             var combo = new ComboBoxItem { Style = (Style)app.FindResource(typeof(ComboBoxItem)), Content = "Selected option", IsSelected = true };
             Check(Contrast(ColorOf(combo.Foreground), ColorOf(combo.Background)) >= 4.5, "Selected dropdown item contrast");
 
+            Check(Contrast(ColorOf((Brush)app.FindResource("Accent")), Colors.White) >= 4.5,
+                  "Primary buttons and selected tabs have readable white text");
+            Check(Contrast(ColorOf((Brush)app.FindResource("Ink")), ColorOf((Brush)app.FindResource("SelectedSurface"))) >= 4.5,
+                  "Selected cards have readable names");
+            Check(Contrast(ColorOf((Brush)app.FindResource("Muted")), ColorOf((Brush)app.FindResource("GroupSurface"))) >= 4.5,
+                  "Group secondary text has sufficient contrast");
+            CheckAdaptiveLayout();
+
             var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "library.db")),
                 new SettingsStore(Path.Combine(root, "settings.json")));
             using var window = new MainWindow(model);
@@ -61,6 +70,16 @@ internal static class Program
             Check(list.Items.Count == 3 && model.VisibleRows.Select(x => x.Name).SequenceEqual(new[] { "Parent", "Child", "Example folder" }),
                 "Nested tree XAML and bindings load");
             Check(model.SelectedEntry?.Id == entry.Id, "New shortcut is selected");
+            Check(model.LibrarySummary == "1 visible shortcut  ·  2 groups" && model.VisibleRows.Last().Depth == 2,
+                  "Library summary and nested card depth follow the visible tree");
+            list.ApplyTemplate();
+            list.Measure(new Size(1080, 550));
+            list.Arrange(new Rect(0, 0, 1080, 550));
+            list.UpdateLayout();
+            Check(VisualDescendants(list).OfType<AdaptiveLibraryPanel>().Any(),
+                  "Main window uses the adaptive card panel");
+            Check(list.ItemContainerGenerator.ContainerFromItem(model.VisibleRows.Last()) is ListBoxItem,
+                  "Card retains the existing selectable item container");
             model.ToggleGroup(a.Id);
             Check(model.VisibleRows.Count == 1, "Collapse hides descendants");
             model.Filter = "example";
@@ -386,6 +405,59 @@ internal static class Program
             Console.WriteLine("All BadWolfLauncher WPF smoke tests passed.");
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            yield return child;
+            foreach (var descendant in VisualDescendants(child)) yield return descendant;
+        }
+    }
+
+    private static void CheckAdaptiveLayout()
+    {
+        var group = Guid.NewGuid();
+        var nested = Guid.NewGuid();
+        var items = new[]
+        {
+            new AdaptiveLibraryPanel.ItemLayout(true, 0, null),
+            new AdaptiveLibraryPanel.ItemLayout(false, 1, group),
+            new AdaptiveLibraryPanel.ItemLayout(false, 1, group),
+            new AdaptiveLibraryPanel.ItemLayout(false, 1, group),
+            new AdaptiveLibraryPanel.ItemLayout(true, 1, group),
+            new AdaptiveLibraryPanel.ItemLayout(false, 2, nested),
+            new AdaptiveLibraryPanel.ItemLayout(false, 1, group),
+            new AdaptiveLibraryPanel.ItemLayout(false, 0, null)
+        };
+        var wide = AdaptiveLibraryPanel.CalculateSlots(1200, items);
+        Check(wide[0].Width == 1200 && wide[0].Height == AdaptiveLibraryPanel.GroupHeight,
+              "Group heading spans the available width");
+        Check(wide[1].Y == wide[2].Y && wide[2].Y == wide[3].Y &&
+              wide[1].X < wide[2].X && wide[2].X < wide[3].X,
+              "Wide screen fits several shortcut cards on one row");
+        Check(wide[4].Y > wide[3].Y && wide[4].Width > wide[3].Width,
+              "Nested group starts a full-width header below cards");
+        Check(wide[5].X > wide[1].X && wide[6].Y > wide[5].Y && wide[7].Y > wide[6].Y && wide[7].X == 0,
+              "Nested and parent shortcut sections remain visually separated");
+        var narrow = AdaptiveLibraryPanel.CalculateSlots(360, items);
+        Check(narrow[2].Y > narrow[1].Y && narrow[1].Width >= AdaptiveLibraryPanel.MinimumCardWidth,
+              "Narrow viewport reflows to one column");
+        var deep = AdaptiveLibraryPanel.CalculateSlots(300, new[] { new AdaptiveLibraryPanel.ItemLayout(false, 64, group) });
+        Check(deep[0].Width >= AdaptiveLibraryPanel.MinimumCardWidth && deep[0].Right <= 300,
+              "Deep nesting does not squeeze cards beyond the viewport");
+        Check(wide.All(x => x.Right <= 1200.001) && narrow.All(x => x.Right <= 360.001),
+              "Responsive cards stay within the available width");
+
+        Check(MainWindow.GetDropPlacement(false, new Point(15, 70), 240, 84) == DropPlacement.Before &&
+              MainWindow.GetDropPlacement(false, new Point(200, 5), 240, 84) == DropPlacement.After,
+              "Card reorder uses left and right drop regions");
+        Check(MainWindow.GetDropPlacement(true, new Point(200, 5), 800, 48) == DropPlacement.Before &&
+              MainWindow.GetDropPlacement(true, new Point(200, 24), 800, 48) == DropPlacement.Inside &&
+              MainWindow.GetDropPlacement(true, new Point(200, 43), 800, 48) == DropPlacement.After,
+              "Group drop retains upper, middle and lower regions");
     }
 
     private static bool SameIconPixels(System.Windows.Media.Imaging.BitmapSource a,

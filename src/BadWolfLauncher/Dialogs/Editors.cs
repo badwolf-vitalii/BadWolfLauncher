@@ -39,6 +39,7 @@ internal abstract class EditorWindow : Window
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var ok = new Button { Content = confirmLabel, IsDefault = true, MinWidth = 100 };
+        ok.SetResourceReference(StyleProperty, "PrimaryButton");
         var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 100 };
         ok.Click += (_, _) =>
         {
@@ -243,7 +244,8 @@ internal sealed class StartMenuPicker : EditorWindow
     {
         var filter = new TextBox();
         var choices = new ComboBox { DisplayMemberPath = nameof(StartMenuShortcut.DisplayName), MaxDropDownHeight = 360 };
-        var detail = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = SystemColors.ControlTextBrush };
+        var detail = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        detail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         AddField("Filter by application name or folder", filter);
         AddField("Start menu shortcut", choices);
         AddField("Shortcut path", detail);

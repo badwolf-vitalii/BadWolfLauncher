@@ -71,8 +71,8 @@ public sealed class ShortcutIconConverter : IValueConverter
         if (actual && LaunchPlanner.IsShellShortcut(path))
             return ReadBaseIcon(path);
 
-        const uint icon = 0x100, smallIcon = 0x1, useAttributes = 0x10;
-        var flags = icon | smallIcon | (actual ? 0u : useAttributes);
+        const uint icon = 0x100, useAttributes = 0x10;
+        var flags = icon | (actual ? 0u : useAttributes);
         var attributes = folder ? 0x10u : 0x80u;
         _ = SHGetFileInfo(path, attributes, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(), flags);
         if (info.Icon == IntPtr.Zero) return null;
@@ -82,9 +82,9 @@ public sealed class ShortcutIconConverter : IValueConverter
 
     internal static ImageSource? ReadBaseIcon(string path)
     {
-        const uint sysIconIndex = 0x4000, smallIcon = 0x1, transparent = 0x1;
+        const uint sysIconIndex = 0x4000, transparent = 0x1;
         var imageList = SHGetFileInfo(path, 0, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(),
-            sysIconIndex | smallIcon);
+            sysIconIndex);
         if (imageList == IntPtr.Zero || info.IconIndex < 0) return null;
 
         // The Shell owns its system image list; do not modify or destroy it.
