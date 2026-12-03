@@ -280,7 +280,7 @@ internal sealed class WindowsLauncher(Func<LauncherSettings> settings) : IProgra
         return AssocQueryString(0, type, extension, "open", result, ref length) == 0 ? result.ToString() : null;
     }
 
-    private static List<string> ParseCommandLine(string command)
+    internal static List<string> ParseCommandLine(string command)
     {
         var memory = CommandLineToArgvW(command, out var count);
         if (memory == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());

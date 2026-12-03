@@ -448,6 +448,7 @@ internal static class Program
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
             CheckArrowNavigation(root);
+            CheckRecentFiles(root);
             var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false, ZoomPercent = 130 }, _ => { });
             Check(LogicalDescendants(settingsEditor).OfType<CheckBox>().Any(x =>
                 Equals(x.Content, "Also open with Ctrl+Alt+Win") && x.IsChecked == false),
@@ -528,6 +529,95 @@ internal static class Program
             }
         }
         finally { host.Close(); }
+    }
+
+    private static void CheckRecentFiles(string root)
+    {
+        var executable = Path.Combine(root, "recent example.exe");
+        var firstPath = Path.Combine(root, "Recent first.txt");
+        var secondPath = Path.Combine(root, "Recent second.txt");
+        File.WriteAllText(executable, "Fixture; never executed.");
+        File.WriteAllText(firstPath, "");
+        File.WriteAllText(secondPath, "");
+        var documents = RecentDocuments.BuildDocuments(executable, "--profile \"Work profile\"", root,
+            new[] { firstPath, firstPath, secondPath, executable, root, "relative.txt" });
+        Check(documents.Select(x => x.Path).SequenceEqual(new[] { firstPath, secondPath }),
+              "Recent files preserve order, deduplicate paths, and exclude applications and folders");
+        var normal = documents[0].CreatePlan(false);
+        var elevated = documents[1].CreatePlan(true);
+        Check(normal.FileName == executable && normal.Arguments.SequenceEqual(new[] { "--profile", "Work profile", firstPath }) &&
+              normal.WorkingDirectory == root && !normal.Elevated && normal.RawArguments is null,
+              "Recent file launches in the selected executable with separately quoted arguments");
+        Check(elevated.Elevated && elevated.Arguments.Last() == secondPath &&
+              WindowsLauncher.CreateStartInfo(elevated).Verb == "runas",
+              "Recent administrator launch uses the existing Windows Shell runas verb");
+        Check(RecentDocuments.ReadRecentPaths("BadWolfLauncher.Test." + Guid.NewGuid().ToString("N"), executable).Count == 0,
+              "Native Recent API returns no documents for a nonexistent application ID");
+        Check(RecentDocuments.Read(new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Folder", "", root, null)).Count == 0,
+              "Recent provider is limited to applications");
+
+        var launches = new List<LaunchPlan>();
+        var reads = 0;
+        var available = false;
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "recent-files.db")),
+            new SettingsStore(Path.Combine(root, "recent-files-settings.json")));
+        using var window = new MainWindow(model, plan => { launches.Add(plan); return true; }, entry =>
+        {
+            reads++;
+            Check(entry.Target == executable, "Only the selected application is queried");
+            return available ? documents : Array.Empty<RecentDocument>();
+        });
+        window.ShowActivated = false;
+        window.Left = -10000;
+        window.Top = -10000;
+        window.Show();
+        Check(!window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) && reads == 0,
+              "Alt+Enter is inactive outside Applications");
+        model.SelectedTab = 3;
+        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) && reads == 0,
+              "Alt+Enter without a selected application does nothing");
+        var entry = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Recent example", "", executable, null);
+        model.SaveShortcut(entry);
+        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, true) && reads == 0,
+              "Held Alt+Enter does not query or open another dialog");
+        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) && reads == 1 &&
+              launches.Count == 0 && window.OwnedWindows.Count == 0 && window.IsVisible,
+              "An empty Recent list opens no dialog and launches nothing");
+
+        var attempts = new List<(RecentDocument Document, bool Elevated)>();
+        var dialog = new RecentFilesDialog("Example", documents, (file, runAs) => { attempts.Add((file, runAs)); return false; });
+        var list = LogicalDescendants(dialog).OfType<ListBox>().Single(x => x.Name == "RecentFiles");
+        Check(list.Items.Count == 2 && ReferenceEquals(list.SelectedItem, documents[0]), "Recent dialog selects its first document");
+        Check(dialog.TryHandleKey(Key.Enter, ModifierKeys.None, false) &&
+              attempts.Count == 1 && attempts[0] == (documents[0], false), "Enter opens the selected recent file normally");
+        list.SelectedIndex = 1;
+        Check(dialog.TryHandleKey(Key.Enter, ModifierKeys.Shift, false) &&
+              attempts.Count == 2 && attempts[1] == (documents[1], true), "Shift+Enter requests elevation for the selected recent file");
+        Check(dialog.TryHandleKey(Key.Enter, ModifierKeys.Shift, true) &&
+              !dialog.TryHandleKey(Key.Enter, ModifierKeys.Alt, false) && attempts.Count == 2,
+              "Recent dialog ignores repeated Enter and other modifier combinations");
+        list.SelectedIndex = -1;
+        Check(dialog.TryHandleKey(Key.Enter, ModifierKeys.None, false) && attempts.Count == 2,
+              "No document selection means no launch");
+        Check(RecentFilesDialog.IsDoubleClick(documents[0], MouseButton.Left, documents[0], MouseButton.Left, 2) &&
+              RecentFilesDialog.IsDoubleClick(documents[0], MouseButton.Right, documents[0], MouseButton.Right, 2) &&
+              !RecentFilesDialog.IsDoubleClick(documents[0], MouseButton.Left, documents[1], MouseButton.Left, 2) &&
+              !RecentFilesDialog.IsDoubleClick(documents[0], MouseButton.Left, documents[0], MouseButton.Right, 2) &&
+              !RecentFilesDialog.IsDoubleClick(documents[0], MouseButton.Left, documents[0], MouseButton.Left, 1),
+              "Recent double clicks require the same file and the same mouse button");
+        dialog.Close();
+
+        available = true;
+        // Interact with the actual modal dialog through the same key handler.
+        // No physical input or executable launch is injected.
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            var recent = window.OwnedWindows.Cast<Window>().OfType<RecentFilesDialog>().Single();
+            recent.TryHandleKey(Key.Enter, ModifierKeys.Shift, false);
+        }));
+        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) && reads == 2 &&
+              launches.Count == 1 && launches[0].Elevated && launches[0].Arguments.Last() == firstPath &&
+              !window.IsVisible, "Alt+Enter opens the modal Recent dialog and successful launch hides the launcher");
     }
 
     private static void CheckArrowNavigation(string root)

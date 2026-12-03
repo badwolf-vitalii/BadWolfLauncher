@@ -25,6 +25,7 @@ public partial class MainWindow : Window, IDisposable
     private readonly MainViewModel _model;
     private readonly LaunchPlanner _planner;
     private readonly Func<LaunchPlan, bool> _launch;
+    private readonly Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>> _recentDocuments;
     private readonly WindowsStartup _startup = new();
     private GlobalHotkey? _hotkey;
     private ModifierHotkey? _modifierHotkey;
@@ -43,10 +44,12 @@ public partial class MainWindow : Window, IDisposable
     private bool _exiting;
     private bool _disposed;
 
-    internal MainWindow(MainViewModel model, Func<LaunchPlan, bool>? launch = null)
+    internal MainWindow(MainViewModel model, Func<LaunchPlan, bool>? launch = null,
+        Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>>? recentDocuments = null)
     {
         _model = model;
         _launch = launch ?? WindowsLauncher.Launch;
+        _recentDocuments = recentDocuments ?? RecentDocuments.Read;
         _planner = new LaunchPlanner(new WindowsLauncher(() => _model.Settings));
         ThemeManager.Apply(_model.Settings.Theme);
         InitializeComponent();
@@ -204,6 +207,12 @@ public partial class MainWindow : Window, IDisposable
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
 
         if (TryNavigateShortcuts(key, modifiers, Keyboard.FocusedElement as DependencyObject))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (TryHandleRecentShortcut(key, modifiers, e.IsRepeat))
         {
             e.Handled = true;
             return;
@@ -489,6 +498,26 @@ public partial class MainWindow : Window, IDisposable
         item.BringIntoView();
         FocusManager.SetFocusedElement(this, item);
         item.Focus();
+    }
+
+    internal bool TryHandleRecentShortcut(Key key, ModifierKeys modifiers, bool isRepeat)
+    {
+        if (key != Key.Enter || modifiers != ModifierKeys.Alt || _model.Kind != ShortcutKind.Applications)
+            return false;
+        if (isRepeat || _dragging || _model.SelectedEntry is not Shortcut entry) return true;
+        TryOperation(() =>
+        {
+            var documents = _recentDocuments(entry);
+            if (documents.Count == 0) return;
+            _lastClicked = null;
+            _lastButton = null;
+            _dragCandidate = null;
+            CancelFilterFocus();
+            var dialog = new RecentFilesDialog(entry.Name, documents,
+                (file, elevated) => _launch(file.CreatePlan(elevated))) { Owner = this };
+            if (dialog.ShowDialog() == true) HideLauncher();
+        });
+        return true;
     }
 
     internal bool TryHandleLaunchShortcut(Key key, ModifierKeys modifiers, bool isRepeat)
