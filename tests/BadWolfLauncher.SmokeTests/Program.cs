@@ -54,6 +54,7 @@ try
     CheckLaunchPreferences(root, folder, file, exe);
     CheckApplicationArguments(root, exe, file);
     CheckGitExtensions(root);
+    CheckSettingsArchive(root, exe);
 
     var settingsPath = Path.Combine(root, "settings.json");
     var settingsStore = new SettingsStore(settingsPath);
@@ -183,9 +184,86 @@ static void CheckGitExtensions(string root)
     Check(db.Load().Shortcuts.Single().PreferredMode == LaunchMode.GitExtensions,
           "Git Extensions preference persists in SQLite");
     var archive = Path.Combine(root, "git-extensions.json");
-    ShortcutExchange.Export(archive, db.Load());
-    Check(ShortcutExchange.Import(archive).Shortcuts.Single().PreferredMode == LaunchMode.GitExtensions,
+    ShortcutExchange.Export(archive, db.Load(), new LauncherSettings());
+    Check(ShortcutExchange.Import(archive).Data.Shortcuts.Single().PreferredMode == LaunchMode.GitExtensions,
           "Git Extensions preference survives export and import");
+}
+
+static void CheckSettingsArchive(string root, string exe)
+{
+    var archivePath = Path.Combine(root, "full-backup.json");
+    var settings = new LauncherSettings
+    {
+        Theme = LauncherTheme.Light,
+        ZoomPercent = 140,
+        StartWithWindows = false,
+        EnableModifierHotkey = false,
+        Hotkey = new HotkeySettings { Key = "F12", Ctrl = false, Alt = true, Shift = true, Win = true }
+    };
+    var variable = "BADWOLF_ARCHIVE_TEST_" + Guid.NewGuid().ToString("N");
+    Environment.SetEnvironmentVariable(variable, root);
+    try
+    {
+        var portable = "%" + variable + "%" + Path.DirectorySeparatorChar + Path.GetFileName(exe);
+        settings.ProgramPaths[LaunchMode.Firefox] = exe;
+        settings.ProgramPaths[LaunchMode.NotepadPlusPlus] = portable;
+        settings.ProgramPaths[LaunchMode.VisualStudio] = Path.Combine(root, "missing.exe");
+        settings.ProgramPaths[LaunchMode.GitExtensions] = "relative.exe";
+        settings.ProgramPaths[LaunchMode.TotalCommander] = "";
+        settings.ProgramPaths[LaunchMode.Explorer] = exe;
+        ShortcutExchange.Export(archivePath, LauncherState.Empty, settings);
+
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(archivePath))!;
+        Check(json["Version"]!.GetValue<int>() == 3 && json["Settings"] is not null,
+              "Version 3 export includes application settings");
+        var raw = json["Settings"]!["ProgramPaths"]!;
+        Check(raw["VisualStudio"]!.GetValue<string>() == settings.ProgramPaths[LaunchMode.VisualStudio],
+              "Export preserves the original configured paths without filtering");
+
+        var imported = ShortcutExchange.Import(archivePath);
+        var restored = imported.Settings ?? throw new InvalidOperationException("Missing imported settings");
+        Check(imported.Version == 3 && restored.Theme == settings.Theme &&
+              restored.ZoomPercent == settings.ZoomPercent && restored.StartWithWindows == settings.StartWithWindows &&
+              restored.EnableModifierHotkey == settings.EnableModifierHotkey && restored.Hotkey == settings.Hotkey,
+              "All general settings and hotkey modifiers round-trip");
+        Check(restored.ProgramPaths.Count == 2 &&
+              restored.ProgramPaths[LaunchMode.Firefox] == exe &&
+              restored.ProgramPaths[LaunchMode.NotepadPlusPlus] == portable,
+              "Import retains existing executable paths and portable environment variables only");
+        Check(settings.ProgramPaths.Count == 6, "Import does not mutate the exported settings");
+
+        foreach (var version in new[] { 1, 2 })
+        {
+            var legacy = json.DeepClone();
+            legacy["Version"] = version;
+            legacy.AsObject().Remove("Settings");
+            File.WriteAllText(archivePath, legacy.ToJsonString());
+            Check(ShortcutExchange.Import(archivePath).Settings is null,
+                  $"Version {version} archive leaves settings unchanged");
+        }
+
+        var invalid = json.DeepClone();
+        invalid["Settings"]!["ZoomPercent"] = 999;
+        File.WriteAllText(archivePath, invalid.ToJsonString());
+        Throws<InvalidDataException>(() => ShortcutExchange.Import(archivePath));
+        invalid = json.DeepClone();
+        invalid["Settings"] = null;
+        File.WriteAllText(archivePath, invalid.ToJsonString());
+        Throws<InvalidDataException>(() => ShortcutExchange.Import(archivePath));
+        invalid = json.DeepClone();
+        invalid["Version"] = 4;
+        File.WriteAllText(archivePath, invalid.ToJsonString());
+        Throws<InvalidDataException>(() => ShortcutExchange.Import(archivePath));
+
+        // A path that exists but does not name an executable must be cleared.
+        var notExe = Path.Combine(root, "not-an-executable.txt");
+        File.WriteAllText(notExe, "");
+        settings.ProgramPaths[LaunchMode.TotalCommander] = notExe;
+        ShortcutExchange.Export(archivePath, LauncherState.Empty, settings);
+        Check(!ShortcutExchange.Import(archivePath).Settings!.ProgramPaths.ContainsKey(LaunchMode.TotalCommander),
+              "An existing non-executable file does not populate external application settings");
+    }
+    finally { Environment.SetEnvironmentVariable(variable, null); }
 }
 
 static void CheckApplicationArguments(string root, string exe, string file)
@@ -231,18 +309,19 @@ static void CheckApplicationArguments(string root, string exe, string file)
           "Invalid arguments do not change saved shortcuts");
 
     var archivePath = Path.Combine(root, "arguments.json");
-    ShortcutExchange.Export(archivePath, saved);
-    var imported = ShortcutExchange.Import(archivePath);
+    ShortcutExchange.Export(archivePath, saved, new LauncherSettings());
+    var imported = ShortcutExchange.Import(archivePath).Data;
     Check(imported.Shortcuts.Single(x => x.Id == app.Id).LaunchArguments == arguments,
           "JSON archive preserves quoted application arguments");
     Check(saved.Merge(imported).Shortcuts.Count(x => x.LaunchArguments == arguments) == 2,
           "Merge preserves original and copied application arguments");
     var legacy = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(archivePath))!;
     legacy["Version"] = 1;
+    legacy.AsObject().Remove("Settings");
     foreach (var item in legacy["Data"]!["Shortcuts"]!.AsArray())
         item!.AsObject().Remove("LaunchArguments");
     File.WriteAllText(archivePath, legacy.ToJsonString());
-    Check(ShortcutExchange.Import(archivePath).Shortcuts.All(x => x.LaunchArguments is null),
+    Check(ShortcutExchange.Import(archivePath).Data.Shortcuts.All(x => x.LaunchArguments is null),
           "Version 1 archive imports with empty application arguments");
 }
 
@@ -302,8 +381,8 @@ static void CheckLaunchPreferences(string root, string folder, string file, stri
     Check(moved.Shortcuts.Single(s => s.Id == copy.Id).PreferredMode == folderEntry.PreferredMode, "Moving retains launch preference");
 
     var archivePath = Path.Combine(root, "preferences.json");
-    ShortcutExchange.Export(archivePath, loaded);
-    var imported = ShortcutExchange.Import(archivePath);
+    ShortcutExchange.Export(archivePath, loaded, new LauncherSettings());
+    var imported = ShortcutExchange.Import(archivePath).Data;
     Check(imported.Shortcuts.Single(s => s.Id == a.Id).PreferredMode == LaunchMode.TotalCommander &&
           imported.Shortcuts.Single(s => s.Id == b.Id).PreferredMode == LaunchMode.NotepadPlusPlus,
           "JSON archive round-trips preferred applications");
@@ -313,7 +392,7 @@ static void CheckLaunchPreferences(string root, string folder, string file, stri
     foreach (var item in legacyJson["Data"]!["Shortcuts"]!.AsArray())
         item!.AsObject().Remove("PreferredMode");
     File.WriteAllText(archivePath, legacyJson.ToJsonString());
-    var legacyArchive = ShortcutExchange.Import(archivePath);
+    var legacyArchive = ShortcutExchange.Import(archivePath).Data;
     Check(legacyArchive.Shortcuts.Single(s => s.Id == a.Id).EffectiveMode == LaunchMode.Explorer &&
           legacyArchive.Shortcuts.Single(s => s.Id == b.Id).EffectiveMode == LaunchMode.Default,
           "Older JSON archives without preferred modes remain compatible");
@@ -398,8 +477,8 @@ static void CheckHierarchy(string root, string folder, string file)
     Check(copied.Children(kind, a.Id).Last().Id == copy.Id, "Copy is appended to its group");
 
     var archive = Path.Combine(root, "library.json");
-    ShortcutExchange.Export(archive, loaded);
-    var imported = ShortcutExchange.Import(archive);
+    ShortcutExchange.Export(archive, loaded, new LauncherSettings());
+    var imported = ShortcutExchange.Import(archive).Data;
     Check(imported.Groups.OrderBy(g => g.Id).SequenceEqual(loaded.Groups.OrderBy(g => g.Id)) &&
           imported.Shortcuts.OrderBy(s => s.Id).SequenceEqual(loaded.Shortcuts.OrderBy(s => s.Id)), "JSON archive round-trips all records");
     var merged = loaded.Merge(imported);

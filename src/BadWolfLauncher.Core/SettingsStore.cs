@@ -14,12 +14,18 @@ public sealed class SettingsStore
     public LauncherSettings Load()
     {
         if (!File.Exists(_path)) return new();
-        var settings = JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(_path), Options);
+        var settings = JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(_path), Options)
+            ?? throw new InvalidDataException("The launcher settings are invalid.");
+        Validate(settings);
+        return settings;
+    }
+
+    internal static void Validate(LauncherSettings settings)
+    {
         if (settings is null || settings.Hotkey is null || settings.ProgramPaths is null ||
             string.IsNullOrWhiteSpace(settings.Hotkey.Key) || !Enum.IsDefined(settings.Theme) ||
             !LauncherZoom.IsValid(settings.ZoomPercent))
             throw new InvalidDataException("The launcher settings are invalid.");
-        return settings;
     }
 
     public void Save(LauncherSettings settings)

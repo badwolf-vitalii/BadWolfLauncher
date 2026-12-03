@@ -39,6 +39,7 @@ internal sealed class MainViewModel : NotifyModel
 {
     private readonly ShortcutStore _store;
     private readonly SettingsStore _settingsStore;
+    private readonly string _backupDirectory;
     private LauncherState _state;
     private int _selectedTab;
     private string _filter = "";
@@ -46,10 +47,12 @@ internal sealed class MainViewModel : NotifyModel
     private TreeRowViewModel? _selectedRow;
     private readonly LaunchMode[] _modes = { LaunchMode.Explorer, LaunchMode.Default, LaunchMode.Default, LaunchMode.Default };
 
-    public MainViewModel(ShortcutStore store, SettingsStore settingsStore)
+    public MainViewModel(ShortcutStore store, SettingsStore settingsStore, string? backupDirectory = null)
     {
         _store = store;
         _settingsStore = settingsStore;
+        _backupDirectory = backupDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BadWolfLauncher", "Backups");
         _state = store.Load();
         Settings = settingsStore.Load();
         Refresh();
@@ -230,17 +233,46 @@ internal sealed class MainViewModel : NotifyModel
         if (new[] { "shortcuts.db", "settings.json" }.Any(x =>
             string.Equals(target, Path.Combine(dataRoot, x), StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Choose an archive file outside the active database and settings files.");
-        ShortcutExchange.Export(target, _state);
+        ShortcutExchange.Export(target, _state, Settings);
     }
 
-    public string Import(LauncherState imported, bool replace)
+    public string Import(LauncherArchive imported, bool replace, Action<LauncherSettings, Action> applySettings)
     {
-        var next = replace ? imported : _state.Merge(imported);
+        var next = replace ? imported.Data : _state.Merge(imported.Data);
         next.Validate();
-        var backup = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "BadWolfLauncher", "Backups", $"shortcuts-{DateTime.Now:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}.json");
-        ShortcutExchange.Export(backup, _state);
-        Commit(next);
+        var backup = Path.Combine(_backupDirectory, $"launcher-{DateTime.Now:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}.json");
+        ShortcutExchange.Export(backup, _state, Settings);
+
+        if (imported.Settings is LauncherSettings settings)
+        {
+            // Apply the Windows registrations using the same rollback logic as
+            // the settings editor. Its persistence callback writes settings and
+            // the library; a failed SQLite transaction restores the old JSON.
+            var previous = Settings;
+            applySettings(settings, () =>
+            {
+                SaveSettings(settings);
+                try { _store.Save(next); }
+                catch (Exception importError)
+                {
+                    try { SaveSettings(previous); }
+                    catch (Exception restoreError)
+                    {
+                        throw new InvalidOperationException("Import failed and previous settings could not be restored. " +
+                            "Backup: " + backup + "\n" + importError.Message + "\n" + restoreError.Message,
+                            new AggregateException(importError, restoreError));
+                    }
+                    throw;
+                }
+            });
+        }
+        else
+        {
+            _store.Save(next);
+        }
+
+        _state = next;
+        Refresh();
         return backup;
     }
 

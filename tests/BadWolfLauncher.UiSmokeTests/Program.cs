@@ -451,6 +451,7 @@ internal static class Program
             CheckFilterAndKeyboardLaunch(root);
             CheckArrowNavigation(root);
             CheckRecentFiles(root);
+            CheckLibraryAndSettingsImport(root);
             var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false, ZoomPercent = 130 }, _ => { });
             Check(LogicalDescendants(settingsEditor).OfType<CheckBox>().Any(x =>
                 Equals(x.Content, "Also open with Ctrl+Alt+Win") && x.IsChecked == false),
@@ -531,6 +532,114 @@ internal static class Program
             }
         }
         finally { host.Close(); }
+    }
+
+    private static void CheckLibraryAndSettingsImport(string root)
+    {
+        var directory = Path.Combine(root, "import-settings");
+        Directory.CreateDirectory(directory);
+        var store = new ShortcutStore(Path.Combine(directory, "library.db"));
+        var settingsStore = new SettingsStore(Path.Combine(directory, "settings.json"));
+        var backupDirectory = Path.Combine(directory, "backups");
+        var original = new LauncherSettings { Theme = LauncherTheme.Dark, ZoomPercent = 100, StartWithWindows = false };
+        original.ProgramPaths[LaunchMode.Firefox] = Path.Combine(directory, "local.exe");
+        File.WriteAllText(original.ProgramPaths[LaunchMode.Firefox], "");
+        settingsStore.Save(original);
+        var model = new MainViewModel(store, settingsStore, backupDirectory);
+        var existing = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Local folder", "", directory, null);
+        model.SaveShortcut(existing);
+        var exportPath = Path.Combine(directory, "export.json");
+        model.Export(exportPath);
+        Check(ShortcutExchange.Import(exportPath).Settings?.ProgramPaths[LaunchMode.Firefox] ==
+              original.ProgramPaths[LaunchMode.Firefox], "The launcher exports its actual current settings");
+
+        var importedSettings = new LauncherSettings
+        {
+            Theme = LauncherTheme.Light, ZoomPercent = 130, StartWithWindows = false,
+            EnableModifierHotkey = false, Hotkey = new HotkeySettings { Key = "F8" }
+        };
+        importedSettings.ProgramPaths[LaunchMode.Firefox] = Path.Combine(directory, "missing.exe");
+        importedSettings.ProgramPaths[LaunchMode.GitExtensions] = original.ProgramPaths[LaunchMode.Firefox];
+        var remote = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Imported folder", "", root, null);
+        var incomingPath = Path.Combine(directory, "incoming.json");
+        ShortcutExchange.Export(incomingPath, LauncherState.Empty.SaveShortcut(remote), importedSettings);
+        var incoming = ShortcutExchange.Import(incomingPath);
+
+        var applied = 0;
+        // Exercise the real persistence callback without touching the actual
+        // Windows global hotkeys or startup registration during UI smoke tests.
+        void Apply(LauncherSettings selected, Action persist)
+        {
+            Check(selected.Theme == importedSettings.Theme, "Imported settings are passed to the live registration path");
+            applied++;
+            persist();
+        }
+
+        var backup = model.Import(incoming, false, Apply);
+        var before = ShortcutExchange.Import(backup);
+        Check(before.Data.Shortcuts.Single().Id == existing.Id &&
+              before.Settings is { ZoomPercent: 100 } previousSettings &&
+              previousSettings.ProgramPaths[LaunchMode.Firefox] == original.ProgramPaths[LaunchMode.Firefox],
+              "The pre-import backup includes the previous library and settings");
+        Check(store.Load().Shortcuts.Count == 2 && applied == 1 &&
+              model.Settings.Theme == LauncherTheme.Light && settingsStore.Load().ZoomPercent == 130 &&
+              !model.Settings.ProgramPaths.ContainsKey(LaunchMode.Firefox) &&
+              settingsStore.Load().ProgramPaths[LaunchMode.GitExtensions] == original.ProgramPaths[LaunchMode.Firefox],
+              "Merge keeps existing shortcuts and applies sanitized archived settings");
+
+        var editor = new SettingsEditor(model.Settings, _ => { });
+        try
+        {
+            var boxes = LogicalDescendants(editor).OfType<TextBox>().Select(x => x.Text).ToArray();
+            Check(boxes.Length == 5 && boxes.Count(x => x == "") == 4 &&
+                  boxes.Contains(original.ProgramPaths[LaunchMode.Firefox]),
+                  "Missing external applications are blank in the actual Settings editor");
+        }
+        finally { editor.Close(); }
+
+        model.Import(incoming, true, Apply);
+        Check(store.Load().Shortcuts.Single().Id == remote.Id && applied == 2 &&
+              settingsStore.Load().Hotkey == importedSettings.Hotkey,
+              "Replace restores the library and settings");
+
+        var legacy = incoming with { Version = 2, Settings = null };
+        model.Import(legacy, true, (_, _) => throw new InvalidOperationException("Legacy settings must not be applied"));
+        Check(applied == 2 && model.Settings.ZoomPercent == 130 && settingsStore.Load().Theme == LauncherTheme.Light,
+              "Legacy archives keep the current settings");
+
+        var rejected = incoming with { Data = LauncherState.Empty };
+        try
+        {
+            model.Import(rejected, true, (_, _) => throw new InvalidOperationException("Hotkey conflict"));
+            throw new Exception("Expected import registration failure");
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "Hotkey conflict") { }
+        Check(store.Load().Shortcuts.Single().Id == remote.Id && settingsStore.Load().ZoomPercent == 130,
+              "A failed settings registration leaves the existing library and settings untouched");
+
+        // Simulate a database write failure after settings have been saved:
+        // temporarily hold a directory in place of the database file.
+        var databasePath = Path.Combine(directory, "library.db");
+        var savedDatabasePath = databasePath + ".saved";
+        File.Move(databasePath, savedDatabasePath);
+        Directory.CreateDirectory(databasePath);
+        try
+        {
+            var replacement = incoming with { Settings = original, Data = LauncherState.Empty };
+            var failed = false;
+            try { model.Import(replacement, true, (_, persist) => persist()); }
+            catch (Microsoft.Data.Sqlite.SqliteException) { failed = true; }
+            Check(failed && settingsStore.Load().ZoomPercent == 130 &&
+                  model.Settings.Theme == LauncherTheme.Light,
+                  "A failed library write restores the previous settings");
+        }
+        finally
+        {
+            Directory.Delete(databasePath);
+            File.Move(savedDatabasePath, databasePath);
+        }
+        Check(store.Load().Shortcuts.Single().Id == remote.Id,
+              "The original database survives a failed import");
     }
 
     private static void CheckRecentFiles(string root)

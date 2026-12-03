@@ -102,9 +102,11 @@ Removing a saved shortcut must never delete the original folder, file, or applic
 
 ### Import and export
 
-Use **Export** to save all four tabs' groups and shortcuts as a versioned JSON archive. The current archive format is version 2; importing version 1 is supported. It includes names, descriptions, targets, preferred opening applications, application launch arguments, nesting, ordering, and expansion state; it does not contain application settings or the target files themselves.
+Use **Export** to save all four tabs' groups and shortcuts together with all launcher settings as a versioned JSON archive. Format version 3 includes names, descriptions, targets, preferred opening applications, application launch arguments, nesting, ordering, expansion state, appearance, interface scale, startup preferences, both global hotkeys, and configured external application paths. The target files and executables themselves are not included. Versions 1 and 2 remain supported and leave the receiving computer's settings unchanged.
 
-Use **Import** to load an archive. Choose **Merge** to retain your current library and add imported copies (new IDs), or **Replace** to replace the entire library after an additional confirmation. Imported targets are not launched. Archives are validated before database changes; before either import mode, the current library is automatically backed up in `%LOCALAPPDATA%\BadWolfLauncher\Backups`. Import changes are committed atomically. The archive size limit is 32 MiB.
+Use **Import** to load an archive. Choose **Merge** to retain your current library and add imported copies (new IDs), or **Replace** to replace the entire library after an additional confirmation. Both modes restore settings from version 3 archives and apply the theme, scale, global hotkeys and Windows startup preference immediately. Each external application override is retained only if it resolves (including environment variables) to an existing absolute .exe file on this computer. Missing or invalid overrides are cleared, not replaced with the old local value or a guessed path. Blank fields retain the normal automatic detection behavior. Imported shortcuts themselves are not removed or launched.
+
+Archives are validated before database changes; before either import mode, the current library and settings are automatically backed up in `%LOCALAPPDATA%\BadWolfLauncher\Backups`. A conflicting global hotkey or other settings registration failure prevents the library import. The SQLite library write is transactional; if it fails after the settings file was written, the previous settings and Windows registrations are restored where possible, and the backup is retained. The archive size limit is 32 MiB.
 
 ## 1. Folders
 
@@ -238,7 +240,7 @@ The interface uses custom Light and Dark WPF palettes, indigo navigation and pri
 - [ ] Create nested groups, reorder with Up/Down and drag-and-drop, move groups and shortcuts between groups and root, reject cyclic moves, preserve the order after restart.
 - [ ] Verify several cards fit on wide displays, the grid reflows on narrower displays, group headers and nesting remain distinct, and card left/right drop indicators agree with the resulting order.
 - [ ] Copy a shortcut, edit its copy, save or cancel without modifying the original.
-- [ ] Export all tabs and import using both Merge and Replace; confirm backup and preservation of hierarchy.
+- [ ] Export all tabs and settings, then import using both Merge and Replace; confirm hierarchy, backup, immediate theme/scale/hotkey/startup changes, and blank external application fields for missing paths. Import a version 1 or 2 archive and confirm current settings are retained. Verify a conflicting hotkey prevents library changes.
 - [ ] Text fields and open drop-down lists remain readable, including selected text, highlighted items, and disabled controls; selected shortcut names and descriptions remain visible. In particular, select part of a name with the mouse or Shift+arrow and verify all selected characters are still readable.
 - [ ] Normal and elevated launches for each supported program, including missing targets, invalid associations, Windows shortcut (.lnk) targets, policy-denied launches, and cancelled UAC.
 - [ ] Browse Start menu shortcuts for current user and all users; filter by name, select a trusted shortcut for a permitted application, save and verify that the original .lnk path is retained and its application icon is displayed without the shortcut arrow.

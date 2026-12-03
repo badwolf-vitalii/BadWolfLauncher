@@ -913,16 +913,16 @@ public partial class MainWindow : Window, IDisposable
         {
             var dialog = new SaveFileDialog
             {
-                Title = "Export all groups and shortcuts",
+                Title = "Export library and settings",
                 Filter = "BadWolfLauncher archive (*.json)|*.json",
                 DefaultExt = ".json",
                 AddExtension = true,
-                FileName = "BadWolfLauncher-shortcuts.json",
+                FileName = "BadWolfLauncher-backup.json",
                 OverwritePrompt = true
             };
             if (dialog.ShowDialog(this) != true) return;
             _model.Export(dialog.FileName);
-            MessageBox.Show(this, "All four tabs have been exported.", "BadWolfLauncher",
+            MessageBox.Show(this, "All four tabs and settings have been exported.", "BadWolfLauncher",
                 MessageBoxButton.OK, MessageBoxImage.Information);
         });
     }
@@ -933,14 +933,17 @@ public partial class MainWindow : Window, IDisposable
         {
             var dialog = new OpenFileDialog
             {
-                Title = "Import groups and shortcuts",
+                Title = "Import library and settings",
                 Filter = "BadWolfLauncher archive (*.json)|*.json",
                 CheckFileExists = true
             };
             if (dialog.ShowDialog(this) != true) return;
             var incoming = ShortcutExchange.Import(dialog.FileName);
             var choice = MessageBox.Show(this,
-                $"The archive contains {incoming.Groups.Count} groups and {incoming.Shortcuts.Count} shortcuts across all tabs.\n\n" +
+                $"The archive contains {incoming.Data.Groups.Count} groups and {incoming.Data.Shortcuts.Count} shortcuts across all tabs.\n\n" +
+                (incoming.Settings is not null
+                    ? "Both import modes restore the archived settings. External application paths that are missing on this computer will be cleared.\n\n"
+                    : "This older archive does not contain settings. Your current settings will be kept.\n\n") +
                 "Yes: merge (keep your current library and add imported copies).\n" +
                 "No: replace your entire library with the archive.\nCancel: make no changes.",
                 "Import BadWolfLauncher library", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Yes);
@@ -948,8 +951,8 @@ public partial class MainWindow : Window, IDisposable
             var replace = choice == MessageBoxResult.No;
             if (replace && !Confirm("Replace all existing groups and shortcuts in all four tabs?\nA backup will be created before importing."))
                 return;
-            var backup = _model.Import(incoming, replace);
-            MessageBox.Show(this, "Import completed.\nPrevious library backup:\n" + backup, "BadWolfLauncher",
+            var backup = _model.Import(incoming, replace, ApplySettings);
+            MessageBox.Show(this, "Import completed.\nPrevious library and settings backup:\n" + backup, "BadWolfLauncher",
                 MessageBoxButton.OK, MessageBoxImage.Information);
         });
     }
@@ -985,7 +988,10 @@ public partial class MainWindow : Window, IDisposable
         TryOperation(() => new SettingsEditor(_model.Settings, ApplySettings) { Owner = this }.ShowDialog());
     }
 
-    private void ApplySettings(LauncherSettings settings)
+    private void ApplySettings(LauncherSettings settings) =>
+        ApplySettings(settings, () => _model.SaveSettings(settings));
+
+    private void ApplySettings(LauncherSettings settings, Action persist)
     {
         var hotkey = _hotkey ?? throw new InvalidOperationException("Hotkey service is unavailable.");
         var modifierHotkey = _modifierHotkey ?? throw new InvalidOperationException("Modifier hotkey service is unavailable.");
@@ -1001,12 +1007,12 @@ public partial class MainWindow : Window, IDisposable
             modifierApplied = true;
             _startup.SetEnabled(settings.StartWithWindows);
             startupApplied = true;
-            _model.SaveSettings(settings);
+            persist();
         }
         catch (Exception saveError)
         {
             // A settings change is not committed until both the Windows
-            // registration and JSON persistence have succeeded.
+            // registration and persistence have succeeded.
             var restoreErrors = new System.Collections.Generic.List<Exception>();
             if (modifierApplied)
             {
