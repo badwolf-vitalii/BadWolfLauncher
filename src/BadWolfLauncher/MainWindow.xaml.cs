@@ -153,6 +153,12 @@ public partial class MainWindow : Window, IDisposable
         // Alt combinations are reported as Key.System by WPF.
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
 
+        if (TryHandleLibraryShortcut(key, modifiers, e.IsRepeat, Keyboard.FocusedElement is TextBoxBase))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (TrySelectMode(key, modifiers))
         {
             e.Handled = true;
@@ -193,6 +199,64 @@ public partial class MainWindow : Window, IDisposable
             _model.SelectedTab = tab;
             Tabs.Focus();
             e.Handled = true;
+        }
+    }
+
+    internal enum LibraryAction { AddShortcut, AddGroup, Delete, Copy, Earlier, Later }
+
+    internal static LibraryAction? ResolveLibraryShortcut(Key key, ModifierKeys modifiers, bool textEditing)
+    {
+        if (key == Key.N)
+        {
+            if (modifiers == ModifierKeys.Control) return LibraryAction.AddShortcut;
+            if (modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) return LibraryAction.AddGroup;
+        }
+
+        // Do not steal standard copy, delete or word navigation from a text
+        // editor, even when a shortcut or group is currently selected.
+        if (textEditing) return null;
+        if (key == Key.Delete && modifiers == ModifierKeys.None) return LibraryAction.Delete;
+        if (modifiers != ModifierKeys.Control) return null;
+        return key switch
+        {
+            Key.C => LibraryAction.Copy,
+            Key.Left => LibraryAction.Earlier,
+            Key.Right => LibraryAction.Later,
+            _ => null
+        };
+    }
+
+    internal bool CanExecuteLibraryAction(LibraryAction action) => !_dragging && (action switch
+    {
+        LibraryAction.AddShortcut or LibraryAction.AddGroup => true,
+        LibraryAction.Delete => _model.HasSelection,
+        LibraryAction.Copy => _model.HasShortcutSelection,
+        LibraryAction.Earlier or LibraryAction.Later => _model.CanReorder,
+        _ => false
+    });
+
+    internal bool TryHandleLibraryShortcut(Key key, ModifierKeys modifiers, bool isRepeat, bool textEditing)
+    {
+        if (ResolveLibraryShortcut(key, modifiers, textEditing) is not LibraryAction action) return false;
+        // A held key must not open another dialog or repeat a destructive
+        // action after that dialog closes.
+        if (!isRepeat) ExecuteLibraryAction(action);
+        return true;
+    }
+
+    private void ExecuteLibraryAction(LibraryAction action)
+    {
+        if (!CanExecuteLibraryAction(action)) return;
+        switch (action)
+        {
+            case LibraryAction.AddShortcut: EditShortcut(null); break;
+            case LibraryAction.AddGroup: EditGroup(null); break;
+            case LibraryAction.Delete: DeleteSelected(); break;
+            case LibraryAction.Copy:
+                if (_model.SelectedEntry is Shortcut entry) EditShortcut(entry, copy: true);
+                break;
+            case LibraryAction.Earlier: TryOperation(() => _model.MoveSelected(-1)); break;
+            case LibraryAction.Later: TryOperation(() => _model.MoveSelected(1)); break;
         }
     }
 
@@ -293,13 +357,13 @@ public partial class MainWindow : Window, IDisposable
     private void HeaderLayout_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (HeaderActions is null || HeaderBrand is null) return;
-        var compact = e.NewSize.Width < 830;
+        var compact = e.NewSize.Width < 650;
         Grid.SetRow(HeaderActions, compact ? 1 : 0);
         Grid.SetColumn(HeaderActions, compact ? 0 : 1);
         Grid.SetColumnSpan(HeaderActions, compact ? 2 : 1);
         Grid.SetColumnSpan(HeaderBrand, compact ? 2 : 1);
         HeaderActions.HorizontalAlignment = compact ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        HeaderActions.Margin = compact ? new Thickness(0, 10, 0, 0) : new Thickness(0);
+        HeaderActions.Margin = compact ? new Thickness(0, 5, 0, 0) : new Thickness(0);
     }
 
     internal bool TryFocusFilter(Key key, ModifierKeys modifiers)
@@ -511,7 +575,7 @@ public partial class MainWindow : Window, IDisposable
         });
     }
 
-    private void Add_Click(object sender, RoutedEventArgs e) => EditShortcut(null);
+    private void Add_Click(object sender, RoutedEventArgs e) => ExecuteLibraryAction(LibraryAction.AddShortcut);
     private void Edit_Click(object sender, RoutedEventArgs e) => EditSelected();
 
     private void EditSelected()
@@ -520,10 +584,7 @@ public partial class MainWindow : Window, IDisposable
         else if (_model.SelectedRow?.Group is ShortcutGroup group) EditGroup(group);
     }
 
-    private void Copy_Click(object sender, RoutedEventArgs e)
-    {
-        if (_model.SelectedEntry is Shortcut entry) EditShortcut(entry, copy: true);
-    }
+    private void Copy_Click(object sender, RoutedEventArgs e) => ExecuteLibraryAction(LibraryAction.Copy);
 
     private void EditShortcut(Shortcut? entry, bool copy = false)
     {
@@ -535,7 +596,9 @@ public partial class MainWindow : Window, IDisposable
         });
     }
 
-    private void Delete_Click(object sender, RoutedEventArgs e)
+    private void Delete_Click(object sender, RoutedEventArgs e) => ExecuteLibraryAction(LibraryAction.Delete);
+
+    private void DeleteSelected()
     {
         if (_model.SelectedEntry is Shortcut entry)
         {
@@ -547,7 +610,7 @@ public partial class MainWindow : Window, IDisposable
             TryOperation(() => _model.RemoveGroup(group));
     }
 
-    private void AddGroup_Click(object sender, RoutedEventArgs e) => EditGroup(null);
+    private void AddGroup_Click(object sender, RoutedEventArgs e) => ExecuteLibraryAction(LibraryAction.AddGroup);
 
     private void EditGroup(ShortcutGroup? group)
     {
@@ -559,8 +622,8 @@ public partial class MainWindow : Window, IDisposable
         });
     }
 
-    private void MoveUp_Click(object sender, RoutedEventArgs e) => TryOperation(() => _model.MoveSelected(-1));
-    private void MoveDown_Click(object sender, RoutedEventArgs e) => TryOperation(() => _model.MoveSelected(1));
+    private void MoveUp_Click(object sender, RoutedEventArgs e) => ExecuteLibraryAction(LibraryAction.Earlier);
+    private void MoveDown_Click(object sender, RoutedEventArgs e) => ExecuteLibraryAction(LibraryAction.Later);
 
     private void Export_Click(object sender, RoutedEventArgs e)
     {

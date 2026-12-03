@@ -443,6 +443,7 @@ internal static class Program
                 Check(modifierMonitor.Enabled, "Raw Input can be re-enabled");
             }
 
+            CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
             var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false, ZoomPercent = 130 }, _ => { });
             Check(LogicalDescendants(settingsEditor).OfType<CheckBox>().Any(x =>
@@ -524,6 +525,80 @@ internal static class Program
             }
         }
         finally { host.Close(); }
+    }
+
+    private static void CheckLibraryShortcuts(MainWindow window, MainViewModel model, string root)
+    {
+        var bindings = new (Key Key, ModifierKeys Modifiers, MainWindow.LibraryAction Action)[]
+        {
+            (Key.N, ModifierKeys.Control, MainWindow.LibraryAction.AddShortcut),
+            (Key.N, ModifierKeys.Control | ModifierKeys.Shift, MainWindow.LibraryAction.AddGroup),
+            (Key.Delete, ModifierKeys.None, MainWindow.LibraryAction.Delete),
+            (Key.C, ModifierKeys.Control, MainWindow.LibraryAction.Copy),
+            (Key.Left, ModifierKeys.Control, MainWindow.LibraryAction.Earlier),
+            (Key.Right, ModifierKeys.Control, MainWindow.LibraryAction.Later)
+        };
+        foreach (var binding in bindings)
+            Check(MainWindow.ResolveLibraryShortcut(binding.Key, binding.Modifiers, false) == binding.Action,
+                  $"Keyboard action {binding.Action} resolves to the same action as its button");
+        Check(bindings.Take(2).All(x => MainWindow.ResolveLibraryShortcut(x.Key, x.Modifiers, true) == x.Action),
+              "Add shortcut and group remain available while editing the filter");
+        Check(bindings.Skip(2).All(x => MainWindow.ResolveLibraryShortcut(x.Key, x.Modifiers, true) is null),
+              "Text editing keeps native copy, delete and word navigation");
+        Check(MainWindow.ResolveLibraryShortcut(Key.N, ModifierKeys.None, false) is null &&
+              MainWindow.ResolveLibraryShortcut(Key.C, ModifierKeys.Control | ModifierKeys.Shift, false) is null &&
+              MainWindow.ResolveLibraryShortcut(Key.Delete, ModifierKeys.Control, false) is null &&
+              MainWindow.ResolveLibraryShortcut(Key.Left, ModifierKeys.None, false) is null,
+              "Unrelated or modified keystrokes are not consumed");
+
+        model.SelectedTab = 3;
+        model.Filter = "";
+        var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Keyboard ordering");
+        model.SaveGroup(group);
+        var exe = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+        var first = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Keyboard first", "", exe, group.Id);
+        var second = first with { Id = Guid.NewGuid(), Name = "Keyboard second" };
+        model.SaveShortcut(first);
+        model.SaveShortcut(second);
+        PumpBindings();
+        Guid[] Order() => model.VisibleRows.Where(x => x.Item.ParentId == group.Id).Select(x => x.Id).ToArray();
+        Check(model.SelectedEntry?.Id == second.Id && Order().SequenceEqual(new[] { first.Id, second.Id }),
+              "Keyboard reorder test starts with the second sibling selected");
+        Check(window.TryHandleLibraryShortcut(Key.Left, ModifierKeys.Control, false, false) &&
+              Order().SequenceEqual(new[] { second.Id, first.Id }) && model.SelectedEntry?.Id == second.Id,
+              "Ctrl+Left moves the selected shortcut earlier and retains selection");
+        Check(window.TryHandleLibraryShortcut(Key.Right, ModifierKeys.Control, true, false) &&
+              Order().SequenceEqual(new[] { second.Id, first.Id }), "Held shortcut keys do not repeat actions");
+        Check(!window.TryHandleLibraryShortcut(Key.Right, ModifierKeys.Control, false, true) &&
+              Order().SequenceEqual(new[] { second.Id, first.Id }), "Ctrl+Right in the filter does not reorder");
+        Check(window.TryHandleLibraryShortcut(Key.Right, ModifierKeys.Control, false, false) &&
+              Order().SequenceEqual(new[] { first.Id, second.Id }), "Ctrl+Right moves the selected shortcut later");
+        Check(new ShortcutStore(Path.Combine(root, "library.db")).Load().Shortcuts
+                  .Where(x => x.GroupId == group.Id).OrderBy(x => x.SortOrder).Select(x => x.Id)
+                  .SequenceEqual(new[] { first.Id, second.Id }), "Keyboard reorder persists the sibling order");
+
+        model.Filter = "Keyboard";
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == second.Id);
+        Check(!window.CanExecuteLibraryAction(MainWindow.LibraryAction.Earlier) &&
+              window.TryHandleLibraryShortcut(Key.Left, ModifierKeys.Control, false, false) &&
+              Order().SequenceEqual(new[] { first.Id, second.Id }), "Filtering prevents keyboard reordering");
+        model.Filter = "";
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == group.Id);
+        Check(!window.CanExecuteLibraryAction(MainWindow.LibraryAction.Copy) &&
+              window.CanExecuteLibraryAction(MainWindow.LibraryAction.Delete),
+              "Copy requires a shortcut but Delete also supports groups");
+        model.SelectedRow = null;
+        Check(bindings.Take(2).All(x => window.CanExecuteLibraryAction(x.Action)) &&
+              bindings.Skip(2).All(x => !window.CanExecuteLibraryAction(x.Action)),
+              "Selection-dependent keyboard actions match button enablement");
+        Check(window.TryHandleLibraryShortcut(Key.Delete, ModifierKeys.None, false, false) &&
+              window.TryHandleLibraryShortcut(Key.C, ModifierKeys.Control, false, false),
+              "Delete and Copy without selection are safe no-ops");
+        // Modal actions use the same dispatch as buttons, but never open
+        // a real confirmation or editor during automated input tests.
+        Check(window.TryHandleLibraryShortcut(Key.N, ModifierKeys.Control, true, false) &&
+              window.TryHandleLibraryShortcut(Key.N, ModifierKeys.Control | ModifierKeys.Shift, true, false),
+              "Repeat suppression applies to both add dialogs");
     }
 
     private static void CheckZoom(MainWindow window, MainViewModel model, string root)
@@ -651,6 +726,22 @@ internal static class Program
         Check(Math.Abs(rootVisual.LayoutTransform.Value.M11 - 1.4) < 0.0001 &&
               library.ActualHeight > 0, "Zoomed-in library reflows and preserves a visible card viewport");
         preview.ResetZoom();
+
+        model.SelectedTab = 0;
+        rootVisual.Measure(new Size(1440, 900));
+        rootVisual.Arrange(new Rect(0, 0, 1440, 900));
+        PumpBindings();
+        rootVisual.UpdateLayout();
+        var header = (FrameworkElement)preview.FindName("HeaderBand");
+        var toolbar = (FrameworkElement)preview.FindName("ActionToolbar");
+        var topControls = (FrameworkElement)preview.FindName("TopControls");
+        var add = (Button)preview.FindName("AddShortcutButton");
+        Console.WriteLine($"Compact chrome (1440x900): header={header.ActualHeight}, toolbar={toolbar.ActualHeight}, total={topControls.ActualHeight}");
+        Check(header.ActualHeight > 0 && header.ActualHeight <= 48, "Wide header fits within 48 DIPs at 100 percent");
+        Check(toolbar.ActualHeight > 0 && toolbar.ActualHeight <= 75 && topControls.ActualHeight <= 165,
+              "Folder toolbar and navigation preserve vertical library space");
+        Check(add.ActualHeight > 0 && add.ActualHeight <= 31 && library.ActualHeight > 600,
+              "Compact action buttons leave a large library viewport");
     }
 
     private static void CheckAdaptiveLayout()

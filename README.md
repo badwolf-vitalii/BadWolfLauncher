@@ -30,6 +30,17 @@ The main window contains four tabs. Each tab is accessible by clicking its heade
 
 Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Alt+1 through Alt+5 select the corresponding Open with radio button on Folders (Explorer, Total Commander, CMD, PowerShell, Git Extensions); Alt+1 through Alt+4 select Default, Notepad++, Firefox and Visual Studio on Files. The shortcut is a temporary toolbar override, not a change to the stored shortcut preference. It does nothing for unavailable modes or other tabs. Unmodified number keys remain available for normal typing. Press F2 to edit the selected shortcut (name, description, target, and group) or group (name and parent). F2 does nothing when no item is selected. Press F3 to focus the name filter and select its current text without clearing it.
 
+| Keyboard shortcut | Library action |
+| --- | --- |
+| Ctrl+N | Add shortcut |
+| Ctrl+Shift+N | Add group or subgroup |
+| Del | Remove the selected shortcut or group (confirmation required) |
+| Ctrl+C | Open the copy editor for the selected shortcut |
+| Ctrl+Left | Move the selected item earlier among siblings |
+| Ctrl+Right | Move the selected item later among siblings |
+
+These commands use the same action and selection rules as the toolbar buttons. Reordering remains unavailable while filtering. When the filter has keyboard focus, Del, Ctrl+C and Ctrl+Left/Right keep their standard text-editing behavior; press Tab or select a card to return to library commands. Add commands are available even from the filter. Repeated key-down events do not repeat actions.
+
 ### Common features
 
 All four tabs support the following functionality:
@@ -198,13 +209,14 @@ The smoke tests cover persistence, filtering, group removal, target validation, 
 
 ## UI readability
 
-The interface uses custom Light and Dark WPF palettes, indigo navigation and primary actions, rounded controls, and responsive shortcut cards with full-width group headers. Dynamic palette resources update existing windows and editors without restarting. The layout preserves the existing flattened list and selection model; it realizes all currently visible items rather than using the previous virtualized vertical panel. Collapsed groups and filtering reduce the number of rendered items. Text inputs, drop-down items, cards and group headers use explicit foreground/background pairs. Keep names, descriptions, editable text, caret, and selection text readable in normal, hover, selected, focused, and disabled states. Any future UI library or theme changes must be checked in both light and dark themes, including open drop-down lists and selected items; do not inherit incompatible foreground and background colors.
+The interface uses custom Light and Dark WPF palettes, indigo navigation and primary actions, rounded controls, a compact single-line header and dense filter/action toolbar, and responsive shortcut cards with full-width group headers. Toolbar tooltips advertise the keyboard shortcuts; editor control sizes remain unchanged. Dynamic palette resources update existing windows and editors without restarting. The layout preserves the existing flattened list and selection model; it realizes all currently visible items rather than using the previous virtualized vertical panel. Collapsed groups and filtering reduce the number of rendered items. Text inputs, drop-down items, cards and group headers use explicit foreground/background pairs. Keep names, descriptions, editable text, caret, and selection text readable in normal, hover, selected, focused, and disabled states. Any future UI library or theme changes must be checked in both light and dark themes, including open drop-down lists and selected items; do not inherit incompatible foreground and background colors.
 
 ## Windows acceptance checklist
 
 - [ ] Startup registration and hidden launch after signing in. Disable startup in Settings, restart the launcher and verify that it remains disabled; re-enable startup and confirm the registry registration is restored.
 - [ ] Tray show/hide/exit, single-instance protection and configurable global hotkeys (including conflicts). Verify Ctrl+Alt+Win with either Windows key, in different press/release orders, while held, after release, and after disabling/re-enabling it. The launcher must open only after all three modifiers are released. Verify that Ctrl+Alt+Win+F9, Ctrl+Alt+Win+O, additional Shift, and quick extra-key taps never open the launcher; ensure other shortcuts and the existing configurable hotkey remain usable.
 - [ ] Full-screen display on monitors with different DPI settings; ESC hides the window.
+- [ ] Verify the compact header and toolbar leave room for cards at 100% zoom, and wrap or scroll at high zoom. Test Ctrl+N, Ctrl+Shift+N, Del, Ctrl+C and Ctrl+Left/Right, including disabled actions, delete confirmation and native text editing in the filter.
 - [ ] Alt+1–5 select folder opening modes, Alt+1–4 select file opening modes, including from the filter. Other tabs and unavailable mode numbers are unaffected.
 - [ ] Ctrl+mouse wheel zooms in/out without ordinary scrolling, Ctrl+0 resets, Settings offers the saved scale, and main and owned editor layouts remain usable on compact and high-DPI displays.
 - [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. F3 focuses and selects the name filter. Name filters, shortcut CRUD, descriptions and groups survive restart.

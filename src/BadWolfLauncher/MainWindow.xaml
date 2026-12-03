@@ -132,11 +132,34 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <!-- Compact chrome is scoped to the main window; editors retain
+             their existing, more spacious input and button sizes. -->
+        <Style x:Key="CompactButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="Padding" Value="9,3"/>
+            <Setter Property="Margin" Value="0,0,5,3"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style x:Key="CompactPrimaryButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="Padding" Value="9,3"/>
+            <Setter Property="Margin" Value="0,0,5,3"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style x:Key="CompactFilter" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style x:Key="CompactRadio" TargetType="RadioButton" BasedOn="{StaticResource {x:Type RadioButton}}">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Margin" Value="0,0,12,2"/>
+        </Style>
         <Style x:Key="NavigationTab" TargetType="TabItem">
-            <Setter Property="Padding" Value="20,10"/>
-            <Setter Property="Margin" Value="0,0,7,0"/>
-            <Setter Property="MinWidth" Value="116"/>
-            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Padding" Value="13,4"/>
+            <Setter Property="Margin" Value="0,0,5,0"/>
+            <Setter Property="MinWidth" Value="100"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
             <Setter Property="Background" Value="Transparent"/>
@@ -177,7 +200,7 @@
         <ScrollViewer x:Name="TopControls" Grid.Row="0" Focusable="False"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
-                <Border Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,0,0,1" Padding="30,18">
+                <Border x:Name="HeaderBand" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,0,0,1" Padding="18,5">
                     <Grid x:Name="HeaderLayout" SizeChanged="HeaderLayout_SizeChanged">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -188,27 +211,25 @@
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <WrapPanel x:Name="HeaderActions" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                            <Button Content="Import" Click="Import_Click"/>
-                            <Button Content="Export" Click="Export_Click"/>
-                            <Button x:Name="ThemeButton" Content="Theme" Click="Theme_Click" ToolTip="Switch light/dark appearance"/>
-                            <Button Content="Settings" Click="Settings_Click"/>
-                            <Button Content="Hide (Esc)" Click="Hide_Click" Margin="0"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Import" Click="Import_Click"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Export" Click="Export_Click"/>
+                            <Button Style="{StaticResource CompactButton}" x:Name="ThemeButton" Content="Theme" Click="Theme_Click" ToolTip="Switch light/dark appearance"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Settings" Click="Settings_Click"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Hide (Esc)" Click="Hide_Click" Margin="0,0,0,3"/>
                         </WrapPanel>
                         <StackPanel x:Name="HeaderBrand" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border Background="{DynamicResource Accent}" CornerRadius="11" Width="46" Height="46" Margin="0,0,13,0">
-                                <Viewbox Width="28" Height="28">
+                            <Border Background="{DynamicResource Accent}" CornerRadius="7" Width="30" Height="30" Margin="0,0,8,0">
+                                <Viewbox Width="20" Height="20">
                                     <Path Data="M 0,0 L 8,5 L 14,3 L 20,5 L 28,0 L 25,15 L 20,23 L 14,28 L 8,23 L 3,15 Z M 6,10 L 12,13 L 8,15 Z M 22,10 L 16,13 L 20,15 Z M 11,20 L 17,20 L 14,23 Z"
                                           Fill="White" Stretch="Uniform"/>
                                 </Viewbox>
                             </Border>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="BadWolfLauncher" FontSize="25" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
-                                <TextBlock Text="Your personal shortcut library" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
-                            </StackPanel>
+                            <TextBlock Text="BadWolfLauncher" FontSize="19" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Grid>
                 </Border>
-                <TabControl x:Name="Tabs" Margin="28,16,28,0" MinHeight="47"
+                <TabControl x:Name="Tabs" Margin="18,5,18,0" MinHeight="30"
                             SelectedIndex="{Binding SelectedTab, Mode=TwoWay}" Background="Transparent"
                             ItemContainerStyle="{StaticResource NavigationTab}">
                     <TabControl.Template>
@@ -224,23 +245,27 @@
                     <TabItem Header="Websites  ·  Ctrl+3"/>
                     <TabItem Header="Applications  ·  Ctrl+4"/>
                 </TabControl>
-                <Border Margin="28,13,28,15" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}"
-                        BorderThickness="1" CornerRadius="12" Padding="14">
+                <Border x:Name="ActionToolbar" Margin="18,5,18,6" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}"
+                        BorderThickness="1" CornerRadius="8" Padding="7,5">
                     <StackPanel>
                         <WrapPanel VerticalAlignment="Center">
-                            <TextBlock Text="Filter by name  ·  F3" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource Muted}"/>
-                            <TextBox x:Name="FilterBox" Width="260" Margin="0,0,8,0" AutomationProperties.Name="Filter by name"
+                            <TextBlock Text="Filter by name · F3" FontSize="12" VerticalAlignment="Center" Margin="0,0,7,3" Foreground="{DynamicResource Muted}"/>
+                            <TextBox x:Name="FilterBox" Width="210" Margin="0,0,5,3" Style="{StaticResource CompactFilter}" AutomationProperties.Name="Filter by name"
                                      Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"/>
-                            <Button Content="Clear" Click="ClearFilter_Click"/>
-                            <Button Content="+ Shortcut" Click="Add_Click" Style="{StaticResource PrimaryButton}"/>
-                            <Button Content="Edit (F2)" Click="Edit_Click" IsEnabled="{Binding HasSelection}"/>
-                            <Button Content="Delete" Click="Delete_Click" IsEnabled="{Binding HasSelection}"/>
-                            <Button Content="{Binding AddGroupLabel}" Click="AddGroup_Click"/>
-                            <Button Content="Copy" Click="Copy_Click" IsEnabled="{Binding HasShortcutSelection}"/>
-                            <Button Content="← Earlier" Click="MoveUp_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position earlier among its siblings"/>
-                            <Button Content="Later →" Click="MoveDown_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position later among its siblings"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Clear" Click="ClearFilter_Click"/>
+                            <Button x:Name="AddShortcutButton" Content="+ Shortcut" Click="Add_Click" Style="{StaticResource CompactPrimaryButton}"
+                                    ToolTip="Add shortcut (Ctrl+N)" AutomationProperties.AcceleratorKey="Ctrl+N"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Edit (F2)" Click="Edit_Click" IsEnabled="{Binding HasSelection}"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Delete" Click="Delete_Click" IsEnabled="{Binding HasSelection}"
+                                    ToolTip="Remove selected shortcut or group (Del)" AutomationProperties.AcceleratorKey="Del"/>
+                            <Button Style="{StaticResource CompactButton}" Content="{Binding AddGroupLabel}" Click="AddGroup_Click"
+                                    ToolTip="Add group or subgroup (Ctrl+Shift+N)" AutomationProperties.AcceleratorKey="Ctrl+Shift+N"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Copy" Click="Copy_Click" IsEnabled="{Binding HasShortcutSelection}"
+                                    ToolTip="Copy selected shortcut (Ctrl+C)" AutomationProperties.AcceleratorKey="Ctrl+C"/>
+                            <Button Style="{StaticResource CompactButton}" Content="← Earlier" Click="MoveUp_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position earlier among its siblings (Ctrl+Left)" AutomationProperties.AcceleratorKey="Ctrl+Left"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Later →" Click="MoveDown_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position later among its siblings (Ctrl+Right)" AutomationProperties.AcceleratorKey="Ctrl+Right"/>
                         </WrapPanel>
-                        <WrapPanel Margin="0,13,0,0">
+                        <WrapPanel Margin="0,3,0,0">
                             <WrapPanel.Style>
                                 <Style TargetType="WrapPanel">
                                     <Setter Property="Visibility" Value="Collapsed"/>
@@ -251,20 +276,20 @@
                                     </Style.Triggers>
                                 </Style>
                             </WrapPanel.Style>
-                            <TextBlock Text="Open with:" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                            <RadioButton x:Name="FolderExplorerRadio" Content="Explorer  ·  Alt+1" GroupName="Folders"
+                            <TextBlock Text="Open with:" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,2"/>
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FolderExplorerRadio" Content="Explorer  ·  Alt+1" GroupName="Folders"
                                 IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Explorer}"/>
-                            <RadioButton x:Name="FolderCommanderRadio" Content="Total Commander  ·  Alt+2" GroupName="Folders"
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FolderCommanderRadio" Content="Total Commander  ·  Alt+2" GroupName="Folders"
                                 IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=TotalCommander}"/>
-                            <RadioButton x:Name="FolderCmdRadio" Content="CMD  ·  Alt+3" GroupName="Folders"
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FolderCmdRadio" Content="CMD  ·  Alt+3" GroupName="Folders"
                                 IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Cmd}"/>
-                            <RadioButton x:Name="FolderPowerShellRadio" Content="PowerShell  ·  Alt+4" GroupName="Folders"
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FolderPowerShellRadio" Content="PowerShell  ·  Alt+4" GroupName="Folders"
                                 IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=PowerShell}"/>
-                            <RadioButton x:Name="FolderGitExtensionsRadio" Content="Git Extensions  ·  Alt+5" GroupName="Folders"
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FolderGitExtensionsRadio" Content="Git Extensions  ·  Alt+5" GroupName="Folders"
                                 ToolTip="Browse the Git repository; otherwise open the folder in Explorer."
                                 IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=GitExtensions}"/>
                         </WrapPanel>
-                        <WrapPanel Margin="0,13,0,0">
+                        <WrapPanel Margin="0,3,0,0">
                             <WrapPanel.Style>
                                 <Style TargetType="WrapPanel">
                                     <Setter Property="Visibility" Value="Collapsed"/>
@@ -275,14 +300,14 @@
                                     </Style.Triggers>
                                 </Style>
                             </WrapPanel.Style>
-                            <TextBlock Text="Open with:" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                            <RadioButton x:Name="FileDefaultRadio" Content="Default  ·  Alt+1" GroupName="Files"
+                            <TextBlock Text="Open with:" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,2"/>
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FileDefaultRadio" Content="Default  ·  Alt+1" GroupName="Files"
                                 IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Default}"/>
-                            <RadioButton x:Name="FileNotepadRadio" Content="Notepad++  ·  Alt+2" GroupName="Files"
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FileNotepadRadio" Content="Notepad++  ·  Alt+2" GroupName="Files"
                                 IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=NotepadPlusPlus}"/>
-                            <RadioButton x:Name="FileFirefoxRadio" Content="Firefox  ·  Alt+3" GroupName="Files"
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FileFirefoxRadio" Content="Firefox  ·  Alt+3" GroupName="Files"
                                 IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Firefox}"/>
-                            <RadioButton x:Name="FileVisualStudioRadio" Content="Visual Studio  ·  Alt+4" GroupName="Files"
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FileVisualStudioRadio" Content="Visual Studio  ·  Alt+4" GroupName="Files"
                                 IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=VisualStudio}"/>
                         </WrapPanel>
                     </StackPanel>
@@ -430,7 +455,7 @@
                            TextWrapping="Wrap" Margin="0,0,18,0" VerticalAlignment="Center"/>
                 <TextBlock x:Name="FooterKeyboardHint" Grid.Column="1"
                            Text="Ctrl+1–4: tabs   ·   F2: edit   ·   F3: filter   ·   Ctrl+wheel: zoom (100%)   ·   Esc: hide"
-                           ToolTip="Alt+number selects Open with. Ctrl+0 resets zoom."
+                           ToolTip="Ctrl+N: add shortcut; Ctrl+Shift+N: add group; Del: delete; Ctrl+C: copy shortcut; Ctrl+Left/Right: reorder; Alt+number: Open with; Ctrl+0: reset zoom."
                            Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Right"
                            VerticalAlignment="Center"/>
             </Grid>
