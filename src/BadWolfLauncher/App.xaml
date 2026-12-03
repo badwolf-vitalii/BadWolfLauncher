@@ -1,31 +1,32 @@
 <Application x:Class="BadWolfLauncher.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:services="clr-namespace:BadWolfLauncher.Services"
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
         <!-- Cool, light surfaces and a single indigo accent. Keep all states
              explicitly paired with readable foregrounds. -->
-        <SolidColorBrush x:Key="Surface" Color="#F1F4F9"/>
-        <SolidColorBrush x:Key="Ink" Color="#17263D"/>
-        <SolidColorBrush x:Key="Muted" Color="#53637C"/>
-        <SolidColorBrush x:Key="Accent" Color="#3659C8"/>
-        <SolidColorBrush x:Key="AccentHover" Color="#2949B2"/>
-        <SolidColorBrush x:Key="AccentPressed" Color="#213C96"/>
-        <SolidColorBrush x:Key="InputSurface" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="InputBorder" Color="#C7D1E0"/>
-        <SolidColorBrush x:Key="CardBorder" Color="#DCE3EF"/>
-        <SolidColorBrush x:Key="HoverSurface" Color="#EDF2FD"/>
-        <SolidColorBrush x:Key="SelectedSurface" Color="#DFE8FF"/>
-        <SolidColorBrush x:Key="SelectedBorder" Color="#6482D8"/>
-        <SolidColorBrush x:Key="TextSelectionSurface" Color="#83A6F0"/>
-        <SolidColorBrush x:Key="DisabledSurface" Color="#E9EDF3"/>
-        <SolidColorBrush x:Key="GroupSurface" Color="#E6EDF7"/>
-        <SolidColorBrush x:Key="IconSurface" Color="#F1F4FA"/>
-        <SolidColorBrush x:Key="DangerInk" Color="#A6293E"/>
-        <SolidColorBrush x:Key="ScrollGrip" Color="#BAC7D9"/>
-        <SolidColorBrush x:Key="ScrollHover" Color="#8C9FB9"/>
-        <SolidColorBrush x:Key="FolderInk" Color="#C28C35"/>
-        <SolidColorBrush x:Key="AccentInk" Color="#3659C8"/>
+        <SolidColorBrush x:Key="Surface" Color="{Binding Path=[Surface], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="Ink" Color="{Binding Path=[Ink], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="Muted" Color="{Binding Path=[Muted], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="Accent" Color="{Binding Path=[Accent], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="AccentHover" Color="{Binding Path=[AccentHover], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="AccentPressed" Color="{Binding Path=[AccentPressed], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="InputSurface" Color="{Binding Path=[InputSurface], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="InputBorder" Color="{Binding Path=[InputBorder], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="CardBorder" Color="{Binding Path=[CardBorder], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="HoverSurface" Color="{Binding Path=[HoverSurface], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="SelectedSurface" Color="{Binding Path=[SelectedSurface], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="SelectedBorder" Color="{Binding Path=[SelectedBorder], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="TextSelectionSurface" Color="{Binding Path=[TextSelectionSurface], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="DisabledSurface" Color="{Binding Path=[DisabledSurface], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="GroupSurface" Color="{Binding Path=[GroupSurface], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="IconSurface" Color="{Binding Path=[IconSurface], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="DangerInk" Color="{Binding Path=[DangerInk], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="ScrollGrip" Color="{Binding Path=[ScrollGrip], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="ScrollHover" Color="{Binding Path=[ScrollHover], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="FolderInk" Color="{Binding Path=[FolderInk], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
+        <SolidColorBrush x:Key="AccentInk" Color="{Binding Path=[AccentInk], Source={x:Static services:ThemeManager.Palette}, Mode=OneWay}"/>
         <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
         <Style TargetType="ToolTip">
             <Setter Property="Background" Value="{DynamicResource InputSurface}"/>
