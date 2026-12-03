@@ -370,6 +370,7 @@ internal sealed class GroupEditor : EditorWindow
 internal sealed class SettingsEditor : EditorWindow
 {
     private sealed record ZoomOption(int Percent, string Label);
+    internal sealed record HotkeyOption(string Value, string Label);
     private readonly ComboBox _zoomChoice;
 
     internal override void ApplyZoom(int percent)
@@ -419,8 +420,32 @@ internal sealed class SettingsEditor : EditorWindow
             .Concat(Enumerable.Range(0, 10).Select(x => "D" + x))
             .Concat(Enumerable.Range(1, 24).Select(x => "F" + x))
             .Concat(new[] { "Space", "Tab", "Enter", "Escape", "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Left", "Right", "Up", "Down" })
-            .Append(settings.Hotkey.Key).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var key = new ComboBox { ItemsSource = keys, SelectedItem = keys.First(x => x.Equals(settings.Hotkey.Key, StringComparison.OrdinalIgnoreCase)) };
+            .Concat(new[] { nameof(Key.Oem3), nameof(Key.Oem7) })
+            .ToArray();
+        // OEM keys have multiple WPF enum aliases (Oem3/OemTilde,
+        // Oem7/OemQuotes). Show one friendly option for each physical key.
+        var savedKey = settings.Hotkey.Key;
+        if (Enum.TryParse<Key>(savedKey, true, out var parsed))
+        {
+            if (parsed == Key.Oem3) savedKey = nameof(Key.Oem3);
+            else if (parsed == Key.Oem7) savedKey = nameof(Key.Oem7);
+        }
+        var options = keys.Append(savedKey).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(value => new HotkeyOption(value, value switch
+            {
+                nameof(Key.Oem3) => "` / ~ (grave / tilde)",
+                nameof(Key.Oem7) => "' / \" (apostrophe / quote)",
+                _ => value
+            })).ToArray();
+        var key = new ComboBox
+        {
+            Name = "HotkeyChoice",
+            ItemsSource = options,
+            DisplayMemberPath = nameof(HotkeyOption.Label),
+            SelectedValuePath = nameof(HotkeyOption.Value),
+            SelectedValue = options.First(x => x.Value.Equals(savedKey, StringComparison.OrdinalIgnoreCase)).Value,
+            ToolTip = "OEM punctuation keys depend on the active keyboard layout. Shift is configured separately above."
+        };
         AddField("Global hotkey key", key);
 
         var modifierHotkey = new CheckBox
@@ -455,7 +480,7 @@ internal sealed class SettingsEditor : EditorWindow
         {
             var hotkey = new HotkeySettings
             {
-                Key = key.SelectedItem as string ?? throw new ArgumentException("Choose a key."),
+                Key = key.SelectedValue as string ?? throw new ArgumentException("Choose a key."),
                 Ctrl = ctrl.IsChecked == true,
                 Alt = alt.IsChecked == true,
                 Shift = shift.IsChecked == true,

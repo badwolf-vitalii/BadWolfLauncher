@@ -444,6 +444,7 @@ internal static class Program
                 Check(modifierMonitor.Enabled, "Raw Input can be re-enabled");
             }
 
+            CheckHotkeyPunctuation(root);
             CheckBranding(window);
             CheckShortcutLabels(window);
             CheckLibraryShortcuts(window, model, root);
@@ -1032,6 +1033,53 @@ internal static class Program
         Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
               launched.Count == 4 && launched[^1].FileName == url && !launched[^1].Elevated &&
               !window.IsVisible, "Successful keyboard launch hides the launcher just like a double click");
+    }
+
+    private static void CheckHotkeyPunctuation(string root)
+    {
+        Check(KeyInterop.VirtualKeyFromKey(Key.Oem3) == 0xC0 &&
+              KeyInterop.VirtualKeyFromKey(Key.Oem7) == 0xDE,
+              "Grave/tilde and apostrophe/quote map to VK_OEM_3 and VK_OEM_7");
+
+        var store = new SettingsStore(Path.Combine(root, "punctuation-hotkey.json"));
+        var settings = new LauncherSettings { Hotkey = new HotkeySettings { Key = nameof(Key.OemTilde), Shift = true } };
+        store.Save(settings);
+        var editor = new SettingsEditor(store.Load(), store.Save) { ShowActivated = false, Left = -10000, Top = -10000 };
+        var choice = LogicalDescendants(editor).OfType<ComboBox>().Single(x => x.Name == "HotkeyChoice");
+        var options = choice.Items.Cast<SettingsEditor.HotkeyOption>().ToArray();
+        Check(options.Count(x => x.Value == nameof(Key.Oem3)) == 1 &&
+              options.Single(x => x.Value == nameof(Key.Oem3)).Label.Contains("~") &&
+              options.Single(x => x.Value == nameof(Key.Oem7)).Label.Contains("'") &&
+              Equals(choice.SelectedValue, nameof(Key.Oem3)),
+              "Settings shows both punctuation keys and recognizes the saved tilde alias");
+        choice.SelectedValue = nameof(Key.Oem7);
+        var save = LogicalDescendants(editor).OfType<Button>().Single(x => Equals(x.Content, "Save"));
+        editor.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
+        Check(editor.ShowDialog() == true && store.Load().Hotkey.Key == nameof(Key.Oem7) &&
+              store.Load().Hotkey.Shift, "Selecting a punctuation key saves the WPF key name and preserves modifiers");
+
+        var reopened = new SettingsEditor(store.Load(), _ => { });
+        try
+        {
+            var selected = LogicalDescendants(reopened).OfType<ComboBox>().Single(x => x.Name == "HotkeyChoice");
+            Check(Equals(selected.SelectedValue, nameof(Key.Oem7)), "Saved punctuation key is selected after reopening");
+        }
+        finally { reopened.Close(); }
+
+        // Register with a temporary HWND on the CI desktop. No keyboard
+        // events are injected and Dispose releases the temporary hotkey.
+        using var source = new System.Windows.Interop.HwndSource(
+            new System.Windows.Interop.HwndSourceParameters("BadWolfLauncher punctuation hotkey test")
+            { Width = 1, Height = 1, WindowStyle = 0 });
+        using var hotkey = new GlobalHotkey(source, () => { });
+        hotkey.Register(settings.Hotkey);
+        var canonical = settings.Hotkey with { Key = nameof(Key.Oem3) };
+        hotkey.Register(canonical);
+        Check(hotkey.Active == canonical, "Changing an OEM alias does not re-register the same hotkey");
+        var quote = canonical with { Key = nameof(Key.Oem7) };
+        hotkey.Register(quote);
+        Check(hotkey.Active == quote, "Windows registers the apostrophe key with the configured modifiers");
     }
 
     private static void CheckBranding(MainWindow window)

@@ -33,6 +33,17 @@ internal sealed class GlobalHotkey : IDisposable
 
         var virtualKey = KeyInterop.VirtualKeyFromKey(key);
         if (virtualKey == 0) throw new ArgumentException("The selected hotkey is not supported.");
+
+        // Do not re-register an identical Windows hotkey just because an
+        // imported setting uses another enum alias or different casing.
+        if (_active is HotkeySettings previous && (previous with { Key = settings.Key }) == settings &&
+            Enum.TryParse<Key>(previous.Key, true, out var previousKey) &&
+            KeyInterop.VirtualKeyFromKey(previousKey) == virtualKey)
+        {
+            _active = settings;
+            return;
+        }
+
         var modifiers = 0x4000u; // MOD_NOREPEAT
         if (settings.Alt) modifiers |= 0x0001;
         if (settings.Ctrl) modifiers |= 0x0002;
