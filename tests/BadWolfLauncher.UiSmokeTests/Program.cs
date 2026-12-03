@@ -469,6 +469,13 @@ internal static class Program
             Check(pb.X > pa.X && Math.Abs(pb.Y - pa.Y) < 1,
                   $"Rendered {width}px library places sibling shortcuts side by side");
             Check(b.IsSelected, "Rendered library retains selected card");
+            var launchHint = (TextBlock)preview.FindName("FooterLaunchHint");
+            var keyboardHint = (TextBlock)preview.FindName("FooterKeyboardHint");
+            var leftEdge = launchHint.TranslatePoint(new Point(), rootVisual).X;
+            var rightEdge = keyboardHint.TranslatePoint(new Point(), rootVisual).X;
+            Check(leftEdge + launchHint.ActualWidth + 16 <= rightEdge &&
+                  launchHint.ActualHeight >= 16 && keyboardHint.ActualHeight >= 16,
+                  $"Rendered {width}px footer keeps launch and keyboard hints separate");
 
             var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(rootVisual);

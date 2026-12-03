@@ -405,10 +405,18 @@
             </Grid>
         </Grid>
         <Border Grid.Row="4" Padding="28,12" Background="{StaticResource InputSurface}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,1,0,0">
-            <DockPanel>
-                <TextBlock Text="Ctrl+1–4: switch tabs   ·   F2: edit   ·   F3: filter   ·   Esc: hide" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/>
-                <TextBlock Text="{Binding LaunchHint}" Foreground="{StaticResource Ink}"/>
-            </DockPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.2*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="FooterLaunchHint" Text="{Binding LaunchHint}" Foreground="{StaticResource Ink}"
+                           TextWrapping="Wrap" Margin="0,0,18,0" VerticalAlignment="Center"/>
+                <TextBlock x:Name="FooterKeyboardHint" Grid.Column="1"
+                           Text="Ctrl+1–4: switch tabs   ·   F2: edit   ·   F3: filter   ·   Esc: hide"
+                           Foreground="{StaticResource Muted}" TextWrapping="Wrap" TextAlignment="Right"
+                           VerticalAlignment="Center"/>
+            </Grid>
         </Border>
     </Grid>
 </Window>
