@@ -168,6 +168,32 @@ internal sealed class WindowsLauncher(Func<LauncherSettings> settings) : IProgra
             .Select(x => x.Trim()).FirstOrDefault(File.Exists);
     }
 
+    // Resolve the effective Windows open association, not a hard-coded
+    // extension list. Unsupported or unavailable handlers keep Default.
+    // This is a read-only Shell query; no program is started.
+    internal static LaunchMode DetectFileLaunchMode(string file)
+    {
+        if (string.IsNullOrWhiteSpace(file) || !Path.IsPathFullyQualified(file))
+            return LaunchMode.Default;
+        var extension = Path.GetExtension(file);
+        if (string.IsNullOrEmpty(extension) || extension.Length > 255)
+            return LaunchMode.Default;
+        return ClassifyAssociatedExecutable(QueryAssociation(2, extension));
+    }
+
+    internal static LaunchMode ClassifyAssociatedExecutable(string? executable)
+    {
+        if (string.IsNullOrWhiteSpace(executable)) return LaunchMode.Default;
+        var name = Path.GetFileName(Environment.ExpandEnvironmentVariables(executable.Trim().Trim('"')));
+        return name.ToLowerInvariant() switch
+        {
+            "notepad++.exe" => LaunchMode.NotepadPlusPlus,
+            "firefox.exe" => LaunchMode.Firefox,
+            "devenv.exe" or "vslauncher.exe" => LaunchMode.VisualStudio,
+            _ => LaunchMode.Default
+        };
+    }
+
     public LaunchPlan ResolveElevatedAssociation(string file)
     {
         if (string.Equals(Path.GetExtension(file), ".exe", StringComparison.OrdinalIgnoreCase))

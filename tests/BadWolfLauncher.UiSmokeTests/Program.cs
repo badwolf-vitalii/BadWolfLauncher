@@ -118,7 +118,62 @@ internal static class Program
             var fileRadios = LogicalDescendants(fileEditor).OfType<RadioButton>().ToArray();
             Check(fileRadios.Length == 4 && fileRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.NotepadPlusPlus,
                   "File editor shows all supported modes and its current preference");
+            var editTarget = LogicalDescendants(fileEditor).OfType<TextBox>().Single(x => x.Text == filePath);
+            editTarget.Text = Path.Combine(root, "page.html");
+            Check(fileRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.NotepadPlusPlus,
+                "Editing an existing file retains the saved mode when its target changes");
             fileEditor.Close();
+
+            Check(WindowsLauncher.ClassifyAssociatedExecutable(@"C:\Program Files\Notepad++\NOTEPAD++.EXE") == LaunchMode.NotepadPlusPlus,
+                "Notepad++ executable association is recognized");
+            Check(WindowsLauncher.ClassifyAssociatedExecutable("\"C:\\Program Files\\Mozilla Firefox\\firefox.exe\"") == LaunchMode.Firefox,
+                "Quoted Firefox executable association is recognized");
+            Check(WindowsLauncher.ClassifyAssociatedExecutable(@"C:\VS\Common7\IDE\devenv.exe") == LaunchMode.VisualStudio &&
+                  WindowsLauncher.ClassifyAssociatedExecutable(@"C:\VS\VSLauncher.exe") == LaunchMode.VisualStudio,
+                "Visual Studio and its version selector are recognized");
+            Check(WindowsLauncher.ClassifyAssociatedExecutable("WINWORD.EXE") == LaunchMode.Default &&
+                  WindowsLauncher.ClassifyAssociatedExecutable(null) == LaunchMode.Default,
+                "Unsupported or missing association keeps Default");
+            Check(WindowsLauncher.DetectFileLaunchMode(Path.Combine(root, "unknown.bw" + Guid.NewGuid().ToString("N"))) == LaunchMode.Default,
+                "Windows association query handles unregistered extensions");
+
+            var queried = new List<string>();
+            var newEditor = new EntryEditor(ShortcutKind.Files, null, model.Groups, detectFileMode: path =>
+            {
+                queried.Add(path);
+                return Path.GetExtension(path).ToLowerInvariant() switch
+                {
+                    ".txt" => LaunchMode.NotepadPlusPlus,
+                    ".html" => LaunchMode.Firefox,
+                    ".sln" => LaunchMode.VisualStudio,
+                    _ => LaunchMode.Default
+                };
+            });
+            var newRadios = LogicalDescendants(newEditor).OfType<RadioButton>().ToArray();
+            var targetBox = LogicalDescendants(newEditor).OfType<TextBox>().ElementAt(2);
+            Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.Default, "New file editor starts with Default");
+            targetBox.Text = filePath;
+            Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.NotepadPlusPlus &&
+                  queried.Last() == filePath, "Setting a new file target automatically selects its associated editor");
+            newRadios.Single(x => x.Tag is LaunchMode mode && mode == LaunchMode.Default).IsChecked = true;
+            LogicalDescendants(newEditor).OfType<TextBox>().First().Text = "Manual choice";
+            Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.Default,
+                "Manual mode choice survives unrelated field edits");
+            targetBox.Text = Path.Combine(root, "page.html");
+            Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.Firefox, "A new target refreshes the automatic selection");
+            targetBox.Text = Path.Combine(root, "project.sln");
+            Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.VisualStudio, "Visual Studio association updates radio");
+            targetBox.Text = Path.Combine(root, "document.docx");
+            Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.Default, "An unsupported associated app selects Default");
+            newEditor.Close();
+
+            var copyEditor = new EntryEditor(ShortcutKind.Files, file, model.Groups, copy: true,
+                detectFileMode: _ => throw new Exception("Copy must not query associations"));
+            var copyRadios = LogicalDescendants(copyEditor).OfType<RadioButton>().ToArray();
+            LogicalDescendants(copyEditor).OfType<TextBox>().Single(x => x.Text == filePath).Text = Path.Combine(root, "other.html");
+            Check(copyRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.NotepadPlusPlus,
+                "Copy editor preserves the source preference");
+            copyEditor.Close();
 
             var linkPath = Path.Combine(root, "Test application.lnk");
             var linkPlan = new LaunchPlan(linkPath, Array.Empty<string>(), null, true);

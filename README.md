@@ -100,7 +100,7 @@ The selected program must open the target directory or use it as its working dir
 
 The Files tab provides quick access to saved file paths.
 
-Each file shortcut has its own **Open with** setting in the Add/Edit/Copy editor. Selecting the shortcut activates its matching radio button. The default is the Windows file association. A toolbar change is temporary and does not change the stored preference; the Copy editor inherits the source preference.
+Each file shortcut has its own **Open with** setting in the Add/Edit/Copy editor. Selecting the shortcut activates its matching radio button. When adding a new file shortcut, browsing for a file or typing/pasting an absolute file path queries its current Windows open association. If the associated executable is Notepad++, Firefox, or Visual Studio (including the Visual Studio version selector), the matching radio button is selected automatically; all other or unknown associations select Default. The user can override this choice before saving. Changing the target in a new editor refreshes detection; editing or copying an existing shortcut retains its saved preference. The Default mode continues to use the current Windows file association. A toolbar change is temporary and does not change the stored preference.
 
 | Open with | Double left click | Double right click |
 | --- | --- | --- |
@@ -205,6 +205,7 @@ The current interface uses a light WPF palette with explicit foreground/backgrou
 - [ ] Text fields and open drop-down lists remain readable, including selected text, highlighted items, and disabled controls; selected shortcut names and descriptions remain visible. In particular, select part of a name with the mouse or Shift+arrow and verify all selected characters are still readable.
 - [ ] Normal and elevated launches for each supported program, including missing targets, invalid associations, Windows shortcut (.lnk) targets, policy-denied launches, and cancelled UAC.
 - [ ] Save different Open with preferences for files and folders; verify the selected toolbar radio, temporary override, copy, persistence after restart, and import/export.
+- [ ] Add file shortcuts using Browse and pasted paths with different Windows default associations; verify automatic radio selection, manual override before saving, fallback to Default, and preservation of existing and copied preferences.
 
 ## Development roadmap
 

@@ -81,7 +81,7 @@ internal sealed class EntryEditor : EditorWindow
     public Shortcut? Result { get; private set; }
 
     public EntryEditor(ShortcutKind kind, Shortcut? existing, IReadOnlyList<ShortcutGroup> groups,
-        Guid? defaultGroup = null, bool copy = false)
+        Guid? defaultGroup = null, bool copy = false, Func<string, LaunchMode>? detectFileMode = null)
         : base(copy ? "Copy shortcut" : existing is null ? "Add shortcut" : "Edit shortcut", 620)
     {
         _name.Text = copy && existing is not null ? existing.Name + " (copy)" : existing?.Name ?? "";
@@ -122,6 +122,23 @@ internal sealed class EntryEditor : EditorWindow
                 panel.Children.Add(radio);
             }
             AddField("Open with", panel);
+        }
+
+        if (kind == ShortcutKind.Files && existing is null && !copy)
+        {
+            // Browse assigns the same textbox as typing/paste, so both paths
+            // use the actual Windows file association. A manual radio choice
+            // remains until the target is changed again.
+            var detect = detectFileMode ?? WindowsLauncher.DetectFileLaunchMode;
+            _target.TextChanged += (_, _) =>
+            {
+                var target = _target.Text.Trim();
+                var detected = Path.IsPathFullyQualified(target) && Path.HasExtension(target)
+                    ? detect(target) : LaunchMode.Default;
+                if (!LaunchModes.IsAllowed(kind, detected)) detected = LaunchMode.Default;
+                var radio = modeButtons.First(x => x.Tag is LaunchMode mode && mode == detected);
+                radio.IsChecked = true;
+            };
         }
 
         AddButtons(() =>
