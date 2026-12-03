@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Threading;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows.Input;
@@ -559,12 +560,22 @@ internal static class Program
         var launches = new List<LaunchPlan>();
         var reads = 0;
         var available = false;
+        var uiThread = Environment.CurrentManagedThreadId;
+        var workerThread = 0;
+        var apartment = ApartmentState.Unknown;
+        string? queriedTarget = null;
+        using var releaseRead = new ManualResetEventSlim(true);
+        using var readStarted = new ManualResetEventSlim(false);
         var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "recent-files.db")),
             new SettingsStore(Path.Combine(root, "recent-files-settings.json")));
         using var window = new MainWindow(model, plan => { launches.Add(plan); return true; }, entry =>
         {
-            reads++;
-            Check(entry.Target == executable, "Only the selected application is queried");
+            Interlocked.Increment(ref reads);
+            workerThread = Environment.CurrentManagedThreadId;
+            apartment = Thread.CurrentThread.GetApartmentState();
+            queriedTarget = entry.Target;
+            readStarted.Set();
+            if (!releaseRead.Wait(TimeSpan.FromSeconds(15))) return Array.Empty<RecentDocument>();
             return available ? documents : Array.Empty<RecentDocument>();
         });
         window.ShowActivated = false;
@@ -580,11 +591,36 @@ internal static class Program
         model.SaveShortcut(entry);
         Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, true) && reads == 0,
               "Held Alt+Enter does not query or open another dialog");
-        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) && reads == 1 &&
-              launches.Count == 0 && window.OwnedWindows.Count == 0 && window.IsVisible,
-              "An empty Recent list opens no dialog and launches nothing");
+        var overlay = (Grid)window.FindName("RecentBusyOverlay");
+        var progress = (ProgressBar)window.FindName("RecentBusyProgress");
+        Check(overlay.Visibility == Visibility.Collapsed && !progress.IsIndeterminate,
+              "The busy indicator starts hidden");
+
+        // A deliberately slow lookup must leave the dispatcher responsive.
+        releaseRead.Reset();
+        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) &&
+              window.IsLoadingRecentFiles && overlay.Visibility == Visibility.Visible && progress.IsIndeterminate,
+              "Alt+Enter shows the animated busy indicator immediately");
+        PumpUntil(() => readStarted.IsSet);
+        Check(queriedTarget == executable && workerThread != uiThread && apartment == ApartmentState.STA,
+              "The selected application is queried on a separate STA thread");
+        Check(window.IsLoadingRecentFiles && overlay.IsVisible && progress.IsIndeterminate,
+              "The indicator stays visible while the dispatcher processes events");
+        window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false);
         window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt);
-        Check(reads == 2 && launches.Count == 0 && window.OwnedWindows.Count == 0 && window.IsVisible,
+        window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false);
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.None);
+        Check(Volatile.Read(ref reads) == 1 && launches.Count == 0,
+              "Additional Recent and launch requests are ignored while busy");
+        releaseRead.Set();
+        PumpUntil(() => !window.IsLoadingRecentFiles);
+        Check(reads == 1 && launches.Count == 0 && window.OwnedWindows.Count == 0 && window.IsVisible &&
+              overlay.Visibility == Visibility.Collapsed && !progress.IsIndeterminate,
+              "An empty Recent list hides the indicator without opening a dialog or launching anything");
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt);
+        PumpUntil(() => !window.IsLoadingRecentFiles);
+        Check(reads == 2 && launches.Count == 0 && window.OwnedWindows.Count == 0 && window.IsVisible &&
+              overlay.Visibility == Visibility.Collapsed,
               "Alt+double left-click with no recent files does not fall back to launching the application");
 
         var attempts = new List<(RecentDocument Document, bool Elevated)>();
@@ -611,42 +647,68 @@ internal static class Program
         dialog.Close();
 
         available = true;
-        // Interact with the actual modal dialog through the same key handler.
+        // Interact with the actual modal dialog after the async lookup.
         // No physical input or executable launch is injected.
-        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        void OpenRecentDocument(Action request, ModifierKeys modifiers)
         {
-            var recent = window.OwnedWindows.Cast<Window>().OfType<RecentFilesDialog>().Single();
-            recent.TryHandleKey(Key.Enter, ModifierKeys.Shift, false);
-        }));
-        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) && reads == 3 &&
-              launches.Count == 1 && launches[0].Elevated && launches[0].Arguments.Last() == firstPath &&
+            var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(10) };
+            timer.Tick += (_, _) =>
+            {
+                var recent = window.OwnedWindows.Cast<Window>().OfType<RecentFilesDialog>().FirstOrDefault(x => x.IsVisible);
+                if (recent is null) return;
+                timer.Stop();
+                Check(!window.IsLoadingRecentFiles && overlay.Visibility == Visibility.Collapsed && !progress.IsIndeterminate,
+                      "The indicator is hidden before the modal dialog is shown");
+                recent.TryHandleKey(Key.Enter, modifiers, false);
+            };
+            timer.Start();
+            try
+            {
+                request();
+                Check(window.IsLoadingRecentFiles && overlay.Visibility == Visibility.Visible,
+                      "Both Recent gestures start with the busy indicator");
+                PumpUntil(() => !window.IsVisible);
+            }
+            finally { timer.Stop(); }
+        }
+
+        OpenRecentDocument(() => window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false), ModifierKeys.Shift);
+        Check(reads == 3 && launches.Count == 1 && launches[0].Elevated && launches[0].Arguments.Last() == firstPath &&
               !window.IsVisible, "Alt+Enter opens the modal Recent dialog and successful launch hides the launcher");
 
         window.Show();
-        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-        {
-            var recent = window.OwnedWindows.Cast<Window>().OfType<RecentFilesDialog>().Single();
-            recent.TryHandleKey(Key.Enter, ModifierKeys.None, false);
-        }));
-        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt);
+        OpenRecentDocument(() => window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt), ModifierKeys.None);
         Check(reads == 4 && launches.Count == 2 && !launches[1].Elevated &&
               launches[1].Arguments.Last() == firstPath && !window.IsVisible,
               "Alt+double left-click opens the same modal Recent dialog as Alt+Enter");
 
         window.Show();
+        readStarted.Reset();
+        releaseRead.Reset();
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt);
+        PumpUntil(() => readStarted.IsSet);
+        window.Hide();
+        window.Show();
+        releaseRead.Set();
+        PumpUntil(() => !window.IsLoadingRecentFiles);
+        Check(reads == 5 && launches.Count == 2 && window.OwnedWindows.Count == 0 && window.IsVisible &&
+              overlay.Visibility == Visibility.Collapsed,
+              "Hiding and reopening during a lookup discards the stale dialog");
+
+        window.Show();
         window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.None);
-        Check(reads == 4 && launches.Count == 3 && !launches[2].Elevated &&
+        Check(reads == 5 && launches.Count == 3 && !launches[2].Elevated &&
               launches[2].FileName == executable && !launches[2].Arguments.Contains(firstPath),
               "Unmodified double left-click still launches the application itself");
 
         window.Show();
         window.ActivateClickedShortcut(entry, MouseButton.Right, ModifierKeys.Alt);
-        Check(reads == 4 && launches.Count == 4 && launches[3].Elevated &&
+        Check(reads == 5 && launches.Count == 4 && launches[3].Elevated &&
               launches[3].FileName == executable, "Alt+double right-click retains the existing elevated launch");
 
         window.Show();
         window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt | ModifierKeys.Shift);
-        Check(reads == 4 && launches.Count == 5 && !launches[4].Elevated,
+        Check(reads == 5 && launches.Count == 5 && !launches[4].Elevated,
               "Only the exact Alt modifier opens Recent files");
 
         window.Show();
@@ -654,7 +716,7 @@ internal static class Program
         var folder = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Mouse folder", "", root, null);
         model.SaveShortcut(folder);
         window.ActivateClickedShortcut(folder, MouseButton.Left, ModifierKeys.Alt);
-        Check(reads == 4 && launches.Count == 6 && !launches[5].Elevated &&
+        Check(reads == 5 && launches.Count == 6 && !launches[5].Elevated &&
               launches[5].Arguments.SequenceEqual(new[] { root }),
               "Alt+double left-click outside Applications preserves normal launching");
     }
@@ -1196,6 +1258,22 @@ internal static class Program
             return bytes;
         }
         return Pixels(a).SequenceEqual(Pixels(b));
+    }
+
+    private static void PumpUntil(Func<bool> condition)
+    {
+        if (condition()) return;
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(10) };
+        timer.Tick += (_, _) =>
+        {
+            if (condition() || deadline.Elapsed >= TimeSpan.FromSeconds(20)) frame.Continue = false;
+        };
+        timer.Start();
+        try { Dispatcher.PushFrame(frame); }
+        finally { timer.Stop(); }
+        Check(condition(), "The asynchronous WPF operation completed within the test deadline");
     }
 
     private static void PumpBindings() =>

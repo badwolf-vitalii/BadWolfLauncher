@@ -463,5 +463,22 @@
                            VerticalAlignment="Center"/>
             </Grid>
         </Border>
+        <Grid x:Name="RecentBusyOverlay" Grid.RowSpan="3" Panel.ZIndex="10"
+              Background="Transparent" Visibility="Collapsed" Cursor="Wait">
+            <Border Background="{DynamicResource Surface}" Opacity="0.76"/>
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}"
+                    BorderThickness="1" CornerRadius="12" Padding="30,24" Margin="12">
+                <StackPanel Width="260">
+                    <TextBlock Text="Loading recent files…" FontSize="18" FontWeight="SemiBold"
+                               Foreground="{DynamicResource Ink}" HorizontalAlignment="Center" TextWrapping="Wrap"/>
+                    <ProgressBar x:Name="RecentBusyProgress" Height="6" Margin="0,18,0,0"
+                                 Foreground="{DynamicResource Accent}" Background="{DynamicResource GroupSurface}"
+                                 AutomationProperties.Name="Loading recent files" Focusable="False"/>
+                    <TextBlock Text="Esc to hide" Foreground="{DynamicResource Muted}" FontSize="12"
+                               HorizontalAlignment="Center" Margin="0,12,0,0"/>
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

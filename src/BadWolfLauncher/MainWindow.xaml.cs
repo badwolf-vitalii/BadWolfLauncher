@@ -1,8 +1,10 @@
 using System;
 using System.ComponentModel;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -43,6 +45,10 @@ public partial class MainWindow : Window, IDisposable
     private MouseButton? _lastButton;
     private bool _exiting;
     private bool _disposed;
+    private bool _loadingRecentFiles;
+    private bool _discardRecentFiles;
+
+    internal bool IsLoadingRecentFiles => _loadingRecentFiles;
 
     internal MainWindow(MainViewModel model, Func<LaunchPlan, bool>? launch = null,
         Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>>? recentDocuments = null)
@@ -142,6 +148,7 @@ public partial class MainWindow : Window, IDisposable
     {
         if (!IsVisible)
         {
+            if (_loadingRecentFiles) _discardRecentFiles = true;
             CancelFilterFocus();
             return;
         }
@@ -165,7 +172,7 @@ public partial class MainWindow : Window, IDisposable
         _pendingFilterFocus = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
             _pendingFilterFocus = null;
-            if (IsVisible && !_disposed && !_exiting &&
+            if (IsVisible && !_disposed && !_exiting && !_loadingRecentFiles &&
                 !OwnedWindows.Cast<Window>().Any(window => window.IsVisible))
                 FocusFilter();
         }));
@@ -199,6 +206,12 @@ public partial class MainWindow : Window, IDisposable
         {
             e.Handled = true;
             if (!_dragging) HideLauncher();
+            return;
+        }
+
+        if (_loadingRecentFiles)
+        {
+            e.Handled = true;
             return;
         }
 
@@ -358,7 +371,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (TryZoomWheel(e.Delta, Keyboard.Modifiers))
+        if (_loadingRecentFiles || TryZoomWheel(e.Delta, Keyboard.Modifiers))
             e.Handled = true;
     }
 
@@ -511,15 +524,70 @@ public partial class MainWindow : Window, IDisposable
 
     private void ShowRecentFiles(Shortcut entry)
     {
-        if (_dragging) return;
+        if (_dragging || _loadingRecentFiles || _disposed || _exiting || !IsVisible) return;
+        _lastClicked = null;
+        _lastButton = null;
+        _dragCandidate = null;
+        _discardRecentFiles = false;
+        CancelFilterFocus();
+        SetRecentBusy(true);
+
+        try
+        {
+            // Shell.Application and Jump List COM objects stay on a dedicated
+            // STA thread. Only managed document data crosses back to the UI.
+            var worker = new Thread(() =>
+            {
+                IReadOnlyList<RecentDocument> documents = Array.Empty<RecentDocument>();
+                Exception? error = null;
+                try { documents = _recentDocuments(entry); }
+                catch (Exception ex) { error = ex; }
+
+                if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal,
+                        new Action(() => CompleteRecentFiles(entry, documents, error)));
+            })
+            {
+                IsBackground = true,
+                Name = "BadWolfLauncher Recent files"
+            };
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+        }
+        catch (Exception ex)
+        {
+            CompleteRecentFiles(entry, Array.Empty<RecentDocument>(), ex);
+        }
+    }
+
+    private void SetRecentBusy(bool busy)
+    {
+        _loadingRecentFiles = busy;
+        RecentBusyOverlay.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        RecentBusyProgress.IsIndeterminate = busy;
+    }
+
+    private void CompleteRecentFiles(Shortcut entry, IReadOnlyList<RecentDocument> documents, Exception? error)
+    {
+        if (_disposed || _exiting) return;
+        SetRecentBusy(false);
+        // Esc or hiding the launcher invalidates the pending dialog, even if
+        // the launcher was shown again before the native lookup completed.
+        if (_discardRecentFiles || !IsVisible || _model.Kind != ShortcutKind.Applications)
+        {
+            if (IsVisible) RequestFilterFocus();
+            return;
+        }
+
+        if (error is not null)
+        {
+            ShowError(error.Message);
+            return;
+        }
+
+        if (documents.Count == 0) return;
         TryOperation(() =>
         {
-            var documents = _recentDocuments(entry);
-            if (documents.Count == 0) return;
-            _lastClicked = null;
-            _lastButton = null;
-            _dragCandidate = null;
-            CancelFilterFocus();
             var dialog = new RecentFilesDialog(entry.Name, documents,
                 (file, elevated) => _launch(file.CreatePlan(elevated))) { Owner = this };
             if (dialog.ShowDialog() == true) HideLauncher();
@@ -534,7 +602,7 @@ public partial class MainWindow : Window, IDisposable
 
         // A held Enter must not repeatedly launch a target, including after
         // a cancelled UAC prompt. Shift+Enter on a website is also consumed.
-        if (!isRepeat && !_dragging)
+        if (!isRepeat && !_dragging && !_loadingRecentFiles)
         {
             _lastClicked = null;
             _lastButton = null;
@@ -553,6 +621,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void Entry_MouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (_loadingRecentFiles) { e.Handled = true; return; }
         if (sender is not ListBoxItem item || item.DataContext is not TreeRowViewModel row) return;
         // The expand/collapse button owns its own gesture.
         if (FindAncestor<ButtonBase>(e.OriginalSource as DependencyObject, item) is not null)
@@ -587,6 +656,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal void ActivateClickedShortcut(Shortcut entry, MouseButton button, ModifierKeys modifiers)
     {
+        if (_loadingRecentFiles) return;
         if (entry.Kind == ShortcutKind.Applications && button == MouseButton.Left &&
             modifiers == ModifierKeys.Alt)
         {
@@ -887,7 +957,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void ShowSettings()
     {
-        if (OwnedWindows.Cast<Window>().Any(x => x.IsVisible)) return;
+        if (_loadingRecentFiles || OwnedWindows.Cast<Window>().Any(x => x.IsVisible)) return;
         TryOperation(() => new SettingsEditor(_model.Settings, ApplySettings) { Owner = this }.ShowDialog());
     }
 
@@ -962,6 +1032,7 @@ public partial class MainWindow : Window, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        SetRecentBusy(false);
         CancelFilterFocus();
         IsVisibleChanged -= Window_IsVisibleChanged;
         _model.Error -= ShowError;
