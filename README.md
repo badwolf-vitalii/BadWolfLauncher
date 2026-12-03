@@ -158,7 +158,7 @@ dotnet run --project src/BadWolfLauncher -c Release
 
 The first run registers the executable for current-user Windows startup. Open the tray icon or press **Ctrl+Alt+Space** to show the launcher. Change the hotkey and external application paths in Settings. Exit using the tray menu.
 
-Data is stored locally in `%LOCALAPPDATA%\\BadWolfLauncher\\shortcuts.db` and `settings.json`. Back up both files while the launcher is closed. To remove startup registration permanently, exit the launcher and remove the `BadWolfLauncher` value from `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run` before uninstalling or deleting the executable.
+Data is stored locally in `%LOCALAPPDATA%\BadWolfLauncher\shortcuts.db` and `settings.json`. Back up both files while the launcher is closed. To remove startup registration permanently, exit the launcher and remove the `BadWolfLauncher` value from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` before uninstalling or deleting the executable.
 
 Run the automated core smoke tests with:
 
