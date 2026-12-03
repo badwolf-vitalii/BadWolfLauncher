@@ -55,6 +55,7 @@ internal sealed class WindowsLauncher(Func<LauncherSettings> settings) : IProgra
     {
         var details = $"Target: {plan.FileName}\n" +
             $"Requested mode: {(plan.Elevated ? "Administrator (runas)" : "Normal")}\n" +
+            $"Working directory: {plan.WorkingDirectory ?? "(Windows default)"}\n" +
             $"Windows error: {error.NativeErrorCode} (0x{error.NativeErrorCode:X})\n\n" + error.Message;
         return error.NativeErrorCode == 1260
             ? "Windows blocked this launch through an application control policy. " +

@@ -129,13 +129,13 @@
                         </Style>
                     </WrapPanel.Style>
                     <TextBlock Text="Open with:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                    <RadioButton Content="Explorer" GroupName="Folders"
+                    <RadioButton x:Name="FolderExplorerRadio" Content="Explorer" GroupName="Folders"
                         IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Explorer}"/>
-                    <RadioButton Content="Total Commander" GroupName="Folders"
+                    <RadioButton x:Name="FolderCommanderRadio" Content="Total Commander" GroupName="Folders"
                         IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=TotalCommander}"/>
-                    <RadioButton Content="CMD" GroupName="Folders"
+                    <RadioButton x:Name="FolderCmdRadio" Content="CMD" GroupName="Folders"
                         IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Cmd}"/>
-                    <RadioButton Content="PowerShell" GroupName="Folders"
+                    <RadioButton x:Name="FolderPowerShellRadio" Content="PowerShell" GroupName="Folders"
                         IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=PowerShell}"/>
                 </WrapPanel>
                 <WrapPanel Margin="0,13,0,0">
@@ -150,13 +150,13 @@
                         </Style>
                     </WrapPanel.Style>
                     <TextBlock Text="Open with:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                    <RadioButton Content="Default" GroupName="Files"
+                    <RadioButton x:Name="FileDefaultRadio" Content="Default" GroupName="Files"
                         IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Default}"/>
-                    <RadioButton Content="Notepad++" GroupName="Files"
+                    <RadioButton x:Name="FileNotepadRadio" Content="Notepad++" GroupName="Files"
                         IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=NotepadPlusPlus}"/>
-                    <RadioButton Content="Firefox" GroupName="Files"
+                    <RadioButton x:Name="FileFirefoxRadio" Content="Firefox" GroupName="Files"
                         IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Firefox}"/>
-                    <RadioButton Content="Visual Studio" GroupName="Files"
+                    <RadioButton x:Name="FileVisualStudioRadio" Content="Visual Studio" GroupName="Files"
                         IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=VisualStudio}"/>
                 </WrapPanel>
             </StackPanel>

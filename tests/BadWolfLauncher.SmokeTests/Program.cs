@@ -51,6 +51,7 @@ try
 
     CheckHierarchy(root, folder, file);
     CheckLegacyMigration(root, folder);
+    CheckLaunchPreferences(root, folder, file, exe);
 
     var settingsPath = Path.Combine(root, "settings.json");
     var settingsStore = new SettingsStore(settingsPath);
@@ -89,6 +90,91 @@ try
     Console.WriteLine("All BadWolfLauncher smoke tests passed.");
 }
 finally { Directory.Delete(root, true); }
+
+static void CheckLaunchPreferences(string root, string folder, string file, string exe)
+{
+    var kind = ShortcutKind.Folders;
+    var group = new ShortcutGroup(Guid.NewGuid(), kind, "Parent");
+    var nested = new ShortcutGroup(Guid.NewGuid(), kind, "Child", false, group.Id);
+    var a = new Shortcut(Guid.NewGuid(), kind, "Project", "Description", folder, nested.Id);
+    var b = new Shortcut(Guid.NewGuid(), ShortcutKind.Files, "Source", "", file, null);
+    var app = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Program", "", exe, null);
+    var original = LauncherState.Empty.SaveGroup(group).SaveGroup(nested).SaveShortcut(a).SaveShortcut(b).SaveShortcut(app);
+    Check(a.EffectiveMode == LaunchMode.Explorer && b.EffectiveMode == LaunchMode.Default, "Historic links use Explorer and Default");
+    var dbPath = Path.Combine(root, "preferences.db");
+    var store = new ShortcutStore(dbPath);
+    store.Save(original);
+
+    // Reconstruct the preceding (v1) database schema in an isolated file.
+    // The test never changes the user's real database.
+    using (var connection = new SqliteConnection("Data Source=" + dbPath + ";Pooling=False"))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN preferred_mode; PRAGMA user_version=1;";
+        command.ExecuteNonQuery();
+    }
+    store = new ShortcutStore(dbPath);
+    var migrated = store.Load();
+    Check(migrated.Groups.OrderBy(x => x.Id).SequenceEqual(original.Groups.OrderBy(x => x.Id)) &&
+          migrated.Shortcuts.OrderBy(x => x.Id).SequenceEqual(original.Shortcuts.OrderBy(x => x.Id)),
+          "Version 1 database migration preserves hierarchy, order and metadata");
+    var updated = migrated.SaveShortcut(a with { PreferredMode = LaunchMode.TotalCommander })
+        .SaveShortcut(b with { PreferredMode = LaunchMode.NotepadPlusPlus });
+    store.Save(updated);
+    var loaded = new ShortcutStore(dbPath).Load();
+    var folderEntry = loaded.Shortcuts.Single(s => s.Id == a.Id);
+    var fileEntry = loaded.Shortcuts.Single(s => s.Id == b.Id);
+    Check(folderEntry.PreferredMode == LaunchMode.TotalCommander &&
+          fileEntry.PreferredMode == LaunchMode.NotepadPlusPlus, "Preferred applications persist in SQLite");
+    Check(loaded.Find(a.Id).SortOrder == original.Find(a.Id).SortOrder &&
+          loaded.Find(a.Id).ParentId == nested.Id, "Editing mode preserves position and parent");
+    Throws<InvalidOperationException>(() => store.Save(loaded.SaveShortcut(folderEntry with { PreferredMode = LaunchMode.Firefox })));
+    Throws<InvalidOperationException>(() => store.Save(loaded.SaveShortcut(fileEntry with { PreferredMode = LaunchMode.Cmd })));
+    Throws<InvalidOperationException>(() => store.Save(loaded.SaveShortcut(app with { PreferredMode = LaunchMode.VisualStudio })));
+    Check(store.Load().Shortcuts.Single(s => s.Id == a.Id).PreferredMode == LaunchMode.TotalCommander, "Invalid mode does not modify database");
+    var planner = new LaunchPlanner(new FakeResolver());
+    Check(planner.Create(folderEntry, false).FileName == LaunchMode.TotalCommander.ToString(), "Folder preferred launch plan");
+    Check(planner.Create(fileEntry, true).FileName == LaunchMode.NotepadPlusPlus.ToString() &&
+          planner.Create(fileEntry, true).Elevated, "File preferred elevated launch plan");
+    Check(planner.Create(folderEntry, LaunchMode.Explorer, false).FileName == LaunchMode.Explorer.ToString(),
+          "Explicit toolbar override takes precedence for one launch");
+
+    var copy = folderEntry with { Id = Guid.NewGuid(), Name = "Project copy" };
+    var copied = loaded.SaveShortcut(copy);
+    Check(copied.Shortcuts.Single(s => s.Id == copy.Id).PreferredMode == folderEntry.PreferredMode, "Copy retains launch preference");
+    var moved = copied.Move(copy.Id, group.Id);
+    Check(moved.Shortcuts.Single(s => s.Id == copy.Id).PreferredMode == folderEntry.PreferredMode, "Moving retains launch preference");
+
+    var archivePath = Path.Combine(root, "preferences.json");
+    ShortcutExchange.Export(archivePath, loaded);
+    var imported = ShortcutExchange.Import(archivePath);
+    Check(imported.Shortcuts.Single(s => s.Id == a.Id).PreferredMode == LaunchMode.TotalCommander &&
+          imported.Shortcuts.Single(s => s.Id == b.Id).PreferredMode == LaunchMode.NotepadPlusPlus,
+          "JSON archive round-trips preferred applications");
+    Check(loaded.Merge(imported).Shortcuts.Count(s => s.PreferredMode == LaunchMode.NotepadPlusPlus) == 2,
+          "Import merge retains preferred applications");
+    var legacyJson = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(archivePath))!;
+    foreach (var item in legacyJson["Data"]!["Shortcuts"]!.AsArray())
+        item!.AsObject().Remove("PreferredMode");
+    File.WriteAllText(archivePath, legacyJson.ToJsonString());
+    var legacyArchive = ShortcutExchange.Import(archivePath);
+    Check(legacyArchive.Shortcuts.Single(s => s.Id == a.Id).EffectiveMode == LaunchMode.Explorer &&
+          legacyArchive.Shortcuts.Single(s => s.Id == b.Id).EffectiveMode == LaunchMode.Default,
+          "Older JSON archives without preferred modes remain compatible");
+
+    var linkPath = Path.Combine(root, "Example shortcut.lnk");
+    // Only the launch plan is tested here; this is not executed as a Windows link.
+    File.WriteAllText(linkPath, "");
+    var link = app with { Target = linkPath };
+    var normalLink = planner.Create(link, false);
+    var elevatedLink = planner.Create(link, true);
+    Check(normalLink.FileName == linkPath && normalLink.WorkingDirectory is null && !normalLink.Elevated,
+          "Shell shortcut launch preserves the original link and its working directory");
+    Check(elevatedLink.FileName == linkPath && elevatedLink.WorkingDirectory is null && elevatedLink.Elevated,
+          "Shell shortcut elevation uses the same explicit link");
+    Throws<ArgumentException>(() => LaunchPlanner.ValidateTarget(ShortcutKind.Applications, file));
+}
 
 static void CheckHierarchy(string root, string folder, string file)
 {

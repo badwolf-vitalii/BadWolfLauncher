@@ -60,8 +60,9 @@ Each shortcut contains:
 | --- | --- | --- |
 | Name | User-defined display name. | Yes |
 | Description | Short, user-defined text displayed with the shortcut. | No |
-| Target | Folder path, file path, website URL, or executable path, depending on the tab. | Yes |
+| Target | Folder path, file path, website URL, executable (.exe), or Windows shortcut (.lnk), depending on the tab. | Yes |
 | Group | The group containing the shortcut, if assigned. | No |
+| Open with | Saved application preference for folder and file shortcuts. | No (Explorer / Default) |
 
 Removing a saved shortcut must never delete the original folder, file, or application. Removing a group promotes its immediate children to its parent (or root) at the removed group's position after confirmation. Nested subtrees and shortcuts are retained.
 
@@ -72,11 +73,11 @@ Removing a saved shortcut must never delete the original folder, file, or applic
 - Drop an item on the **Root** area to move it outside all groups in the current tab.
 - The drop indicator shows the insertion edge or destination group. A group cannot be moved into itself or any descendant, and items cannot be moved across tabs.
 - Reordering and drag-and-drop are disabled while a name filter is active. Filtering reveals matching shortcuts and their ancestor groups without changing saved expansion states.
-- The original flat SQLite schema is migrated transactionally on startup. Existing shortcuts, IDs, descriptions, and groups are preserved. The initial display order is migrated from alphabetical order; subsequent ordering is manual.
+- The original flat SQLite schema is migrated transactionally on startup. Existing shortcuts, IDs, descriptions, and groups are preserved. The initial display order is migrated from alphabetical order; subsequent ordering is manual. Schema version 2 adds nullable per-shortcut opening preferences to either existing schema version, without changing hierarchy or order. Old JSON archives without this field use the original defaults.
 
 ### Import and export
 
-Use **Export** to save all four tabs' groups and shortcuts as a versioned JSON archive. It includes names, descriptions, targets, nesting, ordering, and expansion state; it does not contain application settings or the target files themselves.
+Use **Export** to save all four tabs' groups and shortcuts as a versioned JSON archive. It includes names, descriptions, targets, preferred opening applications, nesting, ordering, and expansion state; it does not contain application settings or the target files themselves.
 
 Use **Import** to load an archive. Choose **Merge** to retain your current library and add imported copies (new IDs), or **Replace** to replace the entire library after an additional confirmation. Imported targets are not launched. Archives are validated before database changes; before either import mode, the current library is automatically backed up in `%LOCALAPPDATA%\BadWolfLauncher\Backups`. Import changes are committed atomically. The archive size limit is 32 MiB.
 
@@ -84,7 +85,7 @@ Use **Import** to load an archive. Choose **Merge** to retain your current libra
 
 The Folders tab provides quick access to saved directory paths.
 
-A radio-button selector at the top of the tab determines how the selected folder is opened.
+Each folder shortcut has its own **Open with** setting in the Add/Edit/Copy editor. Selecting the shortcut activates the matching radio button in the main window. The default for existing and new folder shortcuts is Explorer. A temporary toolbar change applies to the selected shortcut until it is deselected; only saving the editor changes the stored preference.
 
 | Open with | Double left click | Double right click |
 | --- | --- | --- |
@@ -99,7 +100,7 @@ The selected program must open the target directory or use it as its working dir
 
 The Files tab provides quick access to saved file paths.
 
-A radio-button selector at the top of the tab determines which application opens the selected file.
+Each file shortcut has its own **Open with** setting in the Add/Edit/Copy editor. Selecting the shortcut activates its matching radio button. The default is the Windows file association. A toolbar change is temporary and does not change the stored preference; the Copy editor inherits the source preference.
 
 | Open with | Double left click | Double right click |
 | --- | --- | --- |
@@ -128,7 +129,7 @@ The Applications tab provides quick access to executable programs.
 | Double left click | Launch the application normally. |
 | Double right click | Request an administrator-mode launch using Windows UAC. |
 
-Application shortcuts support installed and portable programs. Each shortcut refers to the executable to be launched.
+Application shortcuts support installed and portable programs, as well as existing Windows shortcut (.lnk) files. A .lnk target is passed intact to the Windows Shell so Windows handles its target, arguments, working directory, and supported verbs. Only select trusted shortcuts. Policy restrictions still apply; elevation is requested with the standard runas verb and is not guaranteed for every shortcut.
 
 ## Settings and persistence
 
@@ -141,6 +142,7 @@ Application shortcuts support installed and portable programs. Each shortcut ref
 ## Launching and error handling
 
 - Use standard Windows launching mechanisms and the `runas` verb for administrator-mode operations.
+- When Windows refuses a launch, report the target, requested elevation mode, working directory and Win32 error code. Error 1260 (ERROR_ACCESS_DISABLED_BY_POLICY) indicates a policy restriction: compare the original shortcut's target and settings, review Windows AppLocker / CodeIntegrity event logs, and consult the administrator. Never retry a policy-denied launch through alternate processes or disable security policies.
 - Respect Windows UAC prompts and handle cancelled elevation requests without crashing.
 - Report missing folders, files, executables, invalid URLs, and failed launch attempts clearly.
 - Handle paths containing spaces and non-ASCII characters correctly.
@@ -184,7 +186,7 @@ dotnet run --project tests/BadWolfLauncher.SmokeTests -c Release
 dotnet run --project tests/BadWolfLauncher.UiSmokeTests -c Release
 ```
 
-The smoke tests cover persistence, filtering, group removal, target validation, launch plans, elevation exceptions, nested group moves, ordering, copy identity, archive round-trips, safe merging, and migration from the original flat SQLite schema. WPF smoke tests verify XAML loading, tree bindings and the contrast of selected input text, including translucent selection overlay rendering assumptions. On Windows they also verify startup registration and removal using an isolated temporary registry key, never the real Run key. Actual application launching, UAC, global hotkey registration, tray interactions and multi-monitor behavior require manual Windows testing. External applications that reuse an existing process (especially Firefox with an active profile) may not open a new elevated window; packaged or broker-only file associations are rejected rather than silently falling back to normal mode.
+The smoke tests cover persistence, filtering, group removal, target validation, launch plans, elevation exceptions, nested group moves, ordering, copy identity, archive round-trips, safe merging, per-shortcut launch preferences, and migration from the original flat and nested SQLite schemas. WPF smoke tests verify XAML loading, tree bindings and the contrast of selected input text, including translucent selection overlay rendering assumptions. On Windows they also verify startup registration and removal using an isolated temporary registry key, never the real Run key. Actual application launching, UAC, global hotkey registration, tray interactions and multi-monitor behavior require manual Windows testing. External applications that reuse an existing process (especially Firefox with an active profile) may not open a new elevated window; packaged or broker-only file associations are rejected rather than silently falling back to normal mode.
 
 ## UI readability
 
@@ -201,7 +203,8 @@ The current interface uses a light WPF palette with explicit foreground/backgrou
 - [ ] Copy a shortcut, edit its copy, save or cancel without modifying the original.
 - [ ] Export all tabs and import using both Merge and Replace; confirm backup and preservation of hierarchy.
 - [ ] Text fields and open drop-down lists remain readable, including selected text, highlighted items, and disabled controls; selected shortcut names and descriptions remain visible. In particular, select part of a name with the mouse or Shift+arrow and verify all selected characters are still readable.
-- [ ] Normal and elevated launches for each supported program, including missing targets, invalid associations and cancelled UAC.
+- [ ] Normal and elevated launches for each supported program, including missing targets, invalid associations, Windows shortcut (.lnk) targets, policy-denied launches, and cancelled UAC.
+- [ ] Save different Open with preferences for files and folders; verify the selected toolbar radio, temporary override, copy, persistence after restart, and import/export.
 
 ## Development roadmap
 
