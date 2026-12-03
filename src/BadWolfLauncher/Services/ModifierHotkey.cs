@@ -49,7 +49,7 @@ internal sealed class ModifierHotkey : IDisposable
         // keyboard devices must not open the launcher on release.
         _chord.Reset(readHeldKeys
             ? Enumerable.Range(8, 247)
-                .Where(key => key is not (0x10 or 0x11 or 0x12) && (GetAsyncKeyState(key) & 0x8000) != 0)
+                .Where(key => key is not (0x10 or 0x11 or 0x12 or 0x13) && (GetAsyncKeyState(key) & 0x8000) != 0)
             : Array.Empty<int>());
     }
 
@@ -78,7 +78,8 @@ internal sealed class ModifierHotkey : IDisposable
             var size = (uint)Marshal.SizeOf<RawKeyboardInput>();
             var read = GetRawInputData(lParam, RidInput, out var input, ref size,
                 (uint)Marshal.SizeOf<RawInputHeader>());
-            if (read == uint.MaxValue || read < (uint)Marshal.SizeOf<RawKeyboardInput>())
+            if (read == uint.MaxValue ||
+                read < (uint)(Marshal.SizeOf<RawInputHeader>() + Marshal.SizeOf<RawKeyboard>()))
             {
                 _chord.Cancel();
             }
@@ -91,7 +92,11 @@ internal sealed class ModifierHotkey : IDisposable
                 {
                     var key = NormalizeKey(keyboard.VirtualKey, keyboard.MakeCode, keyboard.Flags);
                     var pressed = (keyboard.Flags & 1) == 0;
-                    if (_chord.Update(key, pressed))
+                    // Pause and the synthetic extended Shift prefix used by
+                    // Print Screen may not have ordinary matched key-up events.
+                    if (key == 0x13 || (keyboard.VirtualKey == 0x10 && (keyboard.Flags & 2) != 0))
+                        _chord.Cancel();
+                    else if (_chord.Update(key, pressed))
                     {
                         var generation = _generation;
                         _source.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
@@ -159,6 +164,9 @@ internal sealed class ModifierHotkey : IDisposable
     {
         public RawInputHeader Header;
         public RawKeyboard Keyboard;
+        // Reserve space for the full native RAWINPUT union (RAWMOUSE is
+        // larger than RAWKEYBOARD). Accept either full or keyboard-only size.
+        public ulong UnionPadding;
     }
 
     [DllImport("user32.dll", SetLastError = true)]

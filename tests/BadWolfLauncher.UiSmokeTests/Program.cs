@@ -349,6 +349,9 @@ internal static class Program
             chord.Cancel();
             Check(!Release(ctrl) && !Release(alt) && !Release(win),
                   "Uncertain keyboard input cancels a pending gesture");
+            Check(!Press(ctrl) && !Press(alt) && !Press(win) &&
+                  !Release(ctrl) && !Release(alt) && Release(win),
+                  "A cancellation without a key-up does not poison future gestures");
 
             Check(ModifierHotkey.NormalizeKey(0x11, 0x1D, 0) == ctrl &&
                   ModifierHotkey.NormalizeKey(0x11, 0x1D, 2) == 0xA3 &&
