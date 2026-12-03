@@ -447,6 +447,7 @@ internal static class Program
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
+            CheckArrowNavigation(root);
             var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false, ZoomPercent = 130 }, _ => { });
             Check(LogicalDescendants(settingsEditor).OfType<CheckBox>().Any(x =>
                 Equals(x.Content, "Also open with Ctrl+Alt+Win") && x.IsChecked == false),
@@ -527,6 +528,103 @@ internal static class Program
             }
         }
         finally { host.Close(); }
+    }
+
+    private static void CheckArrowNavigation(string root)
+    {
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "arrow-navigation.db")),
+            new SettingsStore(Path.Combine(root, "arrow-navigation-settings.json")));
+        var launched = new List<LaunchPlan>();
+        using var window = new MainWindow(model, plan => { launched.Add(plan); return false; });
+        window.ShowActivated = false;
+        window.Left = -10000;
+        window.Top = -10000;
+        window.Width = 1100;
+        window.Height = 700;
+        window.Show();
+        var filter = (TextBox)window.FindName("FilterBox");
+        var list = (ListBox)window.FindName("LibraryList");
+
+        void PumpLayout()
+        {
+            window.UpdateLayout();
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            window.UpdateLayout();
+        }
+
+        DependencyObject? Focused() => FocusManager.GetFocusedElement(window) as DependencyObject;
+        bool Arrow(Key key, ModifierKeys modifiers = ModifierKeys.None) =>
+            window.TryNavigateShortcuts(key, modifiers, Focused());
+        void CheckSelection(Guid id, string message)
+        {
+            Check(model.SelectedEntry?.Id == id &&
+                  list.SelectedItem is TreeRowViewModel selected && selected.Id == id &&
+                  Focused() is ListBoxItem item && item.DataContext is TreeRowViewModel focused && focused.Id == id,
+                  message);
+        }
+
+        PumpLayout();
+        Check(Arrow(Key.Down) && ReferenceEquals(Focused(), filter) && !model.HasSelection,
+              "Down on an empty library retains the filter focus");
+        var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Keyboard navigation group");
+        model.SaveGroup(group);
+        var cards = Enumerable.Range(1, 9).Select(number =>
+            new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, $"Match {number}", "", root, group.Id)).ToArray();
+        foreach (var card in cards) model.SaveShortcut(card);
+        var hiddenGroup = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Collapsed group");
+        model.SaveGroup(hiddenGroup);
+        model.SaveShortcut(new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Hidden shortcut", "", root, hiddenGroup.Id));
+        model.ToggleGroup(hiddenGroup.Id);
+        PumpLayout();
+        Check(window.TryFocusFilter(Key.F3, ModifierKeys.None) && !Arrow(Key.Left) &&
+              !Arrow(Key.Right) && !Arrow(Key.Up) && !Arrow(Key.Down, ModifierKeys.Control),
+              "Other arrows and modified Down retain normal filter behavior");
+        Check(Arrow(Key.Down), "Down transfers focus into the library");
+        CheckSelection(cards[0].Id, "Down skips group headers and selects the first visible shortcut");
+
+        Rect Slot(Shortcut card) =>
+            System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(
+                (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(model.VisibleRows.Single(x => x.Id == card.Id)));
+        var firstRow = Slot(cards[0]).Top;
+        var nextRow = Array.FindIndex(cards, card => Slot(card).Top > firstRow + 0.5);
+        Check(nextRow >= 2, "Navigation test renders multiple columns and rows");
+        Check(Arrow(Key.Right), "Right navigates within a row");
+        CheckSelection(cards[1].Id, "Right selects the adjacent card");
+        Check(Arrow(Key.Left), "Left navigates within a row");
+        CheckSelection(cards[0].Id, "Left selects the previous card");
+        Check(Arrow(Key.Down), "Down navigates between rows");
+        CheckSelection(cards[nextRow].Id, "Down selects the card in the next row");
+        Check(Arrow(Key.Up), "Up navigates between rows");
+        CheckSelection(cards[0].Id, "Up selects the card above");
+        Check(Arrow(Key.Left) && model.SelectedEntry?.Id == cards[0].Id,
+              "Horizontal navigation stops at the row boundary");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) && launched.Count == 1,
+              "Enter launches the keyboard-selected card");
+
+        model.Filter = "Match 8";
+        PumpLayout();
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        Check(Arrow(Key.Down), "Down uses filtered results");
+        CheckSelection(cards[7].Id, "Only the matching shortcut is selected");
+        Check(Arrow(Key.Down) && model.SelectedEntry?.Id == cards[7].Id,
+              "Arrows do not navigate into hidden or filtered-out shortcuts");
+        Check(window.TryFocusFilter(Key.F3, ModifierKeys.None) && filter.Text == "Match 8" &&
+              ReferenceEquals(Focused(), filter), "F3 returns focus to the unchanged filter");
+        model.Filter = "no matching entries";
+        PumpLayout();
+        Check(Arrow(Key.Down) && ReferenceEquals(Focused(), filter) && !model.HasSelection,
+              "Down with no matches leaves the filter focused");
+
+        var slots = new[] { new Rect(0, 0, 240, 84), new Rect(250, 0, 240, 84),
+            new Rect(500, 0, 240, 84), new Rect(22, 152, 238, 84), new Rect(270, 152, 238, 84),
+            new Rect(0, 246, 232, 84) };
+        Check(AdaptiveLibraryPanel.FindAdjacentCard(slots, 2, Key.Down) == 4 &&
+              AdaptiveLibraryPanel.FindAdjacentCard(slots, 4, Key.Down) == 5,
+              "Vertical movement chooses the closest card in a shorter or differently indented row");
+        Check(AdaptiveLibraryPanel.FindAdjacentCard(slots, 2, Key.Right) == -1 &&
+              AdaptiveLibraryPanel.FindAdjacentCard(slots, 0, Key.Up) == -1,
+              "Directional navigation never wraps beyond a grid boundary");
+        window.Hide();
     }
 
     private static void CheckFilterAndKeyboardLaunch(string root)

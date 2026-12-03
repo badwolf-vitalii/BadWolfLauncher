@@ -12,6 +12,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using BadWolfLauncher.Core;
+using BadWolfLauncher.Controls;
 using BadWolfLauncher.Dialogs;
 using BadWolfLauncher.Services;
 using BadWolfLauncher.ViewModels;
@@ -201,6 +202,12 @@ public partial class MainWindow : Window, IDisposable
         var modifiers = Keyboard.Modifiers;
         // Alt combinations are reported as Key.System by WPF.
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        if (TryNavigateShortcuts(key, modifiers, Keyboard.FocusedElement as DependencyObject))
+        {
+            e.Handled = true;
+            return;
+        }
 
         if (TryHandleLaunchShortcut(key, modifiers, e.IsRepeat))
         {
@@ -427,6 +434,61 @@ public partial class MainWindow : Window, IDisposable
         if (key != Key.F3 || modifiers != ModifierKeys.None) return false;
         FocusFilter(selectAll: true);
         return true;
+    }
+
+    internal bool TryNavigateShortcuts(Key key, ModifierKeys modifiers, DependencyObject? focusedElement)
+    {
+        if (_dragging || modifiers != ModifierKeys.None ||
+            key is not (Key.Up or Key.Down or Key.Left or Key.Right))
+            return false;
+
+        var fromFilter = ReferenceEquals(focusedElement, FilterBox);
+        if (fromFilter && key != Key.Down) return false;
+
+        var focusedItem = focusedElement is null ? null :
+            ItemsControl.ContainerFromElement(LibraryList, focusedElement) as ListBoxItem;
+        // Leave group headers and their expand buttons to native keyboard
+        // navigation. Once on a shortcut, move only between visible cards.
+        if (!fromFilter && !ReferenceEquals(focusedElement, LibraryList) &&
+            focusedItem?.DataContext is not TreeRowViewModel { IsShortcut: true })
+            return false;
+
+        var shortcuts = _model.VisibleRows.Where(row => row.IsShortcut).ToArray();
+        if (shortcuts.Length == 0) return true;
+
+        var current = Array.FindIndex(shortcuts, row => row.Id == _model.SelectedRow?.Id);
+        if (fromFilter || current < 0)
+        {
+            FocusShortcut(shortcuts[0]);
+            return true;
+        }
+
+        // All visible rows are realized by the adaptive panel. Use actual
+        // layout slots, so navigation follows resizing, nesting and zoom.
+        LibraryList.UpdateLayout();
+        var bounds = new Rect[shortcuts.Length];
+        for (var index = 0; index < shortcuts.Length; index++)
+            bounds[index] = LibraryList.ItemContainerGenerator.ContainerFromItem(shortcuts[index])
+                is ListBoxItem item ? System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(item) : Rect.Empty;
+
+        var next = AdaptiveLibraryPanel.FindAdjacentCard(bounds, current, key);
+        if (next >= 0) FocusShortcut(shortcuts[next]);
+        return true;
+    }
+
+    private void FocusShortcut(TreeRowViewModel row)
+    {
+        CancelFilterFocus();
+        _lastClicked = null;
+        _lastButton = null;
+        _dragCandidate = null;
+        _model.SelectedRow = row;
+        LibraryList.ScrollIntoView(row);
+        LibraryList.UpdateLayout();
+        if (LibraryList.ItemContainerGenerator.ContainerFromItem(row) is not ListBoxItem item) return;
+        item.BringIntoView();
+        FocusManager.SetFocusedElement(this, item);
+        item.Focus();
     }
 
     internal bool TryHandleLaunchShortcut(Key key, ModifierKeys modifiers, bool isRepeat)

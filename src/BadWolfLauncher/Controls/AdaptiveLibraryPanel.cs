@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using BadWolfLauncher.ViewModels;
 
 namespace BadWolfLauncher.Controls;
@@ -82,6 +83,54 @@ public sealed class AdaptiveLibraryPanel : Panel
             if (column != 0) y += CardHeight + Gap;
         }
         return result;
+    }
+
+    // The caller supplies only visible shortcut cards, not group headers.
+    // Horizontal movement stays within the current visual row. Vertical
+    // movement picks the nearest row, then the closest horizontal center.
+    internal static int FindAdjacentCard(IReadOnlyList<Rect> slots, int current, Key direction)
+    {
+        if (current < 0 || current >= slots.Count ||
+            direction is not (Key.Up or Key.Down or Key.Left or Key.Right))
+            return -1;
+
+        var origin = slots[current];
+        if (origin.IsEmpty || origin.Width <= 0 || origin.Height <= 0) return -1;
+        const double tolerance = 0.5;
+        var originX = origin.Left + origin.Width / 2;
+        var vertical = direction is Key.Up or Key.Down;
+        var best = -1;
+        var bestPrimary = double.PositiveInfinity;
+        var bestSecondary = double.PositiveInfinity;
+
+        for (var index = 0; index < slots.Count; index++)
+        {
+            if (index == current) continue;
+            var slot = slots[index];
+            if (slot.IsEmpty || slot.Width <= 0 || slot.Height <= 0) continue;
+            var dy = slot.Top - origin.Top;
+            var dx = slot.Left + slot.Width / 2 - originX;
+            if (vertical)
+            {
+                if (direction == Key.Down ? dy <= tolerance : dy >= -tolerance) continue;
+            }
+            else
+            {
+                if (Math.Abs(dy) > tolerance ||
+                    (direction == Key.Right ? dx <= tolerance : dx >= -tolerance)) continue;
+            }
+
+            var primary = Math.Abs(vertical ? dy : dx);
+            var secondary = Math.Abs(vertical ? dx : dy);
+            if (primary < bestPrimary - tolerance ||
+                (Math.Abs(primary - bestPrimary) <= tolerance && secondary < bestSecondary - tolerance))
+            {
+                best = index;
+                bestPrimary = primary;
+                bestSecondary = secondary;
+            }
+        }
+        return best;
     }
 
     private static double TotalHeight(Rect[] slots) => slots.Length == 0 ? 0 : slots[^1].Bottom;

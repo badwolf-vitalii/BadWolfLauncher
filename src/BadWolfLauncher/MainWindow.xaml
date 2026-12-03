@@ -252,8 +252,8 @@
                         BorderThickness="1" CornerRadius="8" Padding="7,5">
                     <StackPanel>
                         <WrapPanel VerticalAlignment="Center">
-                            <TextBlock Text="Filter by name" ToolTip="Focus name filter (F3)" FontSize="12" VerticalAlignment="Center" Margin="0,0,7,3" Foreground="{DynamicResource Muted}"/>
-                            <TextBox x:Name="FilterBox" Width="210" Margin="0,0,5,3" Style="{StaticResource CompactFilter}" AutomationProperties.Name="Filter by name" AutomationProperties.AcceleratorKey="F3" ToolTip="Focus name filter (F3)"
+                            <TextBlock Text="Filter by name" ToolTip="Focus name filter (F3). Down selects the first visible shortcut." FontSize="12" VerticalAlignment="Center" Margin="0,0,7,3" Foreground="{DynamicResource Muted}"/>
+                            <TextBox x:Name="FilterBox" Width="210" Margin="0,0,5,3" Style="{StaticResource CompactFilter}" AutomationProperties.Name="Filter by name" AutomationProperties.AcceleratorKey="F3" ToolTip="Focus name filter (F3). Down selects the first visible shortcut."
                                      Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"/>
                             <Button Style="{StaticResource CompactButton}" Content="Clear" Click="ClearFilter_Click"/>
                             <Button x:Name="AddShortcutButton" Content="+ Shortcut" Click="Add_Click" Style="{StaticResource CompactPrimaryButton}"
@@ -458,7 +458,7 @@
                            TextWrapping="Wrap" Margin="0,0,18,0" VerticalAlignment="Center"/>
                 <TextBlock x:Name="FooterKeyboardHint" Grid.Column="1"
                            Text="Zoom: 100%"
-                           ToolTip="Enter: open selected shortcut; Shift+Enter: open as administrator; Ctrl+1–4: switch tabs; F2: edit; F3: filter; F10: settings; Ctrl+N: add shortcut; Ctrl+Shift+N: add group; Del: delete; Ctrl+C: copy shortcut; Ctrl+Left/Right: reorder; Alt+number: Open with; Ctrl+mouse wheel: zoom; Ctrl+0: reset zoom; Esc: hide."
+                           ToolTip="Down from filter: select first shortcut; arrow keys: navigate cards; Enter: open selected shortcut; Shift+Enter: open as administrator; Ctrl+1–4: switch tabs; F2: edit; F3: filter; F10: settings; Ctrl+N: add shortcut; Ctrl+Shift+N: add group; Del: delete; Ctrl+C: copy shortcut; Ctrl+Left/Right: reorder; Alt+number: Open with; Ctrl+mouse wheel: zoom; Ctrl+0: reset zoom; Esc: hide."
                            Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Right"
                            VerticalAlignment="Center"/>
             </Grid>
