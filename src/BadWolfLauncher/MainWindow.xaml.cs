@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -7,6 +8,8 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
+using Microsoft.Win32;
 using BadWolfLauncher.Core;
 using BadWolfLauncher.Dialogs;
 using BadWolfLauncher.Services;
@@ -23,7 +26,12 @@ public partial class MainWindow : Window, IDisposable
     private GlobalHotkey? _hotkey;
     private Forms.NotifyIcon? _tray;
     private Forms.ContextMenuStrip? _menu;
-    private ListBox? _selectedList;
+    private const string DragFormat = "BadWolfLauncher.TreeItem";
+    private TreeRowViewModel? _dragCandidate;
+    private Point _dragStart;
+    private ListBoxItem? _dropIndicator;
+    private bool _dragging;
+    private long _lastScroll;
     private Guid? _lastClicked;
     private MouseButton? _lastButton;
     private bool _exiting;
@@ -93,6 +101,7 @@ public partial class MainWindow : Window, IDisposable
     {
         _lastClicked = null;
         _lastButton = null;
+        _dragCandidate = null;
         if (IsVisible) Hide();
     }
 
@@ -114,11 +123,12 @@ public partial class MainWindow : Window, IDisposable
 
     private void Model_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.VisibleGroups))
+        if (e.PropertyName == nameof(MainViewModel.VisibleRows))
         {
-            _selectedList = null;
+            _dragCandidate = null;
             _lastClicked = null;
             _lastButton = null;
+            ClearDropIndicator();
         }
     }
 
@@ -127,26 +137,21 @@ public partial class MainWindow : Window, IDisposable
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            HideLauncher();
+            if (!_dragging) HideLauncher();
             return;
         }
 
         var modifiers = Keyboard.Modifiers;
 
-        if (e.Key == Key.F2 && modifiers == ModifierKeys.None &&
-            _model.SelectedEntry is Shortcut entry)
+        if (e.Key == Key.F2 && modifiers == ModifierKeys.None && _model.HasSelection)
         {
             e.Handled = true;
-            if (!e.IsRepeat)
-                EditShortcut(entry);
+            if (!e.IsRepeat) EditSelected();
             return;
         }
 
-        // Ctrl+number is intentional even when the name filter has focus.
-        // Unmodified number keys must remain available for normal text input.
         if (modifiers != ModifierKeys.Control) return;
-        var key = e.Key;
-        var tab = key switch
+        var tab = e.Key switch
         {
             Key.D1 or Key.NumPad1 => 0,
             Key.D2 or Key.NumPad2 => 1,
@@ -162,42 +167,193 @@ public partial class MainWindow : Window, IDisposable
         }
     }
 
-    private void Entries_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (sender is not ListBox list || !ReferenceEquals(e.Source, list)) return;
-        if (list.SelectedItem is Shortcut entry)
-        {
-            var previous = _selectedList;
-            _selectedList = list;
-            if (previous is not null && previous != list) previous.SelectedItem = null;
-            _model.SelectedEntry = entry;
-        }
-        else if (_selectedList == list)
-        {
-            _selectedList = null;
-            _model.SelectedEntry = null;
-        }
-    }
-
     private void Entry_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not ListBoxItem item || item.DataContext is not Shortcut entry) return;
-        // WPF calculates ClickCount using the Windows timing and distance
-        // thresholds. Check the target and button as well, so two different
-        // rows or alternating mouse buttons never form a launch gesture.
-        var launch = e.ClickCount == 2 && _lastClicked == entry.Id && _lastButton == e.ChangedButton;
-        _lastClicked = entry.Id;
+        if (sender is not ListBoxItem item || item.DataContext is not TreeRowViewModel row) return;
+        // The expand/collapse button owns its own gesture.
+        if (FindAncestor<ButtonBase>(e.OriginalSource as DependencyObject, item) is not null)
+        {
+            _dragCandidate = null;
+            _lastClicked = null;
+            _lastButton = null;
+            return;
+        }
+
+        var activate = e.ClickCount == 2 && _lastClicked == row.Id && _lastButton == e.ChangedButton;
+        _lastClicked = row.Id;
         _lastButton = e.ChangedButton;
         item.IsSelected = true;
         item.Focus();
         e.Handled = true;
-        if (launch)
+
+        _dragCandidate = !activate && e.ChangedButton == MouseButton.Left && !_model.IsFiltering ? row : null;
+        _dragStart = e.GetPosition(this);
+        if (!activate) return;
+
+        _lastClicked = null;
+        _lastButton = null;
+        if (row.IsGroup)
         {
-            _lastClicked = null;
-            _lastButton = null;
-            if (entry.Kind == ShortcutKind.Websites && e.ChangedButton == MouseButton.Right) return;
-            TryLaunch(entry, e.ChangedButton == MouseButton.Right);
+            if (e.ChangedButton == MouseButton.Left) _model.ToggleGroup(row.Id);
+            return;
         }
+        if (row.Shortcut is not Shortcut entry) return;
+        if (entry.Kind == ShortcutKind.Websites && e.ChangedButton == MouseButton.Right) return;
+        TryLaunch(entry, e.ChangedButton == MouseButton.Right);
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? child, DependencyObject stop) where T : DependencyObject
+    {
+        while (child is not null && child != stop)
+        {
+            if (child is T result) return result;
+            child = child is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(child)
+                : LogicalTreeHelper.GetParent(child);
+        }
+        return null;
+    }
+
+    private void Window_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) => _dragCandidate = null;
+
+    private void Window_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_dragging || _dragCandidate is not { } row) return;
+        if (e.LeftButton != MouseButtonState.Pressed || _model.IsFiltering)
+        {
+            _dragCandidate = null;
+            return;
+        }
+        var current = e.GetPosition(this);
+        if (Math.Abs(current.X - _dragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(current.Y - _dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        _dragCandidate = null;
+        _lastClicked = null;
+        _lastButton = null;
+        _dragging = true;
+        _lastScroll = 0;
+        try
+        {
+            var data = new DataObject(DragFormat, row.Id.ToString("D"));
+            DragDrop.DoDragDrop(LibraryList, data, DragDropEffects.Move);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally
+        {
+            _dragging = false;
+            ClearDropIndicator();
+            RootDropArea.Tag = null;
+        }
+        e.Handled = true;
+    }
+
+    private bool TryGetDrag(DragEventArgs e, out Guid id)
+    {
+        id = Guid.Empty;
+        return _dragging && !_model.IsFiltering && e.Data.GetDataPresent(DragFormat) &&
+            e.Data.GetData(DragFormat) is string text && Guid.TryParse(text, out id);
+    }
+
+    private static DropPlacement Placement(ListBoxItem item, TreeRowViewModel row, DragEventArgs e)
+    {
+        var fraction = e.GetPosition(item).Y / Math.Max(1, item.ActualHeight);
+        if (!row.IsGroup) return fraction < 0.5 ? DropPlacement.Before : DropPlacement.After;
+        return fraction < 0.25 ? DropPlacement.Before :
+            fraction > 0.75 ? DropPlacement.After : DropPlacement.Inside;
+    }
+
+    private void Row_DragOver(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        e.Effects = DragDropEffects.None;
+        if (sender is not ListBoxItem item || item.DataContext is not TreeRowViewModel row)
+        {
+            ClearDropIndicator();
+            return;
+        }
+        AutoScroll(e);
+        var placement = Placement(item, row, e);
+        if (!TryGetDrag(e, out var id) || !_model.CanDrop(id, row.Id, placement))
+        {
+            ClearDropIndicator();
+            return;
+        }
+        if (!ReferenceEquals(_dropIndicator, item)) ClearDropIndicator();
+        _dropIndicator = item;
+        item.Tag = placement.ToString();
+        e.Effects = DragDropEffects.Move;
+    }
+
+    private void Row_DragLeave(object sender, DragEventArgs e)
+    {
+        if (ReferenceEquals(sender, _dropIndicator)) ClearDropIndicator();
+    }
+
+    private void Row_Drop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        e.Effects = DragDropEffects.None;
+        var placement = sender is ListBoxItem item && item.DataContext is TreeRowViewModel row
+            ? Placement(item, row, e) : DropPlacement.Root;
+        ClearDropIndicator();
+        if (sender is not ListBoxItem target || target.DataContext is not TreeRowViewModel targetRow ||
+            !TryGetDrag(e, out var id) || !_model.CanDrop(id, targetRow.Id, placement)) return;
+        TryOperation(() => _model.Drop(id, targetRow.Id, placement));
+        e.Effects = DragDropEffects.Move;
+    }
+
+    private void Root_DragOver(object sender, DragEventArgs e)
+    {
+        ClearDropIndicator();
+        var allowed = TryGetDrag(e, out var id) && _model.CanDrop(id, null, DropPlacement.Root);
+        RootDropArea.Tag = allowed ? "Inside" : null;
+        e.Effects = allowed ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void Root_DragLeave(object sender, DragEventArgs e) => RootDropArea.Tag = null;
+
+    private void Root_Drop(object sender, DragEventArgs e)
+    {
+        RootDropArea.Tag = null;
+        e.Handled = true;
+        e.Effects = DragDropEffects.None;
+        if (!TryGetDrag(e, out var id) || !_model.CanDrop(id, null, DropPlacement.Root)) return;
+        TryOperation(() => _model.Drop(id, null, DropPlacement.Root));
+        e.Effects = DragDropEffects.Move;
+    }
+
+    private void ClearDropIndicator()
+    {
+        if (_dropIndicator is not null) _dropIndicator.Tag = null;
+        _dropIndicator = null;
+    }
+
+    private void AutoScroll(DragEventArgs e)
+    {
+        var now = Environment.TickCount64;
+        if (now - _lastScroll < 75) return;
+        if (FindVisualChild<ScrollViewer>(LibraryList) is not ScrollViewer scroll) return;
+        var y = e.GetPosition(LibraryList).Y;
+        if (y < 32) { scroll.LineUp(); _lastScroll = now; }
+        else if (y > LibraryList.ActualHeight - 32) { scroll.LineDown(); _lastScroll = now; }
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T result) return result;
+            if (FindVisualChild<T>(child) is T nested) return nested;
+        }
+        return null;
+    }
+
+    private void ToggleGroup_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: TreeRowViewModel { IsGroup: true } row })
+            _model.ToggleGroup(row.Id);
     }
 
     private void TryLaunch(Shortcut entry, bool elevated)
@@ -210,16 +366,24 @@ public partial class MainWindow : Window, IDisposable
     }
 
     private void Add_Click(object sender, RoutedEventArgs e) => EditShortcut(null);
-    private void Edit_Click(object sender, RoutedEventArgs e)
+    private void Edit_Click(object sender, RoutedEventArgs e) => EditSelected();
+
+    private void EditSelected()
     {
         if (_model.SelectedEntry is Shortcut entry) EditShortcut(entry);
+        else if (_model.SelectedRow?.Group is ShortcutGroup group) EditGroup(group);
     }
 
-    private void EditShortcut(Shortcut? entry)
+    private void Copy_Click(object sender, RoutedEventArgs e)
+    {
+        if (_model.SelectedEntry is Shortcut entry) EditShortcut(entry, copy: true);
+    }
+
+    private void EditShortcut(Shortcut? entry, bool copy = false)
     {
         TryOperation(() =>
         {
-            var dialog = new EntryEditor(_model.Kind, entry, _model.Groups) { Owner = this };
+            var dialog = new EntryEditor(_model.Kind, entry, _model.Groups, _model.SelectedParent, copy) { Owner = this };
             if (dialog.ShowDialog() == true && dialog.Result is Shortcut result)
                 _model.SaveShortcut(result);
         });
@@ -227,40 +391,76 @@ public partial class MainWindow : Window, IDisposable
 
     private void Delete_Click(object sender, RoutedEventArgs e)
     {
-        if (_model.SelectedEntry is not Shortcut entry) return;
-        if (Confirm($"Remove the shortcut \"{entry.Name}\"?\nThe original target will not be deleted."))
-            TryOperation(() => _model.RemoveShortcut(entry));
+        if (_model.SelectedEntry is Shortcut entry)
+        {
+            if (Confirm($"Remove the shortcut \"{entry.Name}\"?\nThe original target will not be deleted."))
+                TryOperation(() => _model.RemoveShortcut(entry));
+        }
+        else if (_model.SelectedRow?.Group is ShortcutGroup group &&
+            Confirm($"Remove group \"{group.Name}\"?\nIts direct children will be moved to the parent group (or root). Nested groups and shortcuts will be retained."))
+            TryOperation(() => _model.RemoveGroup(group));
     }
 
     private void AddGroup_Click(object sender, RoutedEventArgs e) => EditGroup(null);
-    private void RenameGroup_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { DataContext: GroupViewModel { Group: ShortcutGroup group } })
-            EditGroup(group);
-    }
 
     private void EditGroup(ShortcutGroup? group)
     {
         TryOperation(() =>
         {
-            var dialog = new GroupEditor(group, _model.Groups) { Owner = this };
-            if (dialog.ShowDialog() == true && dialog.Result is string name)
-            {
-                // Use the current model's expansion state (the header's group
-                // record can predate an expansion change).
-                var existing = group is null ? null : _model.Groups.FirstOrDefault(x => x.Id == group.Id);
-                _model.SaveGroup(existing is null
-                    ? new ShortcutGroup(Guid.NewGuid(), _model.Kind, name)
-                    : existing with { Name = name });
-            }
+            var dialog = new GroupEditor(_model.Kind, group, _model.Groups, _model.SelectedParent) { Owner = this };
+            if (dialog.ShowDialog() == true && dialog.Result is ShortcutGroup result)
+                _model.SaveGroup(result);
         });
     }
 
-    private void DeleteGroup_Click(object sender, RoutedEventArgs e)
+    private void MoveUp_Click(object sender, RoutedEventArgs e) => TryOperation(() => _model.MoveSelected(-1));
+    private void MoveDown_Click(object sender, RoutedEventArgs e) => TryOperation(() => _model.MoveSelected(1));
+
+    private void Export_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: GroupViewModel { Group: ShortcutGroup group } } &&
-            Confirm($"Remove group \"{group.Name}\"?\nIts shortcuts will be moved to Ungrouped."))
-            TryOperation(() => _model.RemoveGroup(group));
+        TryOperation(() =>
+        {
+            var dialog = new SaveFileDialog
+            {
+                Title = "Export all groups and shortcuts",
+                Filter = "BadWolfLauncher archive (*.json)|*.json",
+                DefaultExt = ".json",
+                AddExtension = true,
+                FileName = "BadWolfLauncher-shortcuts.json",
+                OverwritePrompt = true
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            _model.Export(dialog.FileName);
+            MessageBox.Show(this, "All four tabs have been exported.", "BadWolfLauncher",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+        });
+    }
+
+    private void Import_Click(object sender, RoutedEventArgs e)
+    {
+        TryOperation(() =>
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "Import groups and shortcuts",
+                Filter = "BadWolfLauncher archive (*.json)|*.json",
+                CheckFileExists = true
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            var incoming = ShortcutExchange.Import(dialog.FileName);
+            var choice = MessageBox.Show(this,
+                $"The archive contains {incoming.Groups.Count} groups and {incoming.Shortcuts.Count} shortcuts across all tabs.\n\n" +
+                "Yes: merge (keep your current library and add imported copies).\n" +
+                "No: replace your entire library with the archive.\nCancel: make no changes.",
+                "Import BadWolfLauncher library", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Yes);
+            if (choice == MessageBoxResult.Cancel) return;
+            var replace = choice == MessageBoxResult.No;
+            if (replace && !Confirm("Replace all existing groups and shortcuts in all four tabs?\nA backup will be created before importing."))
+                return;
+            var backup = _model.Import(incoming, replace);
+            MessageBox.Show(this, "Import completed.\nPrevious library backup:\n" + backup, "BadWolfLauncher",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+        });
     }
 
     private void ClearFilter_Click(object sender, RoutedEventArgs e) => _model.Filter = "";

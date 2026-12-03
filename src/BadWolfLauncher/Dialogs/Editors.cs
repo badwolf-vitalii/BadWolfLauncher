@@ -80,16 +80,17 @@ internal sealed class EntryEditor : EditorWindow
     private readonly ComboBox _group = new() { DisplayMemberPath = "Name" };
     public Shortcut? Result { get; private set; }
 
-    public EntryEditor(ShortcutKind kind, Shortcut? existing, IReadOnlyList<ShortcutGroup> groups)
-        : base(existing is null ? "Add shortcut" : "Edit shortcut", 620)
+    public EntryEditor(ShortcutKind kind, Shortcut? existing, IReadOnlyList<ShortcutGroup> groups,
+        Guid? defaultGroup = null, bool copy = false)
+        : base(copy ? "Copy shortcut" : existing is null ? "Add shortcut" : "Edit shortcut", 620)
     {
-        _name.Text = existing?.Name ?? "";
+        _name.Text = copy && existing is not null ? existing.Name + " (copy)" : existing?.Name ?? "";
         _description.Text = existing?.Description ?? "";
         _target.Text = existing?.Target ?? "";
-        var choices = new[] { new GroupChoice(null, "Ungrouped") }
-            .Concat(groups.Select(x => new GroupChoice(x.Id, x.Name))).ToArray();
+        var choices = GroupChoice.Build(groups);
         _group.ItemsSource = choices;
-        _group.SelectedItem = choices.FirstOrDefault(x => x.Id == existing?.GroupId) ?? choices[0];
+        var parent = existing is not null ? existing.GroupId : defaultGroup;
+        _group.SelectedItem = choices.FirstOrDefault(x => x.Id == parent) ?? choices[0];
         AddField("Name", _name);
         AddField("Short description (optional)", _description);
         AddField(kind switch
@@ -106,7 +107,7 @@ internal sealed class EntryEditor : EditorWindow
             var target = _target.Text.Trim();
             if (name.Length == 0) throw new ArgumentException("Enter a name.");
             LaunchPlanner.ValidateTarget(kind, target);
-            Result = new Shortcut(existing?.Id ?? Guid.NewGuid(), kind, name, _description.Text.Trim(),
+            Result = new Shortcut(copy ? Guid.NewGuid() : existing?.Id ?? Guid.NewGuid(), kind, name, _description.Text.Trim(),
                 target, (_group.SelectedItem as GroupChoice)?.Id);
         });
         Loaded += (_, _) => { _name.Focus(); _name.SelectAll(); };
@@ -130,26 +131,49 @@ internal sealed class EntryEditor : EditorWindow
         }
     }
 
-    private sealed record GroupChoice(Guid? Id, string Name);
+}
+
+internal sealed record GroupChoice(Guid? Id, string Name)
+{
+    public static GroupChoice[] Build(IReadOnlyList<ShortcutGroup> groups, Guid? exclude = null)
+    {
+        var state = new LauncherState(groups, Array.Empty<Shortcut>());
+        var items = groups.Where(x => exclude is not Guid id || !state.IsDescendant(x.Id, id))
+            .Select(x => new GroupChoice(x.Id, state.GroupPath(x.Id)))
+            .OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        var duplicateNames = items.GroupBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Where(x => x.Count() > 1).Select(x => x.Key).ToHashSet(StringComparer.CurrentCultureIgnoreCase);
+        return new[] { new GroupChoice(null, "Root (no group)") }
+            .Concat(items.Select(x => duplicateNames.Contains(x.Name)
+                ? x with { Name = x.Name + " [" + x.Id!.Value.ToString("N")[..8] + "]" } : x)).ToArray();
+    }
 }
 
 internal sealed class GroupEditor : EditorWindow
 {
-    public string? Result { get; private set; }
+    public ShortcutGroup? Result { get; private set; }
 
-    public GroupEditor(ShortcutGroup? existing, IReadOnlyList<ShortcutGroup> groups)
-        : base(existing is null ? "Add group" : "Rename group", 440)
+    public GroupEditor(ShortcutKind kind, ShortcutGroup? existing, IReadOnlyList<ShortcutGroup> groups, Guid? defaultParent)
+        : base(existing is null ? "Add group" : "Edit group", 560)
     {
         var name = new TextBox { Text = existing?.Name ?? "" };
+        var choices = GroupChoice.Build(groups, existing?.Id);
+        var selectedParent = existing is not null ? existing.ParentId : defaultParent;
+        var parent = new ComboBox
+        {
+            DisplayMemberPath = "Name", ItemsSource = choices,
+            SelectedItem = choices.FirstOrDefault(x => x.Id == selectedParent) ?? choices[0]
+        };
         AddField("Group name", name);
+        AddField("Parent group", parent);
         AddButtons(() =>
         {
             var value = name.Text.Trim();
             if (value.Length == 0) throw new ArgumentException("Enter a group name.");
-            if (value.Equals("Ungrouped", StringComparison.OrdinalIgnoreCase) ||
-                groups.Any(x => x.Id != existing?.Id && x.Name.Equals(value, StringComparison.OrdinalIgnoreCase)))
-                throw new ArgumentException("A group with that name already exists.");
-            Result = value;
+            var parentId = (parent.SelectedItem as GroupChoice)?.Id;
+            Result = existing is null
+                ? new ShortcutGroup(Guid.NewGuid(), kind, value, ParentId: parentId)
+                : existing with { Name = value, ParentId = parentId };
         });
         Loaded += (_, _) => { name.Focus(); name.SelectAll(); };
     }
