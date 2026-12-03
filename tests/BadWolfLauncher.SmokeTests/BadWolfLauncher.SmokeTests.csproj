@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/BadWolfLauncher.Core/BadWolfLauncher.Core.csproj" />
+    <Compile Include="../../src/BadWolfLauncher/Services/WindowsStartup.cs" Link="WindowsStartup.cs" />
   </ItemGroup>
 </Project>

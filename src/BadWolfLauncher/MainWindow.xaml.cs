@@ -19,6 +19,7 @@ public partial class MainWindow : Window, IDisposable
 {
     private readonly MainViewModel _model;
     private readonly LaunchPlanner _planner;
+    private readonly WindowsStartup _startup = new();
     private GlobalHotkey? _hotkey;
     private Forms.NotifyIcon? _tray;
     private Forms.ContextMenuStrip? _menu;
@@ -62,7 +63,7 @@ public partial class MainWindow : Window, IDisposable
         };
 
         var warnings = new System.Collections.Generic.List<string>();
-        try { WindowsStartup.EnsureEnabled(); }
+        try { _startup.SetEnabled(_model.Settings.StartWithWindows); }
         catch (Exception ex) { warnings.Add("Startup: " + ex.Message); }
         try { _hotkey.Register(_model.Settings.Hotkey); }
         catch (Exception ex) { warnings.Add("Hotkey: " + ex.Message); }
@@ -276,20 +277,36 @@ public partial class MainWindow : Window, IDisposable
     {
         var hotkey = _hotkey ?? throw new InvalidOperationException("Hotkey service is unavailable.");
         var previous = hotkey.Active;
+        var previousStartup = _startup.ReadRegistration();
         hotkey.Register(settings.Hotkey);
-        try { _model.SaveSettings(settings); }
+        var startupApplied = false;
+        try
+        {
+            _startup.SetEnabled(settings.StartWithWindows);
+            startupApplied = true;
+            _model.SaveSettings(settings);
+        }
         catch (Exception saveError)
         {
+            // A settings change is not committed until both the Windows
+            // registration and JSON persistence have succeeded.
+            var restoreErrors = new System.Collections.Generic.List<Exception>();
+            if (startupApplied)
+            {
+                try { _startup.RestoreRegistration(previousStartup); }
+                catch (Exception ex) { restoreErrors.Add(ex); }
+            }
+
             try
             {
                 if (previous is null) hotkey.Clear();
                 else hotkey.Register(previous);
             }
-            catch (Exception restoreError)
-            {
-                throw new InvalidOperationException("Settings could not be saved and the previous hotkey could not be restored. " +
-                    saveError.Message + " " + restoreError.Message);
-            }
+            catch (Exception ex) { restoreErrors.Add(ex); }
+
+            if (restoreErrors.Count > 0)
+                throw new InvalidOperationException("Settings could not be saved and some previous settings could not be restored. " +
+                    saveError.Message + " " + string.Join(" ", restoreErrors.Select(x => x.Message)));
             throw;
         }
     }

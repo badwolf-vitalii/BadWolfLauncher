@@ -3,6 +3,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using BadWolfLauncher.Core;
+using BadWolfLauncher.Services;
+using Microsoft.Win32;
+using System.Runtime.Versioning;
 using Microsoft.Data.Sqlite;
 
 var root = Path.Combine(Path.GetTempPath(), "BadWolfLauncher-tests-" + Guid.NewGuid().ToString("N"));
@@ -46,13 +49,23 @@ try
     store.Save(store.Load().RemoveShortcut(entry.Id));
     Check(Directory.Exists(folder) && store.Load().Shortcuts.Count == 3, "Delete shortcut only");
 
-    var settingsStore = new SettingsStore(Path.Combine(root, "settings.json"));
+    var settingsPath = Path.Combine(root, "settings.json");
+    var settingsStore = new SettingsStore(settingsPath);
     Check(settingsStore.Load().Hotkey.Key == "Space", "Default hotkey");
-    var settings = new LauncherSettings { Hotkey = new() { Key = "F8", Alt = false, Shift = true } };
+    Check(settingsStore.Load().StartWithWindows, "Automatic startup enabled by default");
+    File.WriteAllText(settingsPath, "{}");
+    Check(settingsStore.Load().StartWithWindows, "Existing settings default to startup enabled");
+    var settings = new LauncherSettings { StartWithWindows = false, Hotkey = new() { Key = "F8", Alt = false, Shift = true } };
     settings.ProgramPaths[LaunchMode.Firefox] = exe;
     settingsStore.Save(settings);
     Check(settingsStore.Load().Hotkey == settings.Hotkey &&
         settingsStore.Load().ProgramPaths[LaunchMode.Firefox] == exe, "Settings persistence");
+    Check(!settingsStore.Load().StartWithWindows, "Disabled startup survives settings reload");
+    settingsStore.Save(settings with { StartWithWindows = true });
+    Check(settingsStore.Load().StartWithWindows, "Re-enabled startup survives settings reload");
+
+    if (OperatingSystem.IsWindows())
+        CheckWindowsStartup(exe);
 
     var planner = new LaunchPlanner(new FakeResolver());
     Check(!planner.Create(entry, LaunchMode.Explorer, true).Elevated, "Explorer elevation exception");
@@ -73,6 +86,43 @@ try
     Console.WriteLine("All BadWolfLauncher smoke tests passed.");
 }
 finally { Directory.Delete(root, true); }
+
+[SupportedOSPlatform("windows")]
+static void CheckWindowsStartup(string executable)
+{
+    // Do not write to the real Windows Run key, even when tests run on a developer PC.
+    var testKey = @"Software\BadWolfLauncher.SmokeTests-" + Guid.NewGuid().ToString("N");
+    try
+    {
+        var startup = new WindowsStartup(testKey, () => executable);
+        startup.SetEnabled(false);
+        Check(startup.ReadRegistration() is null, "Disabling an absent startup registration is safe");
+        startup.SetEnabled(true);
+        var enabled = startup.ReadRegistration();
+        Check(enabled is not null && enabled.Value as string == "\"" + executable + "\"" &&
+              enabled.Kind == RegistryValueKind.String, "Startup registration quotes executable path");
+        startup.SetEnabled(true);
+        Check(startup.ReadRegistration() == enabled, "Startup enable is idempotent");
+        using (var key = Registry.CurrentUser.OpenSubKey(testKey, writable: true)!)
+            key.SetValue("OtherProgram", "unrelated");
+        startup.SetEnabled(false);
+        startup.SetEnabled(false);
+        Check(startup.ReadRegistration() is null, "Startup disable removes only our registration");
+        using (var key = Registry.CurrentUser.OpenSubKey(testKey)!)
+            Check(key.GetValue("OtherProgram") as string == "unrelated", "Other registry values are preserved");
+        startup.RestoreRegistration(enabled);
+        Check(startup.ReadRegistration() == enabled, "Previous startup registration can be restored");
+        startup.RestoreRegistration(null);
+        Check(startup.ReadRegistration() is null, "Absent startup registration can be restored");
+        var missingExecutable = new WindowsStartup(testKey, () => executable + ".missing");
+        Throws<InvalidOperationException>(() => missingExecutable.SetEnabled(true));
+        Check(missingExecutable.ReadRegistration() is null, "Failed startup enable leaves registration unchanged");
+    }
+    finally
+    {
+        Registry.CurrentUser.DeleteSubKeyTree(testKey, throwOnMissingSubKey: false);
+    }
+}
 
 static void Check(bool condition, string name)
 {

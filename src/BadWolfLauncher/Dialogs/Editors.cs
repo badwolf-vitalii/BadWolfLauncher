@@ -159,6 +159,13 @@ internal sealed class SettingsEditor : EditorWindow
 {
     public SettingsEditor(LauncherSettings settings, Action<LauncherSettings> save) : base("BadWolfLauncher settings", 660)
     {
+        var startWithWindows = new CheckBox
+        {
+            Content = "Start BadWolfLauncher automatically with Windows",
+            IsChecked = settings.StartWithWindows
+        };
+        AddField("Startup", startWithWindows);
+
         var ctrl = new CheckBox { Content = "Ctrl", IsChecked = settings.Hotkey.Ctrl, Margin = new Thickness(0, 0, 18, 0) };
         var alt = new CheckBox { Content = "Alt", IsChecked = settings.Hotkey.Alt, Margin = new Thickness(0, 0, 18, 0) };
         var shift = new CheckBox { Content = "Shift", IsChecked = settings.Hotkey.Shift, Margin = new Thickness(0, 0, 18, 0) };
@@ -191,7 +198,7 @@ internal sealed class SettingsEditor : EditorWindow
         }
         Fields.Children.Add(new TextBlock
         {
-            Text = "Windows startup is enabled automatically for the current user. The launcher remains in the tray after closing its main window.",
+            Text = "Windows startup is enabled by default for the current user. Uncheck the startup option to disable it. The launcher remains in the tray after closing its main window.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 18)
         });
 
@@ -205,7 +212,11 @@ internal sealed class SettingsEditor : EditorWindow
                 Shift = shift.IsChecked == true,
                 Win = win.IsChecked == true
             };
-            var updated = new LauncherSettings { Hotkey = hotkey };
+            var updated = new LauncherSettings
+            {
+                Hotkey = hotkey,
+                StartWithWindows = startWithWindows.IsChecked == true
+            };
             foreach (var (mode, box) in paths)
             {
                 var value = box.Text.Trim();

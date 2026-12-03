@@ -62,6 +62,7 @@ public sealed record HotkeySettings
 
 public sealed record LauncherSettings
 {
+    public bool StartWithWindows { get; init; } = true;
     public HotkeySettings Hotkey { get; init; } = new();
     public Dictionary<LaunchMode, string> ProgramPaths { get; init; } = new();
 }
