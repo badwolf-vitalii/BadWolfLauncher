@@ -60,6 +60,12 @@ internal static class Program
             var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "library.db")),
                 new SettingsStore(Path.Combine(root, "settings.json")));
             using var window = new MainWindow(model);
+            window.ShowActivated = false;
+            window.Left = -10000;
+            window.Top = -10000;
+            window.Show();
+            window.UpdateLayout();
+            PumpBindings();
             var list = (ListBox)window.FindName("LibraryList");
             var a = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Parent");
             var b = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Child", ParentId: a.Id);
@@ -68,6 +74,9 @@ internal static class Program
             model.SaveGroup(b);
             model.SaveShortcut(entry);
             Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
+            window.UpdateLayout();
+            PumpBindings();
+            Console.WriteLine($"Nested tree: tab={model.SelectedTab}, items={list.Items.Count}, rows={string.Join(", ", model.VisibleRows.Select(x => x.Name))}");
             Check(list.Items.Count == 3 && model.VisibleRows.Select(x => x.Name).SequenceEqual(new[] { "Parent", "Child", "Example folder" }),
                 "Nested tree XAML and bindings load");
             Check(model.SelectedEntry?.Id == entry.Id, "New shortcut is selected");
