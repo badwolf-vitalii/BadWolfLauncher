@@ -583,6 +583,9 @@ internal static class Program
         Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) && reads == 1 &&
               launches.Count == 0 && window.OwnedWindows.Count == 0 && window.IsVisible,
               "An empty Recent list opens no dialog and launches nothing");
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt);
+        Check(reads == 2 && launches.Count == 0 && window.OwnedWindows.Count == 0 && window.IsVisible,
+              "Alt+double left-click with no recent files does not fall back to launching the application");
 
         var attempts = new List<(RecentDocument Document, bool Elevated)>();
         var dialog = new RecentFilesDialog("Example", documents, (file, runAs) => { attempts.Add((file, runAs)); return false; });
@@ -615,9 +618,45 @@ internal static class Program
             var recent = window.OwnedWindows.Cast<Window>().OfType<RecentFilesDialog>().Single();
             recent.TryHandleKey(Key.Enter, ModifierKeys.Shift, false);
         }));
-        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) && reads == 2 &&
+        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) && reads == 3 &&
               launches.Count == 1 && launches[0].Elevated && launches[0].Arguments.Last() == firstPath &&
               !window.IsVisible, "Alt+Enter opens the modal Recent dialog and successful launch hides the launcher");
+
+        window.Show();
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            var recent = window.OwnedWindows.Cast<Window>().OfType<RecentFilesDialog>().Single();
+            recent.TryHandleKey(Key.Enter, ModifierKeys.None, false);
+        }));
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt);
+        Check(reads == 4 && launches.Count == 2 && !launches[1].Elevated &&
+              launches[1].Arguments.Last() == firstPath && !window.IsVisible,
+              "Alt+double left-click opens the same modal Recent dialog as Alt+Enter");
+
+        window.Show();
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.None);
+        Check(reads == 4 && launches.Count == 3 && !launches[2].Elevated &&
+              launches[2].FileName == executable && !launches[2].Arguments.Contains(firstPath),
+              "Unmodified double left-click still launches the application itself");
+
+        window.Show();
+        window.ActivateClickedShortcut(entry, MouseButton.Right, ModifierKeys.Alt);
+        Check(reads == 4 && launches.Count == 4 && launches[3].Elevated &&
+              launches[3].FileName == executable, "Alt+double right-click retains the existing elevated launch");
+
+        window.Show();
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt | ModifierKeys.Shift);
+        Check(reads == 4 && launches.Count == 5 && !launches[4].Elevated,
+              "Only the exact Alt modifier opens Recent files");
+
+        window.Show();
+        model.SelectedTab = 0;
+        var folder = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Mouse folder", "", root, null);
+        model.SaveShortcut(folder);
+        window.ActivateClickedShortcut(folder, MouseButton.Left, ModifierKeys.Alt);
+        Check(reads == 4 && launches.Count == 6 && !launches[5].Elevated &&
+              launches[5].Arguments.SequenceEqual(new[] { root }),
+              "Alt+double left-click outside Applications preserves normal launching");
     }
 
     private static void CheckArrowNavigation(string root)

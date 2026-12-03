@@ -458,7 +458,7 @@
                            TextWrapping="Wrap" Margin="0,0,18,0" VerticalAlignment="Center"/>
                 <TextBlock x:Name="FooterKeyboardHint" Grid.Column="1"
                            Text="Zoom: 100%"
-                           ToolTip="Down from filter: select first shortcut; arrow keys: navigate cards; Enter: open selected shortcut; Shift+Enter: open as administrator; Alt+Enter: recent files (Applications); Ctrl+1–4: switch tabs; F2: edit; F3: filter; F10: settings; Ctrl+N: add shortcut; Ctrl+Shift+N: add group; Del: delete; Ctrl+C: copy shortcut; Ctrl+Left/Right: reorder; Alt+number: Open with; Ctrl+mouse wheel: zoom; Ctrl+0: reset zoom; Esc: hide."
+                           ToolTip="Down from filter: select first shortcut; arrow keys: navigate cards; Enter: open selected shortcut; Shift+Enter: open as administrator; Alt+Enter or Alt+double left-click: recent files (Applications); Ctrl+1–4: switch tabs; F2: edit; F3: filter; F10: settings; Ctrl+N: add shortcut; Ctrl+Shift+N: add group; Del: delete; Ctrl+C: copy shortcut; Ctrl+Left/Right: reorder; Alt+number: Open with; Ctrl+mouse wheel: zoom; Ctrl+0: reset zoom; Esc: hide."
                            Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Right"
                            VerticalAlignment="Center"/>
             </Grid>

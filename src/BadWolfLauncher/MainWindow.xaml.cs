@@ -504,7 +504,14 @@ public partial class MainWindow : Window, IDisposable
     {
         if (key != Key.Enter || modifiers != ModifierKeys.Alt || _model.Kind != ShortcutKind.Applications)
             return false;
-        if (isRepeat || _dragging || _model.SelectedEntry is not Shortcut entry) return true;
+        if (!isRepeat && _model.SelectedEntry is Shortcut entry)
+            ShowRecentFiles(entry);
+        return true;
+    }
+
+    private void ShowRecentFiles(Shortcut entry)
+    {
+        if (_dragging) return;
         TryOperation(() =>
         {
             var documents = _recentDocuments(entry);
@@ -517,7 +524,6 @@ public partial class MainWindow : Window, IDisposable
                 (file, elevated) => _launch(file.CreatePlan(elevated))) { Owner = this };
             if (dialog.ShowDialog() == true) HideLauncher();
         });
-        return true;
     }
 
     internal bool TryHandleLaunchShortcut(Key key, ModifierKeys modifiers, bool isRepeat)
@@ -576,7 +582,19 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
         if (row.Shortcut is Shortcut entry)
-            ActivateShortcut(entry, e.ChangedButton == MouseButton.Right);
+            ActivateClickedShortcut(entry, e.ChangedButton, Keyboard.Modifiers);
+    }
+
+    internal void ActivateClickedShortcut(Shortcut entry, MouseButton button, ModifierKeys modifiers)
+    {
+        if (entry.Kind == ShortcutKind.Applications && button == MouseButton.Left &&
+            modifiers == ModifierKeys.Alt)
+        {
+            ShowRecentFiles(entry);
+            return;
+        }
+
+        ActivateShortcut(entry, button == MouseButton.Right);
     }
 
     private static T? FindAncestor<T>(DependencyObject? child, DependencyObject stop) where T : DependencyObject
