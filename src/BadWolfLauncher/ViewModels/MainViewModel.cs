@@ -30,7 +30,7 @@ internal sealed class TreeRowViewModel(TreeItem item, Shortcut? shortcut, Shortc
     public string Name => Group?.Name ?? Shortcut?.Name ?? "";
     public string Description => Shortcut?.Description ?? "";
     public string Target => Shortcut?.Target ?? "";
-    public string Chevron => expanded ? "▾" : "▸";
+    public string Chevron => Expanded ? "▾" : "▸";
     public bool Expanded { get; } = expanded;
     public Thickness Indent => new(10 + Math.Min(depth, 16) * 24, 5, 10, 5);
 }
