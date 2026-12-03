@@ -53,8 +53,7 @@ public partial class MainWindow : Window, IDisposable
         var handle = new WindowInteropHelper(this).EnsureHandle();
         var source = HwndSource.FromHwnd(handle) ?? throw new InvalidOperationException("The launcher window could not be initialized.");
         _hotkey = new GlobalHotkey(source, () => Dispatcher.BeginInvoke(new Action(ShowLauncher)));
-        _modifierHotkey = new ModifierHotkey(Dispatcher, ShowLauncher);
-        _modifierHotkey.SetEnabled(_model.Settings.EnableModifierHotkey);
+        _modifierHotkey = new ModifierHotkey(source, ShowLauncher);
 
         _menu = new Forms.ContextMenuStrip();
         _menu.Items.Add("Open BadWolfLauncher", null, (_, _) => Dispatcher.BeginInvoke(new Action(ShowLauncher)));
@@ -78,6 +77,8 @@ public partial class MainWindow : Window, IDisposable
         catch (Exception ex) { warnings.Add("Startup: " + ex.Message); }
         try { _hotkey.Register(_model.Settings.Hotkey); }
         catch (Exception ex) { warnings.Add("Hotkey: " + ex.Message); }
+        try { _modifierHotkey.SetEnabled(_model.Settings.EnableModifierHotkey); }
+        catch (Exception ex) { warnings.Add("Ctrl+Alt+Win: " + ex.Message); }
         if (warnings.Count != 0)
             _tray.ShowBalloonTip(8000, "BadWolfLauncher", string.Join("\n", warnings), Forms.ToolTipIcon.Warning);
     }
@@ -493,22 +494,32 @@ public partial class MainWindow : Window, IDisposable
     private void ApplySettings(LauncherSettings settings)
     {
         var hotkey = _hotkey ?? throw new InvalidOperationException("Hotkey service is unavailable.");
+        var modifierHotkey = _modifierHotkey ?? throw new InvalidOperationException("Modifier hotkey service is unavailable.");
         var previous = hotkey.Active;
+        var previousModifier = modifierHotkey.Enabled;
         var previousStartup = _startup.ReadRegistration();
         hotkey.Register(settings.Hotkey);
         var startupApplied = false;
+        var modifierApplied = false;
         try
         {
+            modifierHotkey.SetEnabled(settings.EnableModifierHotkey);
+            modifierApplied = true;
             _startup.SetEnabled(settings.StartWithWindows);
             startupApplied = true;
             _model.SaveSettings(settings);
-            _modifierHotkey?.SetEnabled(settings.EnableModifierHotkey);
         }
         catch (Exception saveError)
         {
             // A settings change is not committed until both the Windows
             // registration and JSON persistence have succeeded.
             var restoreErrors = new System.Collections.Generic.List<Exception>();
+            if (modifierApplied)
+            {
+                try { modifierHotkey.SetEnabled(previousModifier); }
+                catch (Exception ex) { restoreErrors.Add(ex); }
+            }
+
             if (startupApplied)
             {
                 try { _startup.RestoreRegistration(previousStartup); }

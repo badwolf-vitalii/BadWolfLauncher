@@ -297,23 +297,83 @@ internal static class Program
             Check(converter.Convert(iconEntry with { Target = Path.Combine(root, "Missing shortcut.lnk") },
                   typeof(ImageSource), null!, CultureInfo.InvariantCulture) is ImageSource,
                   "Missing shortcut has a fallback icon");
+            const int ctrl = 0xA2, alt = 0xA4, win = 0x5B, f9 = 0x78, o = 0x4F, shift = 0xA0;
             var chord = new ModifierChord();
-            Check(!chord.Update(false, false), "Partial modifier chord does not activate");
-            Check(chord.Update(true, false), "Ctrl+Alt+Win activates when all three modifiers are down");
-            Check(!chord.Update(true, false), "Holding modifier chord does not repeat");
-            Check(!chord.Update(false, false) && chord.Update(true, false), "Releasing a modifier rearms the chord");
-            chord.Reset(false);
-            Check(!chord.Update(true, true) && !chord.Update(true, false),
-                  "Shift prevents activation and releasing Shift alone does not retrigger");
-            Check(!chord.Update(false, false) && chord.Update(true, false), "New chord works after releasing an activation modifier");
-            chord.Reset(true);
-            Check(!chord.Update(true, false), "Enabling while chord is already held does not activate");
-            using (var modifierMonitor = new ModifierHotkey(Dispatcher.CurrentDispatcher, () => { }))
+            bool Press(int key) => chord.Update(key, true);
+            bool Release(int key) => chord.Update(key, false);
+
+            Check(!Press(ctrl) && !Press(alt) && !Press(win) && !Press(win),
+                  "Holding Ctrl+Alt+Win does not activate or repeat");
+            Check(!Release(win) && !Release(alt) && Release(ctrl),
+                  "Pure Ctrl+Alt+Win activates only on the last modifier release");
+            Check(!Release(ctrl), "Duplicate key-up does not reopen the launcher");
+
+            Check(!Press(win) && !Press(ctrl) && !Press(alt) &&
+                  !Release(ctrl) && !Release(win) && Release(alt),
+                  "Any modifier press and release order works");
+            Check(!Press(ctrl) && !Press(alt) && !Release(alt) && !Release(ctrl),
+                  "Incomplete chord does not activate");
+
+            foreach (var extra in new[] { f9, o, shift })
+            {
+                Check(!Press(ctrl) && !Press(alt) && !Press(win) &&
+                      !Press(extra) && !Release(extra) &&
+                      !Release(ctrl) && !Release(alt) && !Release(win),
+                      $"Extra key 0x{extra:X} cancels the chord even when released first");
+            }
+            Check(!Press(ctrl) && !Press(f9) && !Release(f9) && !Press(alt) && !Press(win) &&
+                  !Release(win) && !Release(alt) && !Release(ctrl),
+                  "An extra key pressed before completing the chord cancels it");
+            Check(!Press(o) && !Press(ctrl) && !Press(alt) && !Press(win) &&
+                  !Release(win) && !Release(alt) && !Release(ctrl) && !Release(o),
+                  "An already-held extra key cancels the chord");
+            Check(!Press(ctrl) && !Press(alt) && !Press(win) && !Release(win) &&
+                  !Press(o) && !Release(o) && !Release(alt) && !Release(ctrl),
+                  "An extra key after partial modifier release still cancels");
+            Check(!Press(ctrl) && !Press(alt) && !Press(win) && !Press(f9) && !Press(f9) &&
+                  !Release(win) && !Release(alt) && !Release(ctrl) && !Release(f9),
+                  "Extra-key repeats and release order do not trigger the launcher");
+            Check(!Press(ctrl) && !Press(alt) && !Press(win) &&
+                  !Release(ctrl) && !Release(alt) && Release(win),
+                  "A clean gesture works immediately after a cancelled gesture");
+            Check(!Press(0xA3) && !Press(0xA5) && !Press(0x5C) &&
+                  !Release(0x5C) && !Release(0xA5) && Release(0xA3),
+                  "Right-hand modifiers support the pure chord");
+            Check(!Press(ctrl) && !Press(0xA3) && !Press(alt) && !Press(win) &&
+                  !Release(ctrl) && !Release(win) && !Release(alt) && Release(0xA3),
+                  "Both physical Ctrl keys must be released before activation");
+            chord.Reset(new[] { ctrl, alt, win });
+            Check(!Release(win) && !Release(ctrl) && !Release(alt),
+                  "Enabling during a held chord does not activate on release");
+            Check(!Press(ctrl) && !Press(alt) && !Press(win), "A new gesture can be tracked");
+            chord.Cancel();
+            Check(!Release(ctrl) && !Release(alt) && !Release(win),
+                  "Uncertain keyboard input cancels a pending gesture");
+
+            Check(ModifierHotkey.NormalizeKey(0x11, 0x1D, 0) == ctrl &&
+                  ModifierHotkey.NormalizeKey(0x11, 0x1D, 2) == 0xA3 &&
+                  ModifierHotkey.NormalizeKey(0x12, 0x38, 0) == alt &&
+                  ModifierHotkey.NormalizeKey(0x12, 0x38, 2) == 0xA5,
+                  "Raw Input normalizes left and right Ctrl/Alt independently");
+            Check(ModifierHotkey.NormalizeKey(0x10, 0x36, 0) == 0xA1 &&
+                  ModifierHotkey.NormalizeKey(0x11, 0x1D, 4) == 0x13 &&
+                  ModifierHotkey.NormalizeKey(f9, 0x43, 0) == f9,
+                  "Raw Input preserves cancellation keys and does not mistake Pause for Ctrl");
+
+            // Register only against a temporary HWND; never inject or send
+            // real keyboard events during automated tests.
+            using (var inputWindow = new System.Windows.Interop.HwndSource(
+                new System.Windows.Interop.HwndSourceParameters("BadWolfLauncher raw input smoke test")
+                { Width = 1, Height = 1, WindowStyle = 0 }))
+            using (var modifierMonitor = new ModifierHotkey(inputWindow, () => { }))
             {
                 modifierMonitor.SetEnabled(true);
+                Check(modifierMonitor.Enabled, "Raw Input registration succeeds");
                 modifierMonitor.SetEnabled(false);
+                Check(!modifierMonitor.Enabled, "Raw Input registration can be removed");
+                modifierMonitor.SetEnabled(true);
+                Check(modifierMonitor.Enabled, "Raw Input can be re-enabled");
             }
-            Check(true, "Modifier hotkey monitor supports enabling, disabling and disposal");
 
             var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false }, _ => { });
             Check(LogicalDescendants(settingsEditor).OfType<CheckBox>().Any(x =>

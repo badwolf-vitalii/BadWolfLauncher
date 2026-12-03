@@ -163,7 +163,7 @@ Application shortcuts support installed and portable programs, as well as existi
 | Shortcut and group storage | SQLite |
 | Application settings | JSON |
 | System tray | Windows NotifyIcon |
-| Global keyboard shortcut | Win32 RegisterHotKey; modifier-only chord observed with GetAsyncKeyState |
+| Global keyboard shortcut | Win32 RegisterHotKey; modifier-only chord observed with keyboard Raw Input |
 | Windows startup | Current-user registry Run entry |
 | Administrator-mode launching | Windows Shell / UAC |
 
@@ -178,7 +178,7 @@ dotnet build BadWolfLauncher.sln -c Release
 dotnet run --project src/BadWolfLauncher -c Release
 ```
 
-By default, the first run registers the executable for current-user Windows startup. Use Settings to disable or re-enable automatic startup. Open the tray icon or press **Ctrl+Alt+Space** (the configurable default) or **Ctrl+Alt+Win** to show the launcher. The latter is enabled by default, including for existing settings files, and can be disabled independently in Settings. It opens once per press when Ctrl, Alt and either Windows key are held without Shift; release at least one of the three modifiers before activating again. The launcher observes only modifier key states on the normal interactive desktop; it does not intercept other keys or suppress Windows shortcuts. Very brief presses may be missed, and Windows or another program may retain focus for its own shortcuts. Change the hotkey and external application paths in Settings. Exit using the tray menu.
+By default, the first run registers the executable for current-user Windows startup. Use Settings to disable or re-enable automatic startup. Open the tray icon or press **Ctrl+Alt+Space** (the configurable default) or **Ctrl+Alt+Win** to show the launcher. The latter is enabled by default, including for existing settings files, and can be disabled independently in Settings. Press Ctrl, Alt and either Windows key in any order, then release all chord modifiers to open the launcher once. Any other keyboard key held or pressed during that gesture (including Shift, F9 or O) cancels activation until all chord modifiers have been released. The additional shortcut uses Raw Input events on the normal interactive desktop, retains only temporary pressed-key state, does not record keyboard input, and does not intercept or suppress Windows shortcuts. Windows or another program may retain focus for its own shortcuts. If Raw Input registration fails, the tray icon and existing configurable hotkey remain available. Change the hotkey and external application paths in Settings. Exit using the tray menu.
 
 Data is stored locally in `%LOCALAPPDATA%\BadWolfLauncher\shortcuts.db` and `settings.json`. Back up both files while the launcher is closed. Before uninstalling, disable startup in Settings and exit the launcher. If the launcher is unavailable, remove the `BadWolfLauncher` value from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` before uninstalling or deleting the executable.
 
@@ -198,7 +198,7 @@ The current interface uses a light WPF palette with explicit foreground/backgrou
 ## Windows acceptance checklist
 
 - [ ] Startup registration and hidden launch after signing in. Disable startup in Settings, restart the launcher and verify that it remains disabled; re-enable startup and confirm the registry registration is restored.
-- [ ] Tray show/hide/exit, single-instance protection and configurable global hotkeys (including conflicts). Verify Ctrl+Alt+Win with either Windows key, in different press orders, while held, after release, and after disabling/re-enabling it; ensure the existing hotkey remains usable.
+- [ ] Tray show/hide/exit, single-instance protection and configurable global hotkeys (including conflicts). Verify Ctrl+Alt+Win with either Windows key, in different press/release orders, while held, after release, and after disabling/re-enabling it. The launcher must open only after all three modifiers are released. Verify that Ctrl+Alt+Win+F9, Ctrl+Alt+Win+O, additional Shift, and quick extra-key taps never open the launcher; ensure other shortcuts and the existing configurable hotkey remain usable.
 - [ ] Full-screen display on monitors with different DPI settings; ESC hides the window.
 - [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. F3 focuses and selects the name filter. Name filters, shortcut CRUD, descriptions and groups survive restart.
 - [ ] Single clicks select; double clicks launch once; clicking two different rows does not launch.
