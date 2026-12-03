@@ -147,7 +147,7 @@ Application shortcuts support installed and portable programs. Each shortcut ref
 
 ## Getting started
 
-Requirements: Windows 10/11, Visual Studio 2022 (17.8 or later; the latest servicing release is recommended) with the .NET desktop development workload, and the .NET 8 SDK. The project targets .NET 8 for Visual Studio 2022 compatibility. .NET 8 reached end of support on November 10, 2026; use the final available security patches and plan a future migration to a supported framework.
+Requirements: Windows 10/11, Visual Studio 2022 (17.8 or later; the latest servicing release is recommended) with the .NET desktop development workload, a compatible .NET SDK (for example, .NET 8 or .NET 9), and the .NET 8 Desktop Runtime to run the application. The repository does not pin the SDK version; a newer compatible SDK can build the .NET 8 target framework. The project targets .NET 8 for Visual Studio 2022 compatibility. .NET 8 reached end of support on November 10, 2026; use the final available security patches and plan a future migration to a supported framework.
 
 Open `BadWolfLauncher.sln` in Visual Studio and set `BadWolfLauncher` as the startup project, or use:
 
