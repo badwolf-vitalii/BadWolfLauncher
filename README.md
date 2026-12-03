@@ -33,11 +33,22 @@ Number-key navigation must not interfere with typing in filters, settings, or en
 All four tabs support the following functionality:
 
 - Add, edit, and remove saved shortcuts.
-- Display shortcuts as clickable icons with their names and optional short descriptions.
+- Display shortcuts as selectable icons with their names and optional short descriptions.
 - Filter shortcuts by name using a search field at the top of the tab.
 - Organize shortcuts into named, expandable and collapsible groups.
 - Create, rename, and remove groups, and move shortcuts between groups.
 - Preserve saved shortcuts, descriptions, groups, and configuration between application restarts.
+
+### Mouse interaction
+
+| Interaction | Behavior |
+| --- | --- |
+| Single left click | Select the shortcut without opening or launching it. |
+| Single right click | Select the shortcut without opening or launching it. |
+| Double left click | Open or launch the selected shortcut normally. |
+| Double right click | Open or launch the selected shortcut as administrator, where applicable (see tab-specific behavior below). |
+
+A double click must be recognized on the same shortcut using the system double-click settings and must trigger at most one launch operation. Single clicks must never start a launch or display a UAC prompt.
 
 Each shortcut contains:
 
@@ -56,7 +67,7 @@ The Folders tab provides quick access to saved directory paths.
 
 A radio-button selector at the top of the tab determines how the selected folder is opened.
 
-| Open with | Left click | Right click |
+| Open with | Double left click | Double right click |
 | --- | --- | --- |
 | Explorer | Open the folder in Windows File Explorer. | Open normally; elevation is not supported. |
 | Total Commander | Open the folder in Total Commander. | Launch Total Commander as administrator and open the folder. |
@@ -71,7 +82,7 @@ The Files tab provides quick access to saved file paths.
 
 A radio-button selector at the top of the tab determines which application opens the selected file.
 
-| Open with | Left click | Right click |
+| Open with | Double left click | Double right click |
 | --- | --- | --- |
 | Default | Open with the Windows default application associated with the file type. | Request elevation for the associated application and open the file, where supported. |
 | Notepad++ | Open the file in Notepad++. | Launch Notepad++ as administrator and open the file. |
@@ -84,7 +95,8 @@ Administrator-mode launching depends on the selected application's support for e
 
 The Websites tab provides quick access to saved URLs.
 
-- Clicking a website icon opens the URL in the default web browser.
+- Double left-clicking a website icon opens the URL in the default web browser.
+- Double right-clicking a website icon does not launch anything; administrator-mode launching is not applicable.
 - Website shortcuts support names, optional short descriptions, filtering, and collapsible groups just like the other tabs.
 - Administrator-mode launching is not required for websites.
 
@@ -94,8 +106,8 @@ The Applications tab provides quick access to executable programs.
 
 | Interaction | Behavior |
 | --- | --- |
-| Left click | Launch the application normally. |
-| Right click | Request an administrator-mode launch using Windows UAC. |
+| Double left click | Launch the application normally. |
+| Double right click | Request an administrator-mode launch using Windows UAC. |
 
 Application shortcuts support installed and portable programs. Each shortcut refers to the executable to be launched.
 
