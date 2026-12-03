@@ -19,22 +19,22 @@ It is designed to run in the background in the Windows system tray and to be acc
 
 ## Main window
 
-The main window contains four tabs. Each tab is accessible by clicking its header or pressing the corresponding number key.
+The main window contains four tabs. Each tab is accessible by clicking its header or pressing the corresponding Ctrl+number shortcut.
 
 | Key | Tab | Purpose |
 | --- | --- | --- |
-| `1` | Folders | Open frequently used directories. |
-| `2` | Files | Open frequently used files. |
-| `3` | Websites | Open saved website URLs. |
-| `4` | Applications | Launch installed or portable applications. |
+| `Ctrl+1` | Folders | Open frequently used directories. |
+| `Ctrl+2` | Files | Open frequently used files. |
+| `Ctrl+3` | Websites | Open saved website URLs. |
+| `Ctrl+4` | Applications | Launch installed or portable applications. |
 
-Number-key navigation must not interfere with typing in filters, settings, or entry-editing fields.
+Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Unmodified number keys remain available for normal typing. Press F2 when a shortcut is selected to open its full edit dialog (name, description, target, and group). F2 does nothing when no shortcut is selected.
 
 ### Common features
 
 All four tabs support the following functionality:
 
-- Add, edit, and remove saved shortcuts.
+- Add, edit, and remove saved shortcuts. Edit a selected shortcut using the Edit button or F2.
 - Display shortcuts as selectable icons with their names and optional short descriptions.
 - Filter shortcuts by name using a search field at the top of the tab.
 - Organize shortcuts into named, expandable and collapsible groups.
@@ -135,7 +135,7 @@ Application shortcuts support installed and portable programs. Each shortcut ref
 | Component | Technology |
 | --- | --- |
 | Language | C# |
-| Framework | .NET 10 LTS |
+| Framework | .NET 8 |
 | Desktop UI | WPF |
 | Architecture | MVVM |
 | Shortcut and group storage | SQLite |
@@ -147,12 +147,12 @@ Application shortcuts support installed and portable programs. Each shortcut ref
 
 ## Getting started
 
-Requirements: Windows 10/11 and the .NET 10 SDK (with Windows desktop development support for Visual Studio).
+Requirements: Windows 10/11, Visual Studio 2022 (17.8 or later; the latest servicing release is recommended) with the .NET desktop development workload, and the .NET 8 SDK. The project targets .NET 8 for Visual Studio 2022 compatibility. .NET 8 reached end of support on November 10, 2026; use the final available security patches and plan a future migration to a supported framework.
 
-Open `BadWolfLauncher.slnx` in Visual Studio and set `BadWolfLauncher` as the startup project, or use:
+Open `BadWolfLauncher.sln` in Visual Studio and set `BadWolfLauncher` as the startup project, or use:
 
 ```powershell
-dotnet build BadWolfLauncher.slnx -c Release
+dotnet build BadWolfLauncher.sln -c Release
 dotnet run --project src/BadWolfLauncher -c Release
 ```
 
@@ -173,7 +173,7 @@ The smoke tests cover persistence, filtering, group removal, target validation, 
 - [ ] Startup registration and hidden launch after signing in.
 - [ ] Tray show/hide/exit, single-instance protection and configurable global hotkeys (including conflicts).
 - [ ] Full-screen display on monitors with different DPI settings; ESC hides the window.
-- [ ] Tabs 1–4, name filters, shortcut CRUD, descriptions and groups survive restart.
+- [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. Name filters, shortcut CRUD, descriptions and groups survive restart.
 - [ ] Single clicks select; double clicks launch once; clicking two different rows does not launch.
 - [ ] Normal and elevated launches for each supported program, including missing targets, invalid associations and cancelled UAC.
 

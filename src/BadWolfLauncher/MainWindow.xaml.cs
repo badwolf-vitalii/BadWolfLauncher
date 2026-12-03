@@ -130,8 +130,20 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        if (Keyboard.Modifiers != ModifierKeys.None ||
-            Keyboard.FocusedElement is TextBoxBase or PasswordBox or ComboBox) return;
+        var modifiers = Keyboard.Modifiers;
+
+        if (e.Key == Key.F2 && modifiers == ModifierKeys.None &&
+            _model.SelectedEntry is Shortcut entry)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat)
+                EditShortcut(entry);
+            return;
+        }
+
+        // Ctrl+number is intentional even when the name filter has focus.
+        // Unmodified number keys must remain available for normal text input.
+        if (modifiers != ModifierKeys.Control) return;
         var key = e.Key;
         var tab = key switch
         {

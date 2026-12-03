@@ -47,10 +47,10 @@
                     <Setter Property="MinWidth" Value="115"/>
                 </Style>
             </TabControl.Resources>
-            <TabItem Header="1   Folders"/>
-            <TabItem Header="2   Files"/>
-            <TabItem Header="3   Websites"/>
-            <TabItem Header="4   Applications"/>
+            <TabItem Header="Ctrl+1   Folders"/>
+            <TabItem Header="Ctrl+2   Files"/>
+            <TabItem Header="Ctrl+3   Websites"/>
+            <TabItem Header="Ctrl+4   Applications"/>
         </TabControl>
         <Border Grid.Row="2" Margin="26,12,26,16" Background="White" BorderBrush="#D9E1EC"
                 BorderThickness="1" CornerRadius="7" Padding="16">
@@ -61,7 +61,7 @@
                              Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"/>
                     <Button Content="Clear" Click="ClearFilter_Click"/>
                     <Button Content="+ Shortcut" Click="Add_Click"/>
-                    <Button Content="Edit" Click="Edit_Click" IsEnabled="{Binding HasSelection}"/>
+                    <Button Content="Edit (F2)" Click="Edit_Click" IsEnabled="{Binding HasSelection}"/>
                     <Button Content="Delete" Click="Delete_Click" IsEnabled="{Binding HasSelection}"/>
                     <Button Content="+ Group" Click="AddGroup_Click"/>
                 </WrapPanel>
@@ -175,7 +175,7 @@
         </Grid>
         <Border Grid.Row="4" Padding="28,12" Background="#E5EBF5">
             <DockPanel>
-                <TextBlock Text="1–4: switch tabs   |   Esc: hide" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/>
+                <TextBlock Text="Ctrl+1–4: switch tabs   |   F2: edit   |   Esc: hide" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/>
                 <TextBlock Text="{Binding LaunchHint}" Foreground="{StaticResource Ink}"/>
             </DockPanel>
         </Border>
