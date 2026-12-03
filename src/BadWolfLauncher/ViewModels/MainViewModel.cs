@@ -65,7 +65,9 @@ internal sealed class MainViewModel : NotifyModel
         set
         {
             if (value is < 0 or > 3 || _selectedTab == value) return;
+            SelectedRow = null;
             _selectedTab = value;
+            _modes[value] = LaunchModes.DefaultFor((ShortcutKind)value);
             Changed();
             Changed(nameof(Kind));
             Changed(nameof(Filter));
@@ -93,18 +95,23 @@ internal sealed class MainViewModel : NotifyModel
 
     public bool IsFiltering => !string.IsNullOrWhiteSpace(Filter);
     public bool ShowModes => Kind is ShortcutKind.Folders or ShortcutKind.Files;
-    public IReadOnlyList<ModeOption> Modes => (Kind switch
-    {
-        ShortcutKind.Folders => new[] { LaunchMode.Explorer, LaunchMode.TotalCommander, LaunchMode.Cmd, LaunchMode.PowerShell },
-        ShortcutKind.Files => new[] { LaunchMode.Default, LaunchMode.NotepadPlusPlus, LaunchMode.Firefox, LaunchMode.VisualStudio },
-        _ => Array.Empty<LaunchMode>()
-    }).Select(x => new ModeOption(x, WindowsLauncher.DisplayName(x))).ToArray();
+    public IReadOnlyList<ModeOption> Modes => LaunchModes.Available(Kind)
+        .Select(x => new ModeOption(x, WindowsLauncher.DisplayName(x))).ToArray();
 
     public LaunchMode CurrentMode
     {
         get => _modes[SelectedTab];
-        set { _modes[SelectedTab] = value; Changed(); }
+        set
+        {
+            if (!LaunchModes.IsAllowed(Kind, value) || _modes[SelectedTab] == value) return;
+            _modes[SelectedTab] = value;
+            Changed();
+        }
     }
+
+    // The toolbar is a temporary override, scoped to the currently selected shortcut.
+    public LaunchMode ModeForLaunch(Shortcut entry) =>
+        SelectedEntry?.Id == entry.Id && entry.Kind == Kind ? CurrentMode : entry.EffectiveMode;
 
     public string LaunchHint => Kind == ShortcutKind.Websites
         ? "Double left-click to open in your browser."
@@ -124,6 +131,10 @@ internal sealed class MainViewModel : NotifyModel
         {
             if (ReferenceEquals(_selectedRow, value)) return;
             _selectedRow = value;
+            var mode = value?.Shortcut is Shortcut entry && entry.Kind == Kind
+                ? entry.EffectiveMode : LaunchModes.DefaultFor(Kind);
+            _modes[SelectedTab] = mode;
+            Changed(nameof(CurrentMode));
             Changed();
             Changed(nameof(SelectedEntry));
             Changed(nameof(HasSelection));

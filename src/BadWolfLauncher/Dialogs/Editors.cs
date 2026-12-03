@@ -65,9 +65,9 @@ internal abstract class EditorWindow : Window
         return panel;
     }
 
-    protected string? BrowseFile(string filter)
+    protected string? BrowseFile(string filter, bool dereferenceLinks = true)
     {
-        var dialog = new OpenFileDialog { Filter = filter, CheckFileExists = true };
+        var dialog = new OpenFileDialog { Filter = filter, CheckFileExists = true, DereferenceLinks = dereferenceLinks };
         return dialog.ShowDialog(this) == true ? dialog.FileName : null;
     }
 }
@@ -98,17 +98,42 @@ internal sealed class EntryEditor : EditorWindow
             ShortcutKind.Folders => "Folder path",
             ShortcutKind.Files => "File path",
             ShortcutKind.Websites => "Website URL (https://…)",
-            _ => "Application executable (.exe)"
+            _ => "Application executable (.exe) or Windows shortcut (.lnk)"
         }, kind == ShortcutKind.Websites ? _target : BrowseRow(_target, () => Browse(kind)));
         AddField("Group", _group);
+
+        var modes = LaunchModes.Available(kind);
+        var modeButtons = new List<RadioButton>();
+        if (modes.Count != 0)
+        {
+            var panel = new WrapPanel();
+            var preferred = existing?.EffectiveMode ?? LaunchModes.DefaultFor(kind);
+            foreach (var mode in modes)
+            {
+                var radio = new RadioButton
+                {
+                    Content = WindowsLauncher.DisplayName(mode),
+                    GroupName = "EntryLaunchMode",
+                    Tag = mode,
+                    IsChecked = mode == preferred,
+                    Margin = new Thickness(0, 0, 18, 8)
+                };
+                modeButtons.Add(radio);
+                panel.Children.Add(radio);
+            }
+            AddField("Open with", panel);
+        }
+
         AddButtons(() =>
         {
             var name = _name.Text.Trim();
             var target = _target.Text.Trim();
             if (name.Length == 0) throw new ArgumentException("Enter a name.");
             LaunchPlanner.ValidateTarget(kind, target);
+            var preferredMode = modeButtons.FirstOrDefault(x => x.IsChecked == true)?.Tag is LaunchMode chosen
+                ? chosen : (LaunchMode?)null;
             Result = new Shortcut(copy ? Guid.NewGuid() : existing?.Id ?? Guid.NewGuid(), kind, name, _description.Text.Trim(),
-                target, (_group.SelectedItem as GroupChoice)?.Id);
+                target, (_group.SelectedItem as GroupChoice)?.Id, PreferredMode: preferredMode);
         });
         Loaded += (_, _) => { _name.Focus(); _name.SelectAll(); };
     }
@@ -121,7 +146,10 @@ internal sealed class EntryEditor : EditorWindow
             var dialog = new OpenFolderDialog { Title = "Choose a folder" };
             selected = dialog.ShowDialog(this) == true ? dialog.FolderName : null;
         }
-        else selected = BrowseFile(kind == ShortcutKind.Applications ? "Applications (*.exe)|*.exe" : "All files (*.*)|*.*");
+        else if (kind == ShortcutKind.Applications)
+            selected = BrowseFile("Applications and shortcuts (*.exe;*.lnk)|*.exe;*.lnk|Executables (*.exe)|*.exe|Windows shortcuts (*.lnk)|*.lnk",
+                dereferenceLinks: false);
+        else selected = BrowseFile("All files (*.*)|*.*");
         if (selected is null) return;
         _target.Text = selected;
         if (string.IsNullOrWhiteSpace(_name.Text))
@@ -245,7 +273,9 @@ internal sealed class SettingsEditor : EditorWindow
             {
                 var value = box.Text.Trim();
                 if (value.Length == 0) continue;
-                LaunchPlanner.ValidateTarget(ShortcutKind.Applications, Environment.ExpandEnvironmentVariables(value));
+                var expanded = Environment.ExpandEnvironmentVariables(value);
+                if (!Path.IsPathFullyQualified(expanded) || !LaunchPlanner.IsExecutable(expanded))
+                    throw new ArgumentException("Choose an absolute executable (.exe) path for " + WindowsLauncher.DisplayName(mode) + ".");
                 updated.ProgramPaths.Add(mode, value);
             }
             save(updated);

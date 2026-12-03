@@ -31,7 +31,8 @@ public sealed class ShortcutIconConverter : IValueConverter
         {
             ShortcutKind.Folders => "Folder",
             ShortcutKind.Websites => "website.url",
-            ShortcutKind.Applications when !entry.Target.StartsWith(@"\\", StringComparison.Ordinal) => entry.Target,
+            ShortcutKind.Applications when !LaunchPlanner.IsShellShortcut(entry.Target) &&
+                !entry.Target.StartsWith(@"\\", StringComparison.Ordinal) => entry.Target,
             _ => "file" + Path.GetExtension(entry.Target)
         };
         var actual = entry.Kind == ShortcutKind.Applications && path == entry.Target;

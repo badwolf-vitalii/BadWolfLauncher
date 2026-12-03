@@ -360,7 +360,7 @@ public partial class MainWindow : Window, IDisposable
     {
         TryOperation(() =>
         {
-            var plan = _planner.Create(entry, _model.CurrentMode, elevated);
+            var plan = _planner.Create(entry, _model.ModeForLaunch(entry), elevated);
             if (WindowsLauncher.Launch(plan)) HideLauncher();
         });
     }
