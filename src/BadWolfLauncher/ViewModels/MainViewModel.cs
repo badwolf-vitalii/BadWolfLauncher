@@ -41,7 +41,7 @@ internal sealed class MainViewModel : NotifyModel
     private readonly SettingsStore _settingsStore;
     private LauncherState _state;
     private int _selectedTab;
-    private readonly string[] _filters = new string[4];
+    private string _filter = "";
     private IReadOnlyList<TreeRowViewModel> _visibleRows = Array.Empty<TreeRowViewModel>();
     private TreeRowViewModel? _selectedRow;
     private readonly LaunchMode[] _modes = { LaunchMode.Explorer, LaunchMode.Default, LaunchMode.Default, LaunchMode.Default };
@@ -52,7 +52,6 @@ internal sealed class MainViewModel : NotifyModel
         _settingsStore = settingsStore;
         _state = store.Load();
         Settings = settingsStore.Load();
-        Array.Fill(_filters, "");
         Refresh();
     }
 
@@ -67,6 +66,7 @@ internal sealed class MainViewModel : NotifyModel
             if (value is < 0 or > 3 || _selectedTab == value) return;
             SelectedRow = null;
             _selectedTab = value;
+            _filter = "";
             _modes[value] = LaunchModes.DefaultFor((ShortcutKind)value);
             Changed();
             Changed(nameof(Kind));
@@ -82,11 +82,12 @@ internal sealed class MainViewModel : NotifyModel
 
     public string Filter
     {
-        get => _filters[SelectedTab];
+        get => _filter;
         set
         {
-            if (_filters[SelectedTab] == value) return;
-            _filters[SelectedTab] = value ?? "";
+            var next = value ?? "";
+            if (_filter == next) return;
+            _filter = next;
             Changed();
             Changed(nameof(IsFiltering));
             Refresh();

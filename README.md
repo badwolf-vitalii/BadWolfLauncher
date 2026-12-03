@@ -28,10 +28,12 @@ The main window contains four tabs. Each tab is accessible by clicking its heade
 | `Ctrl+3` | Websites | Open saved website URLs. |
 | `Ctrl+4` | Applications | Launch installed or portable applications. |
 
-Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Alt+1 through Alt+5 select the corresponding Open with radio button on Folders (Explorer, Total Commander, CMD, PowerShell, Git Extensions); Alt+1 through Alt+4 select Default, Notepad++, Firefox and Visual Studio on Files. The shortcut is a temporary toolbar override, not a change to the stored shortcut preference. It does nothing for unavailable modes or other tabs. Unmodified number keys remain available for normal typing. Press F2 to edit the selected shortcut (name, description, target, and group) or group (name and parent). F2 does nothing when no item is selected. Press F3 to focus the name filter and select its current text without clearing it.
+Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Alt+1 through Alt+5 select the corresponding Open with radio button on Folders (Explorer, Total Commander, CMD, PowerShell, Git Extensions); Alt+1 through Alt+4 select Default, Notepad++, Firefox and Visual Studio on Files. The shortcut is a temporary toolbar override, not a change to the stored shortcut preference. It does nothing for unavailable modes or other tabs. Unmodified number keys remain available for normal typing. Press F2 to edit the selected shortcut (name, description, target, and group) or group (name and parent). F2 does nothing when no item is selected. Press F3 to focus the name filter and select its current text without clearing it. Opening the launcher from its hidden state or switching to a different tab automatically clears and focuses the filter; previous tab searches are not restored.
 
 | Keyboard shortcut | Library action |
 | --- | --- |
+| Enter | Open the selected shortcut normally (same as double left click) |
+| Shift+Enter | Open the selected shortcut as administrator where applicable (same as double right click) |
 | F10 | Open Settings |
 | Ctrl+N | Add shortcut |
 | Ctrl+Shift+N | Add group or subgroup |
@@ -40,7 +42,7 @@ Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Alt+1 thr
 | Ctrl+Left | Move the selected item earlier among siblings |
 | Ctrl+Right | Move the selected item later among siblings |
 
-These commands use the same action and selection rules as the toolbar buttons. Reordering remains unavailable while filtering. When the filter has keyboard focus, Del, Ctrl+C and Ctrl+Left/Right keep their standard text-editing behavior; press Tab or select a card to return to library commands. Settings and add commands are available even from the filter. Repeated key-down events do not repeat actions.
+These commands use the same action and selection rules as the toolbar buttons. Reordering remains unavailable while filtering. When the filter has keyboard focus, Del, Ctrl+C and Ctrl+Left/Right keep their standard text-editing behavior; press Tab or select a card to return to library commands. Settings and add commands are available even from the filter. Repeated key-down events do not repeat actions. Enter and Shift+Enter also work when the name filter has focus and a shortcut is selected. They do not launch groups or choose an unselected shortcut. Websites ignore Shift+Enter, and Explorer retains its ordinary non-elevated behavior. Both keyboard and mouse launches share the same validation, Windows Shell launch, error handling and hide-on-success behavior.
 
 ### Common features
 
@@ -220,8 +222,8 @@ The interface uses custom Light and Dark WPF palettes, indigo navigation and pri
 - [ ] Verify the compact header and toolbar leave room for cards at 100% zoom, and wrap or scroll at high zoom. Test F10, Ctrl+N, Ctrl+Shift+N, Del, Ctrl+C and Ctrl+Left/Right, including disabled actions, delete confirmation and native text editing in the filter. Confirm keyboard combinations appear in tooltips, not next to visible labels.
 - [ ] Alt+1–5 select folder opening modes, Alt+1–4 select file opening modes, including from the filter. Other tabs and unavailable mode numbers are unaffected.
 - [ ] Ctrl+mouse wheel zooms in/out without ordinary scrolling, Ctrl+0 resets, Settings offers the saved scale, and main and owned editor layouts remain usable on compact and high-DPI displays.
-- [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. F3 focuses and selects the name filter. Name filters, shortcut CRUD, descriptions and groups survive restart.
-- [ ] Single clicks select; double clicks launch once; clicking two different rows does not launch.
+- [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. F3 focuses and selects the name filter. Opening the launcher and switching tabs clear and focus the filter. Shortcut CRUD, descriptions and groups survive restart.
+- [ ] Single clicks select; double clicks launch once; clicking two different rows does not launch. With a shortcut selected, Enter and Shift+Enter match the corresponding double-click behavior (including websites, Explorer, elevation and cancellation); verify a held Enter does not repeat the launch, and opening from the tray/hotkey or switching tabs clears and focuses the filter.
 - [ ] Create nested groups, reorder with Up/Down and drag-and-drop, move groups and shortcuts between groups and root, reject cyclic moves, preserve the order after restart.
 - [ ] Verify several cards fit on wide displays, the grid reflows on narrower displays, group headers and nesting remain distinct, and card left/right drop indicators agree with the resulting order.
 - [ ] Copy a shortcut, edit its copy, save or cancel without modifying the original.

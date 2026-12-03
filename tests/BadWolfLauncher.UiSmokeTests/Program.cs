@@ -446,6 +446,7 @@ internal static class Program
             CheckShortcutLabels(window);
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
+            CheckFilterAndKeyboardLaunch(root);
             var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false, ZoomPercent = 130 }, _ => { });
             Check(LogicalDescendants(settingsEditor).OfType<CheckBox>().Any(x =>
                 Equals(x.Content, "Also open with Ctrl+Alt+Win") && x.IsChecked == false),
@@ -526,6 +527,112 @@ internal static class Program
             }
         }
         finally { host.Close(); }
+    }
+
+    private static void CheckFilterAndKeyboardLaunch(string root)
+    {
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "keyboard-launch.db")),
+            new SettingsStore(Path.Combine(root, "keyboard-launch-settings.json")));
+        var launched = new List<LaunchPlan>();
+        var launchSucceeds = false;
+        using var window = new MainWindow(model, launch: plan =>
+        {
+            launched.Add(plan);
+            return launchSucceeds;
+        });
+        window.ShowActivated = false;
+        window.Left = -10000;
+        window.Top = -10000;
+        var filter = (TextBox)window.FindName("FilterBox");
+        var tabs = (TabControl)window.FindName("Tabs");
+
+        void PumpFocus()
+        {
+            window.UpdateLayout();
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+        }
+
+        bool FilterFocused() => ReferenceEquals(FocusManager.GetFocusedElement(window), filter);
+        model.Filter = "previous session";
+        window.Show();
+        PumpFocus();
+        Check(model.Filter == "" && filter.Text == "" && FilterFocused(),
+              "Showing the launcher clears and focuses the filter");
+
+        model.Filter = "folders";
+        tabs.SetCurrentValue(TabControl.SelectedIndexProperty, 1);
+        PumpFocus();
+        Check(model.SelectedTab == 1 && model.Filter == "" && filter.Text == "" && FilterFocused(),
+              "Selecting a different tab clears and focuses the filter");
+        model.Filter = "files";
+        model.SelectedTab = 0;
+        PumpFocus();
+        Check(model.Filter == "" && filter.Text == "" && FilterFocused(),
+              "Returning to a tab does not restore its previous filter");
+        model.Filter = "keep for F3";
+        PumpBindings();
+        Check(window.TryFocusFilter(Key.F3, ModifierKeys.None) && filter.Text == "keep for F3" &&
+              filter.SelectionLength == filter.Text.Length, "F3 still selects existing filter text");
+        window.Hide();
+        window.Show();
+        PumpFocus();
+        Check(model.Filter == "" && filter.Text == "" && FilterFocused(),
+              "Reopening a hidden launcher clears and focuses the filter again");
+
+        var folder = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Keyboard folder", "", root, null);
+        model.SaveShortcut(folder);
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) &&
+              launched.Count == 1 && !launched[^1].Elevated &&
+              launched[^1].Arguments.SequenceEqual(new[] { root }),
+              "Shift+Enter retains Explorer's non-elevated behavior");
+
+        model.SelectedTab = 3;
+        PumpFocus();
+        var exe = Path.Combine(root, "keyboard-launch.exe");
+        File.WriteAllText(exe, "Test fixture; never executed.");
+        const string args = "--profile \"Work profile\"";
+        var entry = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Keyboard application", "", exe, null,
+            LaunchArguments: args);
+        model.SaveShortcut(entry);
+        PumpBindings();
+        Check(FilterFocused(), "The filter can retain focus with a selected shortcut");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
+              launched.Count == 2 && launched[^1].FileName == exe && !launched[^1].Elevated &&
+              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root,
+              "Enter uses the normal application launch plan even from the filter");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) &&
+              launched.Count == 3 && launched[^1].FileName == exe && launched[^1].Elevated &&
+              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root,
+              "Shift+Enter uses the same elevated plan as a double right-click");
+        Check(window.IsVisible, "A cancelled launch leaves the launcher open");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, true) &&
+              window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, true) &&
+              launched.Count == 3, "Held Enter does not repeat either launch");
+        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Control, false) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Alt, false) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift | ModifierKeys.Control, false) &&
+              launched.Count == 3, "Other Enter modifier combinations do not launch");
+
+        var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Keyboard group");
+        model.SaveGroup(group);
+        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) && launched.Count == 3,
+              "Enter does not launch a selected group");
+        model.SelectedRow = null;
+        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) && launched.Count == 3,
+              "Enter does not launch without a selected shortcut");
+
+        model.SelectedTab = 2;
+        PumpFocus();
+        const string url = "https://example.com/";
+        model.SaveShortcut(new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Keyboard website", "", url, null));
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) && launched.Count == 3,
+              "Shift+Enter on websites is a no-op, matching the mouse");
+        launchSucceeds = true;
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
+              launched.Count == 4 && launched[^1].FileName == url && !launched[^1].Elevated &&
+              !window.IsVisible, "Successful keyboard launch hides the launcher just like a double click");
     }
 
     private static void CheckShortcutLabels(MainWindow window)

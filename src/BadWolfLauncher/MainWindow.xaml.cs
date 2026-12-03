@@ -9,6 +9,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using BadWolfLauncher.Core;
 using BadWolfLauncher.Dialogs;
@@ -22,6 +23,7 @@ public partial class MainWindow : Window, IDisposable
 {
     private readonly MainViewModel _model;
     private readonly LaunchPlanner _planner;
+    private readonly Func<LaunchPlan, bool> _launch;
     private readonly WindowsStartup _startup = new();
     private GlobalHotkey? _hotkey;
     private ModifierHotkey? _modifierHotkey;
@@ -34,14 +36,16 @@ public partial class MainWindow : Window, IDisposable
     private bool _dragging;
     private long _lastScroll;
     private int _zoomWheelRemainder;
+    private DispatcherOperation? _pendingFilterFocus;
     private Guid? _lastClicked;
     private MouseButton? _lastButton;
     private bool _exiting;
     private bool _disposed;
 
-    internal MainWindow(MainViewModel model)
+    internal MainWindow(MainViewModel model, Func<LaunchPlan, bool>? launch = null)
     {
         _model = model;
+        _launch = launch ?? WindowsLauncher.Launch;
         _planner = new LaunchPlanner(new WindowsLauncher(() => _model.Settings));
         ThemeManager.Apply(_model.Settings.Theme);
         InitializeComponent();
@@ -50,6 +54,7 @@ public partial class MainWindow : Window, IDisposable
         ApplyZoom();
         _model.Error += ShowError;
         _model.PropertyChanged += Model_PropertyChanged;
+        IsVisibleChanged += Window_IsVisibleChanged;
     }
 
     internal void InitializeBackground()
@@ -102,7 +107,7 @@ public partial class MainWindow : Window, IDisposable
         // errors when the launcher is opened on a different-DPI monitor.
         _ = SetWindowPos(handle, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x0200);
         Activate();
-        Tabs.Focus();
+        FocusFilter();
     }
 
     private void HideLauncher()
@@ -129,8 +134,52 @@ public partial class MainWindow : Window, IDisposable
         base.OnClosing(e);
     }
 
+    private void Window_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsVisible)
+        {
+            CancelFilterFocus();
+            return;
+        }
+        // Every newly shown launcher starts with an empty filter.
+        _model.Filter = "";
+        RequestFilterFocus();
+    }
+
+    private void CancelFilterFocus()
+    {
+        _pendingFilterFocus?.Abort();
+        _pendingFilterFocus = null;
+    }
+
+    private void RequestFilterFocus()
+    {
+        CancelFilterFocus();
+        if (!IsVisible || _disposed || _exiting) return;
+        // A tab click can assign focus to the tab after its selection changes.
+        // Wait until binding/layout finish, before processing another input.
+        _pendingFilterFocus = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            _pendingFilterFocus = null;
+            if (IsVisible && !_disposed && !_exiting &&
+                !OwnedWindows.Cast<Window>().Any(window => window.IsVisible))
+                FocusFilter();
+        }));
+    }
+
+    private void FocusFilter(bool selectAll = false)
+    {
+        FilterBox.BringIntoView();
+        FocusManager.SetFocusedElement(this, FilterBox);
+        FilterBox.Focus();
+        if (selectAll) FilterBox.SelectAll();
+    }
+
     private void Model_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainViewModel.SelectedTab))
+            RequestFilterFocus();
+
         if (e.PropertyName == nameof(MainViewModel.VisibleRows))
         {
             _dragCandidate = null;
@@ -152,6 +201,12 @@ public partial class MainWindow : Window, IDisposable
         var modifiers = Keyboard.Modifiers;
         // Alt combinations are reported as Key.System by WPF.
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        if (TryHandleLaunchShortcut(key, modifiers, e.IsRepeat))
+        {
+            e.Handled = true;
+            return;
+        }
 
         if (TryHandleLibraryShortcut(key, modifiers, e.IsRepeat, Keyboard.FocusedElement is TextBoxBase))
         {
@@ -197,7 +252,6 @@ public partial class MainWindow : Window, IDisposable
         if (tab >= 0)
         {
             _model.SelectedTab = tab;
-            Tabs.Focus();
             e.Handled = true;
         }
     }
@@ -371,9 +425,33 @@ public partial class MainWindow : Window, IDisposable
     internal bool TryFocusFilter(Key key, ModifierKeys modifiers)
     {
         if (key != Key.F3 || modifiers != ModifierKeys.None) return false;
-        FilterBox.Focus();
-        FilterBox.SelectAll();
+        FocusFilter(selectAll: true);
         return true;
+    }
+
+    internal bool TryHandleLaunchShortcut(Key key, ModifierKeys modifiers, bool isRepeat)
+    {
+        if (key != Key.Enter || modifiers is not (ModifierKeys.None or ModifierKeys.Shift) ||
+            _model.SelectedEntry is not Shortcut entry)
+            return false;
+
+        // A held Enter must not repeatedly launch a target, including after
+        // a cancelled UAC prompt. Shift+Enter on a website is also consumed.
+        if (!isRepeat && !_dragging)
+        {
+            _lastClicked = null;
+            _lastButton = null;
+            _dragCandidate = null;
+            ActivateShortcut(entry, modifiers == ModifierKeys.Shift);
+        }
+        return true;
+    }
+
+    private void ActivateShortcut(Shortcut entry, bool elevated)
+    {
+        // Keyboard and mouse share the exact same launch rules.
+        if (elevated && entry.Kind == ShortcutKind.Websites) return;
+        TryLaunch(entry, elevated);
     }
 
     private void Entry_MouseDown(object sender, MouseButtonEventArgs e)
@@ -406,9 +484,8 @@ public partial class MainWindow : Window, IDisposable
             if (e.ChangedButton == MouseButton.Left) _model.ToggleGroup(row.Id);
             return;
         }
-        if (row.Shortcut is not Shortcut entry) return;
-        if (entry.Kind == ShortcutKind.Websites && e.ChangedButton == MouseButton.Right) return;
-        TryLaunch(entry, e.ChangedButton == MouseButton.Right);
+        if (row.Shortcut is Shortcut entry)
+            ActivateShortcut(entry, e.ChangedButton == MouseButton.Right);
     }
 
     private static T? FindAncestor<T>(DependencyObject? child, DependencyObject stop) where T : DependencyObject
@@ -573,7 +650,7 @@ public partial class MainWindow : Window, IDisposable
         TryOperation(() =>
         {
             var plan = _planner.Create(entry, _model.ModeForLaunch(entry), elevated);
-            if (WindowsLauncher.Launch(plan)) HideLauncher();
+            if (_launch(plan)) HideLauncher();
         });
     }
 
@@ -776,6 +853,8 @@ public partial class MainWindow : Window, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        CancelFilterFocus();
+        IsVisibleChanged -= Window_IsVisibleChanged;
         _model.Error -= ShowError;
         _model.PropertyChanged -= Model_PropertyChanged;
         _modifierHotkey?.Dispose();
