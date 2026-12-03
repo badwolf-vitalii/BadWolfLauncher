@@ -20,6 +20,14 @@ namespace BadWolfLauncher.UiSmokeTests;
 
 internal static class Program
 {
+    // WPF can dispatch Application.Startup when a window is shown or the
+    // dispatcher is pumped. Never let a smoke test touch actual user data,
+    // global hotkeys or Windows startup registration.
+    private sealed class SmokeTestApplication : App
+    {
+        protected override void OnStartup(StartupEventArgs e) { }
+    }
+
     [STAThread]
     public static void Main()
     {
@@ -29,7 +37,7 @@ internal static class Program
         {
             // Initialize XAML resources without starting the real application:
             // no global hotkey, tray icon or automatic-startup registration.
-            var app = new App();
+            var app = new SmokeTestApplication();
             app.InitializeComponent();
             var text = new TextBox { Style = (Style)app.FindResource(typeof(TextBox)), Text = "Selected text" };
             text.SelectAll();
@@ -450,6 +458,7 @@ internal static class Program
         host.UpdateLayout();
         PumpBindings();
         var lightBackground = ColorOf(text.Background);
+        Check(lightBackground == Colors.White, "Light theme starts with the expected input surface");
 
         try
         {
