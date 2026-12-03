@@ -214,7 +214,7 @@
                             <Button Style="{StaticResource CompactButton}" Content="Import" Click="Import_Click"/>
                             <Button Style="{StaticResource CompactButton}" Content="Export" Click="Export_Click"/>
                             <Button Style="{StaticResource CompactButton}" x:Name="ThemeButton" Content="Theme" Click="Theme_Click" ToolTip="Switch light/dark appearance"/>
-                            <Button Style="{StaticResource CompactButton}" Content="Settings" Click="Settings_Click"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Settings (F10)" Click="Settings_Click" ToolTip="Open settings (F10)" AutomationProperties.AcceleratorKey="F10"/>
                             <Button Style="{StaticResource CompactButton}" Content="Hide (Esc)" Click="Hide_Click" Margin="0,0,0,3"/>
                         </WrapPanel>
                         <StackPanel x:Name="HeaderBrand" Orientation="Horizontal" VerticalAlignment="Center">
@@ -455,7 +455,7 @@
                            TextWrapping="Wrap" Margin="0,0,18,0" VerticalAlignment="Center"/>
                 <TextBlock x:Name="FooterKeyboardHint" Grid.Column="1"
                            Text="Ctrl+1–4: tabs   ·   F2: edit   ·   F3: filter   ·   Ctrl+wheel: zoom (100%)   ·   Esc: hide"
-                           ToolTip="Ctrl+N: add shortcut; Ctrl+Shift+N: add group; Del: delete; Ctrl+C: copy shortcut; Ctrl+Left/Right: reorder; Alt+number: Open with; Ctrl+0: reset zoom."
+                           ToolTip="F10: settings; Ctrl+N: add shortcut; Ctrl+Shift+N: add group; Del: delete; Ctrl+C: copy shortcut; Ctrl+Left/Right: reorder; Alt+number: Open with; Ctrl+0: reset zoom."
                            Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Right"
                            VerticalAlignment="Center"/>
             </Grid>

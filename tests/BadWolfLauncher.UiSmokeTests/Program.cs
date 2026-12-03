@@ -531,6 +531,7 @@ internal static class Program
     {
         var bindings = new (Key Key, ModifierKeys Modifiers, MainWindow.LibraryAction Action)[]
         {
+            (Key.F10, ModifierKeys.None, MainWindow.LibraryAction.Settings),
             (Key.N, ModifierKeys.Control, MainWindow.LibraryAction.AddShortcut),
             (Key.N, ModifierKeys.Control | ModifierKeys.Shift, MainWindow.LibraryAction.AddGroup),
             (Key.Delete, ModifierKeys.None, MainWindow.LibraryAction.Delete),
@@ -541,14 +542,15 @@ internal static class Program
         foreach (var binding in bindings)
             Check(MainWindow.ResolveLibraryShortcut(binding.Key, binding.Modifiers, false) == binding.Action,
                   $"Keyboard action {binding.Action} resolves to the same action as its button");
-        Check(bindings.Take(2).All(x => MainWindow.ResolveLibraryShortcut(x.Key, x.Modifiers, true) == x.Action),
-              "Add shortcut and group remain available while editing the filter");
-        Check(bindings.Skip(2).All(x => MainWindow.ResolveLibraryShortcut(x.Key, x.Modifiers, true) is null),
+        Check(bindings.Take(3).All(x => MainWindow.ResolveLibraryShortcut(x.Key, x.Modifiers, true) == x.Action),
+              "Settings and add actions remain available while editing the filter");
+        Check(bindings.Skip(3).All(x => MainWindow.ResolveLibraryShortcut(x.Key, x.Modifiers, true) is null),
               "Text editing keeps native copy, delete and word navigation");
         Check(MainWindow.ResolveLibraryShortcut(Key.N, ModifierKeys.None, false) is null &&
               MainWindow.ResolveLibraryShortcut(Key.C, ModifierKeys.Control | ModifierKeys.Shift, false) is null &&
               MainWindow.ResolveLibraryShortcut(Key.Delete, ModifierKeys.Control, false) is null &&
-              MainWindow.ResolveLibraryShortcut(Key.Left, ModifierKeys.None, false) is null,
+              MainWindow.ResolveLibraryShortcut(Key.Left, ModifierKeys.None, false) is null &&
+              MainWindow.ResolveLibraryShortcut(Key.F10, ModifierKeys.Shift, false) is null,
               "Unrelated or modified keystrokes are not consumed");
 
         model.SelectedTab = 3;
@@ -588,8 +590,8 @@ internal static class Program
               window.CanExecuteLibraryAction(MainWindow.LibraryAction.Delete),
               "Copy requires a shortcut but Delete also supports groups");
         model.SelectedRow = null;
-        Check(bindings.Take(2).All(x => window.CanExecuteLibraryAction(x.Action)) &&
-              bindings.Skip(2).All(x => !window.CanExecuteLibraryAction(x.Action)),
+        Check(bindings.Take(3).All(x => window.CanExecuteLibraryAction(x.Action)) &&
+              bindings.Skip(3).All(x => !window.CanExecuteLibraryAction(x.Action)),
               "Selection-dependent keyboard actions match button enablement");
         Check(window.TryHandleLibraryShortcut(Key.Delete, ModifierKeys.None, false, false) &&
               window.TryHandleLibraryShortcut(Key.C, ModifierKeys.Control, false, false),
@@ -597,8 +599,9 @@ internal static class Program
         // Modal actions use the same dispatch as buttons, but never open
         // a real confirmation or editor during automated input tests.
         Check(window.TryHandleLibraryShortcut(Key.N, ModifierKeys.Control, true, false) &&
-              window.TryHandleLibraryShortcut(Key.N, ModifierKeys.Control | ModifierKeys.Shift, true, false),
-              "Repeat suppression applies to both add dialogs");
+              window.TryHandleLibraryShortcut(Key.N, ModifierKeys.Control | ModifierKeys.Shift, true, false) &&
+              window.TryHandleLibraryShortcut(Key.F10, ModifierKeys.None, true, false),
+              "Repeat suppression applies to settings and both add dialogs");
     }
 
     private static void CheckZoom(MainWindow window, MainViewModel model, string root)

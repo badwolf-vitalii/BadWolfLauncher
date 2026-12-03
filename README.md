@@ -32,6 +32,7 @@ Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Alt+1 thr
 
 | Keyboard shortcut | Library action |
 | --- | --- |
+| F10 | Open Settings |
 | Ctrl+N | Add shortcut |
 | Ctrl+Shift+N | Add group or subgroup |
 | Del | Remove the selected shortcut or group (confirmation required) |
@@ -39,7 +40,7 @@ Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Alt+1 thr
 | Ctrl+Left | Move the selected item earlier among siblings |
 | Ctrl+Right | Move the selected item later among siblings |
 
-These commands use the same action and selection rules as the toolbar buttons. Reordering remains unavailable while filtering. When the filter has keyboard focus, Del, Ctrl+C and Ctrl+Left/Right keep their standard text-editing behavior; press Tab or select a card to return to library commands. Add commands are available even from the filter. Repeated key-down events do not repeat actions.
+These commands use the same action and selection rules as the toolbar buttons. Reordering remains unavailable while filtering. When the filter has keyboard focus, Del, Ctrl+C and Ctrl+Left/Right keep their standard text-editing behavior; press Tab or select a card to return to library commands. Settings and add commands are available even from the filter. Repeated key-down events do not repeat actions.
 
 ### Common features
 
@@ -216,7 +217,7 @@ The interface uses custom Light and Dark WPF palettes, indigo navigation and pri
 - [ ] Startup registration and hidden launch after signing in. Disable startup in Settings, restart the launcher and verify that it remains disabled; re-enable startup and confirm the registry registration is restored.
 - [ ] Tray show/hide/exit, single-instance protection and configurable global hotkeys (including conflicts). Verify Ctrl+Alt+Win with either Windows key, in different press/release orders, while held, after release, and after disabling/re-enabling it. The launcher must open only after all three modifiers are released. Verify that Ctrl+Alt+Win+F9, Ctrl+Alt+Win+O, additional Shift, and quick extra-key taps never open the launcher; ensure other shortcuts and the existing configurable hotkey remain usable.
 - [ ] Full-screen display on monitors with different DPI settings; ESC hides the window.
-- [ ] Verify the compact header and toolbar leave room for cards at 100% zoom, and wrap or scroll at high zoom. Test Ctrl+N, Ctrl+Shift+N, Del, Ctrl+C and Ctrl+Left/Right, including disabled actions, delete confirmation and native text editing in the filter.
+- [ ] Verify the compact header and toolbar leave room for cards at 100% zoom, and wrap or scroll at high zoom. Test F10, Ctrl+N, Ctrl+Shift+N, Del, Ctrl+C and Ctrl+Left/Right, including disabled actions, delete confirmation and native text editing in the filter.
 - [ ] Alt+1–5 select folder opening modes, Alt+1–4 select file opening modes, including from the filter. Other tabs and unavailable mode numbers are unaffected.
 - [ ] Ctrl+mouse wheel zooms in/out without ordinary scrolling, Ctrl+0 resets, Settings offers the saved scale, and main and owned editor layouts remain usable on compact and high-DPI displays.
 - [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. F3 focuses and selects the name filter. Name filters, shortcut CRUD, descriptions and groups survive restart.

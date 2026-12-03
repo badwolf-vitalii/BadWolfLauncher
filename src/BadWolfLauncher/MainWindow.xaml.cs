@@ -202,10 +202,11 @@ public partial class MainWindow : Window, IDisposable
         }
     }
 
-    internal enum LibraryAction { AddShortcut, AddGroup, Delete, Copy, Earlier, Later }
+    internal enum LibraryAction { AddShortcut, AddGroup, Delete, Copy, Earlier, Later, Settings }
 
     internal static LibraryAction? ResolveLibraryShortcut(Key key, ModifierKeys modifiers, bool textEditing)
     {
+        if (key == Key.F10 && modifiers == ModifierKeys.None) return LibraryAction.Settings;
         if (key == Key.N)
         {
             if (modifiers == ModifierKeys.Control) return LibraryAction.AddShortcut;
@@ -228,7 +229,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal bool CanExecuteLibraryAction(LibraryAction action) => !_dragging && (action switch
     {
-        LibraryAction.AddShortcut or LibraryAction.AddGroup => true,
+        LibraryAction.AddShortcut or LibraryAction.AddGroup or LibraryAction.Settings => true,
         LibraryAction.Delete => _model.HasSelection,
         LibraryAction.Copy => _model.HasShortcutSelection,
         LibraryAction.Earlier or LibraryAction.Later => _model.CanReorder,
@@ -249,6 +250,7 @@ public partial class MainWindow : Window, IDisposable
         if (!CanExecuteLibraryAction(action)) return;
         switch (action)
         {
+            case LibraryAction.Settings: ShowSettings(); break;
             case LibraryAction.AddShortcut: EditShortcut(null); break;
             case LibraryAction.AddGroup: EditGroup(null); break;
             case LibraryAction.Delete: DeleteSelected(); break;
@@ -674,7 +676,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void ClearFilter_Click(object sender, RoutedEventArgs e) => _model.Filter = "";
     private void Hide_Click(object sender, RoutedEventArgs e) => HideLauncher();
-    private void Settings_Click(object sender, RoutedEventArgs e) => ShowSettings();
+    private void Settings_Click(object sender, RoutedEventArgs e) => ExecuteLibraryAction(LibraryAction.Settings);
 
     private void Theme_Click(object sender, RoutedEventArgs e)
     {
