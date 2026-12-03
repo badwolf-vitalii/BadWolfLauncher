@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Windows;
 using BadWolfLauncher.Core;
 using BadWolfLauncher.Services;
 
@@ -17,35 +19,20 @@ internal abstract class NotifyModel : INotifyPropertyChanged
 
 internal sealed record ModeOption(LaunchMode Mode, string Name);
 
-internal sealed class GroupViewModel : NotifyModel
+internal sealed class TreeRowViewModel(TreeItem item, Shortcut? shortcut, ShortcutGroup? group, int depth, bool expanded)
 {
-    private bool _expanded;
-    private readonly Action<bool>? _saveExpansion;
-
-    public GroupViewModel(ShortcutGroup? group, IReadOnlyList<Shortcut> entries, bool expanded, Action<bool>? saveExpansion)
-    {
-        Group = group;
-        Entries = entries;
-        _expanded = expanded;
-        _saveExpansion = saveExpansion;
-    }
-
-    public ShortcutGroup? Group { get; }
-    public string Name => Group?.Name ?? "Ungrouped";
-    public bool CanEdit => Group is not null;
-    public string CountText => Entries.Count == 1 ? "1 shortcut" : $"{Entries.Count} shortcuts";
-    public IReadOnlyList<Shortcut> Entries { get; }
-    public bool IsExpanded
-    {
-        get => _expanded;
-        set
-        {
-            if (_expanded == value) return;
-            _expanded = value;
-            Changed();
-            _saveExpansion?.Invoke(value);
-        }
-    }
+    public TreeItem Item { get; } = item;
+    public Guid Id => Item.Id;
+    public Shortcut? Shortcut { get; } = shortcut;
+    public ShortcutGroup? Group { get; } = group;
+    public bool IsGroup => Group is not null;
+    public bool IsShortcut => Shortcut is not null;
+    public string Name => Group?.Name ?? Shortcut?.Name ?? "";
+    public string Description => Shortcut?.Description ?? "";
+    public string Target => Shortcut?.Target ?? "";
+    public string Chevron => expanded ? "▾" : "▸";
+    public bool Expanded { get; } = expanded;
+    public Thickness Indent => new(10 + Math.Min(depth, 16) * 24, 5, 10, 5);
 }
 
 internal sealed class MainViewModel : NotifyModel
@@ -55,9 +42,8 @@ internal sealed class MainViewModel : NotifyModel
     private LauncherState _state;
     private int _selectedTab;
     private readonly string[] _filters = new string[4];
-    private readonly bool[] _ungroupedExpanded = { true, true, true, true };
-    private IReadOnlyList<GroupViewModel> _visibleGroups = Array.Empty<GroupViewModel>();
-    private Shortcut? _selectedEntry;
+    private IReadOnlyList<TreeRowViewModel> _visibleRows = Array.Empty<TreeRowViewModel>();
+    private TreeRowViewModel? _selectedRow;
     private readonly LaunchMode[] _modes = { LaunchMode.Explorer, LaunchMode.Default, LaunchMode.Default, LaunchMode.Default };
 
     public MainViewModel(ShortcutStore store, SettingsStore settingsStore)
@@ -87,9 +73,11 @@ internal sealed class MainViewModel : NotifyModel
             Changed(nameof(ShowModes));
             Changed(nameof(CurrentMode));
             Changed(nameof(LaunchHint));
+            Changed(nameof(IsFiltering));
             Refresh();
         }
     }
+
     public string Filter
     {
         get => _filters[SelectedTab];
@@ -98,10 +86,12 @@ internal sealed class MainViewModel : NotifyModel
             if (_filters[SelectedTab] == value) return;
             _filters[SelectedTab] = value ?? "";
             Changed();
+            Changed(nameof(IsFiltering));
             Refresh();
         }
     }
 
+    public bool IsFiltering => !string.IsNullOrWhiteSpace(Filter);
     public bool ShowModes => Kind is ShortcutKind.Folders or ShortcutKind.Files;
     public IReadOnlyList<ModeOption> Modes => (Kind switch
     {
@@ -119,25 +109,119 @@ internal sealed class MainViewModel : NotifyModel
     public string LaunchHint => Kind == ShortcutKind.Websites
         ? "Double left-click to open in your browser."
         : "Double left-click to open normally  •  Double right-click to open as administrator";
-    public IReadOnlyList<GroupViewModel> VisibleGroups
-    {
-        get => _visibleGroups;
-        private set { _visibleGroups = value; Changed(); Changed(nameof(IsEmpty)); }
-    }
-    public bool IsEmpty => VisibleGroups.Count == 0;
-    public Shortcut? SelectedEntry
-    {
-        get => _selectedEntry;
-        set { if (_selectedEntry == value) return; _selectedEntry = value; Changed(); Changed(nameof(HasSelection)); }
-    }
-    public bool HasSelection => SelectedEntry is not null;
-    public IReadOnlyList<ShortcutGroup> Groups => _state.Groups.Where(x => x.Kind == Kind)
-        .OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
 
-    public void SaveShortcut(Shortcut shortcut) => Commit(_state.SaveShortcut(shortcut));
+    public IReadOnlyList<TreeRowViewModel> VisibleRows
+    {
+        get => _visibleRows;
+        private set { _visibleRows = value; Changed(); Changed(nameof(IsEmpty)); }
+    }
+
+    public bool IsEmpty => VisibleRows.Count == 0;
+    public TreeRowViewModel? SelectedRow
+    {
+        get => _selectedRow;
+        set
+        {
+            if (ReferenceEquals(_selectedRow, value)) return;
+            _selectedRow = value;
+            Changed();
+            Changed(nameof(SelectedEntry));
+            Changed(nameof(HasSelection));
+            Changed(nameof(HasShortcutSelection));
+            Changed(nameof(CanReorder));
+            Changed(nameof(AddGroupLabel));
+        }
+    }
+
+    public Shortcut? SelectedEntry => SelectedRow?.Shortcut;
+    public bool HasSelection => SelectedRow is not null;
+    public bool HasShortcutSelection => SelectedEntry is not null;
+    public bool CanReorder => HasSelection && !IsFiltering;
+    public string AddGroupLabel => SelectedRow?.IsGroup == true ? "+ Subgroup" : "+ Group";
+    public Guid? SelectedParent => SelectedRow is { } row ? row.IsGroup ? row.Id : row.Item.ParentId : null;
+    public IReadOnlyList<ShortcutGroup> Groups => _state.Groups.Where(x => x.Kind == Kind)
+        .OrderBy(x => _state.GroupPath(x.Id), StringComparer.CurrentCultureIgnoreCase).ToArray();
+
+    public void SaveShortcut(Shortcut shortcut) =>
+        Commit(ExpandAncestors(_state.SaveShortcut(shortcut), shortcut.GroupId), shortcut.Id);
+
     public void RemoveShortcut(Shortcut shortcut) => Commit(_state.RemoveShortcut(shortcut.Id));
-    public void SaveGroup(ShortcutGroup group) => Commit(_state.SaveGroup(group));
-    public void RemoveGroup(ShortcutGroup group) => Commit(_state.RemoveGroup(group.Id));
+    public void SaveGroup(ShortcutGroup group) =>
+        Commit(ExpandAncestors(_state.SaveGroup(group), group.ParentId), group.Id);
+
+    public void RemoveGroup(ShortcutGroup group) => Commit(_state.RemoveGroup(group.Id), group.ParentId);
+
+    public void ToggleGroup(Guid id)
+    {
+        if (IsFiltering) return;
+        try
+        {
+            var group = _state.Groups.Single(x => x.Id == id);
+            Commit(_state.SaveGroup(group with { IsExpanded = !group.IsExpanded }), id);
+        }
+        catch (Exception ex) { Error?.Invoke(ex.Message); }
+    }
+
+    public void MoveSelected(int direction)
+    {
+        if (!CanReorder || SelectedRow is not { } row) return;
+        var next = _state.MoveRelative(row.Id, direction);
+        if (!ReferenceEquals(next, _state)) Commit(next, row.Id);
+    }
+
+    public bool CanDrop(Guid id, Guid? targetId, DropPlacement placement)
+    {
+        if (IsFiltering) return false;
+        try
+        {
+            if (_state.Find(id).Kind != Kind) return false;
+            _ = _state.Drop(id, targetId, placement);
+            return true;
+        }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    public void Drop(Guid id, Guid? targetId, DropPlacement placement)
+    {
+        if (IsFiltering || _state.Find(id).Kind != Kind) return;
+        var next = _state.Drop(id, targetId, placement);
+        var destination = next.Find(id).ParentId;
+        Commit(ExpandAncestors(next, destination), id);
+    }
+
+    private static LauncherState ExpandAncestors(LauncherState state, Guid? parent)
+    {
+        // Validate first so invalid or circular parents cannot be traversed.
+        state.Validate();
+        while (parent is Guid id)
+        {
+            var group = state.Groups.Single(x => x.Id == id);
+            if (!group.IsExpanded) state = state.SaveGroup(group with { IsExpanded = true });
+            parent = group.ParentId;
+        }
+        return state;
+    }
+
+    public void Export(string path)
+    {
+        var dataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BadWolfLauncher");
+        var target = Path.GetFullPath(path);
+        if (new[] { "shortcuts.db", "settings.json" }.Any(x =>
+            string.Equals(target, Path.Combine(dataRoot, x), StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Choose an archive file outside the active database and settings files.");
+        ShortcutExchange.Export(target, _state);
+    }
+
+    public string Import(LauncherState imported, bool replace)
+    {
+        var next = replace ? imported : _state.Merge(imported);
+        next.Validate();
+        var backup = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "BadWolfLauncher", "Backups", $"shortcuts-{DateTime.Now:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}.json");
+        ShortcutExchange.Export(backup, _state);
+        Commit(next);
+        return backup;
+    }
 
     public void SaveSettings(LauncherSettings settings)
     {
@@ -145,43 +229,51 @@ internal sealed class MainViewModel : NotifyModel
         Settings = settings;
     }
 
-    private void Commit(LauncherState state)
+    private void Commit(LauncherState state, Guid? select = null)
     {
         _store.Save(state);
         _state = state;
-        Refresh();
+        Refresh(select);
     }
 
-    private void SaveExpansion(Guid id, bool expanded)
+    private void Refresh(Guid? select = null)
     {
-        try
+        SelectedRow = null;
+        var filtering = IsFiltering;
+        var groups = _state.Groups.Where(x => x.Kind == Kind).ToDictionary(x => x.Id);
+        var shortcuts = _state.Shortcuts.Where(x => x.Kind == Kind).ToDictionary(x => x.Id);
+        var matches = _state.Filter(Kind, Filter).Select(x => x.Id).ToHashSet();
+        var visibleGroups = new HashSet<Guid>();
+        if (filtering)
         {
-            var group = _state.Groups.Single(x => x.Id == id);
-            var next = _state.SaveGroup(group with { IsExpanded = expanded });
-            _store.Save(next);
-            _state = next;
+            foreach (var id in matches)
+            {
+                var parent = shortcuts[id].GroupId;
+                while (parent is Guid groupId && visibleGroups.Add(groupId))
+                    parent = groups[groupId].ParentId;
+            }
         }
-        catch (Exception ex) { Error?.Invoke(ex.Message); }
-    }
+        var rows = new List<TreeRowViewModel>();
+        AddRows(null, 0);
+        VisibleRows = rows;
+        SelectedRow = rows.FirstOrDefault(x => x.Id == select);
+        Changed(nameof(CanReorder));
 
-    private void Refresh()
-    {
-        SelectedEntry = null;
-        var filtering = !string.IsNullOrWhiteSpace(Filter);
-        var entries = _state.Filter(Kind, Filter).ToArray();
-        var groups = new List<GroupViewModel>();
-        var ungrouped = entries.Where(x => x.GroupId is null).ToArray();
-        var tab = SelectedTab;
-        if (ungrouped.Length > 0)
-            groups.Add(new(null, ungrouped, filtering || _ungroupedExpanded[tab],
-                filtering ? null : value => _ungroupedExpanded[tab] = value));
-        foreach (var group in Groups)
+        void AddRows(Guid? parent, int depth)
         {
-            var members = entries.Where(x => x.GroupId == group.Id).ToArray();
-            if (filtering && members.Length == 0) continue;
-            groups.Add(new(group, members, filtering || group.IsExpanded,
-                filtering ? null : value => SaveExpansion(group.Id, value)));
+            foreach (var item in _state.Children(Kind, parent))
+            {
+                if (item.IsGroup)
+                {
+                    if (filtering && !visibleGroups.Contains(item.Id)) continue;
+                    var group = groups[item.Id];
+                    var expanded = filtering || group.IsExpanded;
+                    rows.Add(new(item, null, group, depth, expanded));
+                    if (expanded) AddRows(group.Id, depth + 1);
+                }
+                else if (matches.Contains(item.Id))
+                    rows.Add(new(item, shortcuts[item.Id], null, depth, false));
+            }
         }
-        VisibleGroups = groups;
     }
 }

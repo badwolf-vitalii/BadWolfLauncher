@@ -14,6 +14,8 @@ public sealed record Shortcut(Guid Id, ShortcutKind Kind, string Name, string De
 public sealed record ShortcutGroup(Guid Id, ShortcutKind Kind, string Name, bool IsExpanded = true,
     Guid? ParentId = null, int SortOrder = 0);
 
+public enum DropPlacement { Root, Before, After, Inside }
+
 public sealed record TreeItem(Guid Id, ShortcutKind Kind, Guid? ParentId, int SortOrder, bool IsGroup);
 
 public sealed record LauncherState(IReadOnlyList<ShortcutGroup> Groups, IReadOnlyList<Shortcut> Shortcuts)
@@ -92,6 +94,38 @@ public sealed record LauncherState(IReadOnlyList<ShortcutGroup> Groups, IReadOnl
         if (item.ParentId != parent)
             result = result.ApplyOrder(result.Children(item.Kind, item.ParentId).ToList(), item.ParentId);
         result.Validate();
+        return result;
+    }
+
+    public LauncherState Drop(Guid id, Guid? targetId, DropPlacement placement)
+    {
+        if (placement == DropPlacement.Root) return Move(id, null);
+        var source = Find(id);
+        var target = Find(targetId ?? throw new InvalidOperationException("Choose a drop target."));
+        if (source.Kind != target.Kind || source.Id == target.Id)
+            throw new InvalidOperationException("Choose another item in the same tab.");
+        if (placement == DropPlacement.Inside)
+        {
+            if (!target.IsGroup) throw new InvalidOperationException("Only a group can contain items.");
+            return Move(id, target.Id);
+        }
+        if (placement == DropPlacement.Before) return Move(id, target.ParentId, target.Id);
+        if (placement != DropPlacement.After) throw new ArgumentOutOfRangeException(nameof(placement));
+        var siblings = Children(target.Kind, target.ParentId).Where(x => x.Id != id).ToList();
+        var index = siblings.FindIndex(x => x.Id == target.Id);
+        var next = index + 1 < siblings.Count ? siblings[index + 1].Id : (Guid?)null;
+        return Move(id, target.ParentId, next);
+    }
+
+    public LauncherState NormalizeOrder()
+    {
+        var result = this;
+        foreach (var kind in Enum.GetValues<ShortcutKind>())
+        {
+            result = result.ApplyOrder(Children(kind, null).ToList(), null);
+            foreach (var group in Groups.Where(x => x.Kind == kind))
+                result = result.ApplyOrder(Children(kind, group.Id).ToList(), group.Id);
+        }
         return result;
     }
 

@@ -45,6 +45,6 @@ public static class ShortcutExchange
         archive.Data.Validate();
         foreach (var entry in archive.Data.Shortcuts)
             LaunchPlanner.ValidateTarget(entry.Kind, entry.Target);
-        return archive.Data;
+        return archive.Data.NormalizeOrder();
     }
 }
