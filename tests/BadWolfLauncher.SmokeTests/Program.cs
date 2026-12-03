@@ -59,20 +59,29 @@ try
     var settingsStore = new SettingsStore(settingsPath);
     Check(settingsStore.Load().Hotkey.Key == "Space", "Default hotkey");
     Check(settingsStore.Load().Theme == LauncherTheme.Dark, "Dark appearance is enabled by default");
+    Check(settingsStore.Load().ZoomPercent == 100, "Default interface scale is 100 percent");
     Check(settingsStore.Load().EnableModifierHotkey, "Ctrl+Alt+Win enabled by default");
     Check(settingsStore.Load().StartWithWindows, "Automatic startup enabled by default");
     File.WriteAllText(settingsPath, "{}");
     Check(settingsStore.Load().Theme == LauncherTheme.Dark, "Existing settings without appearance use Dark");
+    Check(settingsStore.Load().ZoomPercent == LauncherZoom.Default, "Historic settings without zoom retain normal size");
+    File.WriteAllText(settingsPath, "{\"ZoomPercent\":999}");
+    Throws<InvalidDataException>(() => settingsStore.Load());
+    File.WriteAllText(settingsPath, "{}");
     Check(settingsStore.Load().StartWithWindows, "Existing settings default to startup enabled");
     Check(settingsStore.Load().EnableModifierHotkey, "Existing settings enable the additional modifier hotkey");
     var settings = new LauncherSettings { StartWithWindows = false, Hotkey = new() { Key = "F8", Alt = false, Shift = true } };
     settings.ProgramPaths[LaunchMode.Firefox] = exe;
     settings.ProgramPaths[LaunchMode.GitExtensions] = exe;
-    settings = settings with { Theme = LauncherTheme.Light };
+    settings = settings with { Theme = LauncherTheme.Light, ZoomPercent = 130 };
     settingsStore.Save(settings);
     Check(settingsStore.Load().Hotkey == settings.Hotkey &&
         settingsStore.Load().ProgramPaths[LaunchMode.Firefox] == exe, "Settings persistence");
     Check(!settingsStore.Load().StartWithWindows, "Disabled startup survives settings reload");
+    Check(settingsStore.Load().ZoomPercent == 130, "Interface scale persists independently of theme and hotkeys");
+    Check(LauncherZoom.IsValid(LauncherZoom.Minimum) && LauncherZoom.IsValid(LauncherZoom.Maximum) &&
+          !LauncherZoom.IsValid(LauncherZoom.Minimum - 1) && !LauncherZoom.IsValid(105),
+          "Interface scale has bounded ten-percent increments");
     Check(settingsStore.Load().Theme == LauncherTheme.Light &&
           settingsStore.Load().ProgramPaths[LaunchMode.GitExtensions] == exe, "Theme choice and Git Extensions path persist");
     settingsStore.Save(settings with { Theme = LauncherTheme.Dark });

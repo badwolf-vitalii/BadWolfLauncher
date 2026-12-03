@@ -5,6 +5,8 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
 using BadWolfLauncher.Core;
 using BadWolfLauncher.Services;
 using Microsoft.Win32;
@@ -14,10 +16,13 @@ namespace BadWolfLauncher.Dialogs;
 internal abstract class EditorWindow : Window
 {
     protected readonly StackPanel Fields = new() { Margin = new Thickness(22) };
+    private readonly double _baseWidth;
+    private readonly ScrollViewer _scroll;
 
     protected EditorWindow(string title, double width = 560)
     {
         Title = title;
+        _baseWidth = width;
         Width = width;
         SizeToContent = SizeToContent.Height;
         MaxHeight = SystemParameters.WorkArea.Height;
@@ -25,7 +30,52 @@ internal abstract class EditorWindow : Window
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         SetResourceReference(StyleProperty, typeof(Window));
-        Content = new ScrollViewer { Content = Fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        _scroll = new ScrollViewer { Content = Fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        Content = _scroll;
+        SourceInitialized += (_, _) =>
+        {
+            if (FindLauncher() is MainWindow launcher) ApplyZoom(launcher.ZoomPercent);
+        };
+        PreviewMouseWheel += (_, e) =>
+        {
+            if (FindLauncher() is MainWindow launcher && launcher.TryZoomWheel(e.Delta, Keyboard.Modifiers))
+                e.Handled = true;
+        };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (Keyboard.Modifiers == ModifierKeys.Control && (e.Key is Key.D0 or Key.NumPad0) &&
+                FindLauncher() is MainWindow launcher)
+            {
+                launcher.ResetZoom();
+                e.Handled = true;
+            }
+        };
+    }
+
+    private MainWindow? FindLauncher()
+    {
+        for (var owner = Owner; owner is not null; owner = owner.Owner)
+            if (owner is MainWindow launcher) return launcher;
+        return null;
+    }
+
+    internal virtual void ApplyZoom(int percent)
+    {
+        var scale = percent / 100.0;
+        var availableWidth = SystemParameters.WorkArea.Width;
+        var availableHeight = SystemParameters.WorkArea.Height;
+        var handle = new WindowInteropHelper(Owner ?? this).Handle;
+        if (handle != IntPtr.Zero)
+        {
+            var area = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+            var dpi = VisualTreeHelper.GetDpi(Owner ?? this);
+            availableWidth = area.Width / dpi.DpiScaleX;
+            availableHeight = area.Height / dpi.DpiScaleY;
+        }
+        MaxWidth = availableWidth;
+        MaxHeight = availableHeight;
+        Width = Math.Min(_baseWidth * scale, availableWidth);
+        _scroll.LayoutTransform = new ScaleTransform(scale, scale);
     }
 
     protected void AddField(string label, FrameworkElement input)
@@ -319,6 +369,15 @@ internal sealed class GroupEditor : EditorWindow
 
 internal sealed class SettingsEditor : EditorWindow
 {
+    private sealed record ZoomOption(int Percent, string Label);
+    private readonly ComboBox _zoomChoice;
+
+    internal override void ApplyZoom(int percent)
+    {
+        base.ApplyZoom(percent);
+        _zoomChoice.SelectedValue = percent;
+    }
+
     public SettingsEditor(LauncherSettings settings, Action<LauncherSettings> save) : base("BadWolfLauncher settings", 660)
     {
         var startWithWindows = new CheckBox
@@ -335,6 +394,19 @@ internal sealed class SettingsEditor : EditorWindow
             SelectedItem = settings.Theme
         };
         AddField("Appearance", theme);
+
+        _zoomChoice = new ComboBox
+        {
+            Name = "ZoomChoice",
+            ItemsSource = Enumerable.Range(0, (LauncherZoom.Maximum - LauncherZoom.Minimum) / LauncherZoom.Step + 1)
+                .Select(index => LauncherZoom.Minimum + index * LauncherZoom.Step)
+                .Select(percent => new ZoomOption(percent, $"{percent}%")).ToArray(),
+            DisplayMemberPath = nameof(ZoomOption.Label),
+            SelectedValuePath = nameof(ZoomOption.Percent),
+            SelectedValue = settings.ZoomPercent,
+            ToolTip = "Scale the interface. Ctrl+mouse wheel also changes zoom; Ctrl+0 resets it."
+        };
+        AddField("Interface scale", _zoomChoice);
 
         var ctrl = new CheckBox { Content = "Ctrl", IsChecked = settings.Hotkey.Ctrl, Margin = new Thickness(0, 0, 18, 0) };
         var alt = new CheckBox { Content = "Alt", IsChecked = settings.Hotkey.Alt, Margin = new Thickness(0, 0, 18, 0) };
@@ -393,6 +465,7 @@ internal sealed class SettingsEditor : EditorWindow
             {
                 Hotkey = hotkey,
                 Theme = theme.SelectedItem is LauncherTheme selectedTheme ? selectedTheme : settings.Theme,
+                ZoomPercent = _zoomChoice.SelectedValue is int percent ? percent : settings.ZoomPercent,
                 EnableModifierHotkey = modifierHotkey.IsChecked == true,
                 StartWithWindows = startWithWindows.IsChecked == true
             };

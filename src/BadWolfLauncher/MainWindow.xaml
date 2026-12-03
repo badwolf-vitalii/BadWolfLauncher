@@ -7,6 +7,7 @@
         Title="BadWolfLauncher" WindowStyle="None" ResizeMode="NoResize"
         ShowInTaskbar="False" WindowStartupLocation="Manual" Width="1100" Height="700"
         Style="{StaticResource {x:Type Window}}" PreviewKeyDown="Window_PreviewKeyDown"
+        PreviewMouseWheel="Window_PreviewMouseWheel"
         PreviewMouseMove="Window_PreviewMouseMove" PreviewMouseLeftButtonUp="Window_PreviewMouseLeftButtonUp">
     <Window.Resources>
         <local:ModeConverter x:Key="ModeConverter"/>
@@ -167,117 +168,128 @@
             </Style.Triggers>
         </Style>
     </Window.Resources>
-    <Grid Background="{DynamicResource Surface}">
+    <Grid x:Name="RootLayout" Background="{DynamicResource Surface}" SizeChanged="RootLayout_SizeChanged">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <Border Grid.Row="0" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,0,0,1" Padding="30,18">
-            <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="Import" Click="Import_Click"/>
-                    <Button Content="Export" Click="Export_Click"/>
-                    <Button x:Name="ThemeButton" Content="Theme" Click="Theme_Click" ToolTip="Switch light/dark appearance"/>
-                    <Button Content="Settings" Click="Settings_Click"/>
-                    <Button Content="Hide (Esc)" Click="Hide_Click" Margin="0"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="{DynamicResource Accent}" CornerRadius="11" Width="46" Height="46" Margin="0,0,13,0">
-                        <Viewbox Width="28" Height="28">
-                            <Path Data="M 0,0 L 8,5 L 14,3 L 20,5 L 28,0 L 25,15 L 20,23 L 14,28 L 8,23 L 3,15 Z M 6,10 L 12,13 L 8,15 Z M 22,10 L 16,13 L 20,15 Z M 11,20 L 17,20 L 14,23 Z"
-                                  Fill="White" Stretch="Uniform"/>
-                        </Viewbox>
-                    </Border>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="BadWolfLauncher" FontSize="25" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
-                        <TextBlock Text="Your personal shortcut library" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
-                    </StackPanel>
-                </StackPanel>
-            </DockPanel>
-        </Border>
-        <TabControl x:Name="Tabs" Grid.Row="1" Margin="28,16,28,0" Height="47"
-                    SelectedIndex="{Binding SelectedTab, Mode=TwoWay}" Background="Transparent"
-                    ItemContainerStyle="{StaticResource NavigationTab}">
-            <TabControl.Template>
-                <ControlTemplate TargetType="TabControl">
-                    <Grid>
-                        <TabPanel IsItemsHost="True" KeyboardNavigation.TabIndex="1" VerticalAlignment="Center"/>
-                        <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" Visibility="Collapsed"/>
-                    </Grid>
-                </ControlTemplate>
-            </TabControl.Template>
-            <TabItem Header="Folders  ·  Ctrl+1"/>
-            <TabItem Header="Files  ·  Ctrl+2"/>
-            <TabItem Header="Websites  ·  Ctrl+3"/>
-            <TabItem Header="Applications  ·  Ctrl+4"/>
-        </TabControl>
-        <Border Grid.Row="2" Margin="28,13,28,15" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}"
-                BorderThickness="1" CornerRadius="12" Padding="14">
+        <ScrollViewer x:Name="TopControls" Grid.Row="0" Focusable="False"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
-                <WrapPanel VerticalAlignment="Center">
-                    <TextBlock Text="Filter by name  ·  F3" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource Muted}"/>
-                    <TextBox x:Name="FilterBox" Width="260" Margin="0,0,8,0" AutomationProperties.Name="Filter by name"
-                             Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"/>
-                    <Button Content="Clear" Click="ClearFilter_Click"/>
-                    <Button Content="+ Shortcut" Click="Add_Click" Style="{StaticResource PrimaryButton}"/>
-                    <Button Content="Edit (F2)" Click="Edit_Click" IsEnabled="{Binding HasSelection}"/>
-                    <Button Content="Delete" Click="Delete_Click" IsEnabled="{Binding HasSelection}"/>
-                    <Button Content="{Binding AddGroupLabel}" Click="AddGroup_Click"/>
-                    <Button Content="Copy" Click="Copy_Click" IsEnabled="{Binding HasShortcutSelection}"/>
-                    <Button Content="← Earlier" Click="MoveUp_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position earlier among its siblings"/>
-                    <Button Content="Later →" Click="MoveDown_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position later among its siblings"/>
-                </WrapPanel>
-                <WrapPanel Margin="0,13,0,0">
-                    <WrapPanel.Style>
-                        <Style TargetType="WrapPanel">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ShortcutKind.Folders}">
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </WrapPanel.Style>
-                    <TextBlock Text="Open with:" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                    <RadioButton x:Name="FolderExplorerRadio" Content="Explorer" GroupName="Folders"
-                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Explorer}"/>
-                    <RadioButton x:Name="FolderCommanderRadio" Content="Total Commander" GroupName="Folders"
-                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=TotalCommander}"/>
-                    <RadioButton x:Name="FolderCmdRadio" Content="CMD" GroupName="Folders"
-                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Cmd}"/>
-                    <RadioButton x:Name="FolderPowerShellRadio" Content="PowerShell" GroupName="Folders"
-                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=PowerShell}"/>
-                    <RadioButton x:Name="FolderGitExtensionsRadio" Content="Git Extensions" GroupName="Folders"
-                        ToolTip="Browse the Git repository; otherwise open the folder in Explorer."
-                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=GitExtensions}"/>
-                </WrapPanel>
-                <WrapPanel Margin="0,13,0,0">
-                    <WrapPanel.Style>
-                        <Style TargetType="WrapPanel">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ShortcutKind.Files}">
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </WrapPanel.Style>
-                    <TextBlock Text="Open with:" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                    <RadioButton x:Name="FileDefaultRadio" Content="Default" GroupName="Files"
-                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Default}"/>
-                    <RadioButton x:Name="FileNotepadRadio" Content="Notepad++" GroupName="Files"
-                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=NotepadPlusPlus}"/>
-                    <RadioButton x:Name="FileFirefoxRadio" Content="Firefox" GroupName="Files"
-                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Firefox}"/>
-                    <RadioButton x:Name="FileVisualStudioRadio" Content="Visual Studio" GroupName="Files"
-                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=VisualStudio}"/>
-                </WrapPanel>
+                <Border Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,0,0,1" Padding="30,18">
+                    <Grid x:Name="HeaderLayout" SizeChanged="HeaderLayout_SizeChanged">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <WrapPanel x:Name="HeaderActions" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                            <Button Content="Import" Click="Import_Click"/>
+                            <Button Content="Export" Click="Export_Click"/>
+                            <Button x:Name="ThemeButton" Content="Theme" Click="Theme_Click" ToolTip="Switch light/dark appearance"/>
+                            <Button Content="Settings" Click="Settings_Click"/>
+                            <Button Content="Hide (Esc)" Click="Hide_Click" Margin="0"/>
+                        </WrapPanel>
+                        <StackPanel x:Name="HeaderBrand" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Background="{DynamicResource Accent}" CornerRadius="11" Width="46" Height="46" Margin="0,0,13,0">
+                                <Viewbox Width="28" Height="28">
+                                    <Path Data="M 0,0 L 8,5 L 14,3 L 20,5 L 28,0 L 25,15 L 20,23 L 14,28 L 8,23 L 3,15 Z M 6,10 L 12,13 L 8,15 Z M 22,10 L 16,13 L 20,15 Z M 11,20 L 17,20 L 14,23 Z"
+                                          Fill="White" Stretch="Uniform"/>
+                                </Viewbox>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="BadWolfLauncher" FontSize="25" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                                <TextBlock Text="Your personal shortcut library" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <TabControl x:Name="Tabs" Margin="28,16,28,0" MinHeight="47"
+                            SelectedIndex="{Binding SelectedTab, Mode=TwoWay}" Background="Transparent"
+                            ItemContainerStyle="{StaticResource NavigationTab}">
+                    <TabControl.Template>
+                        <ControlTemplate TargetType="TabControl">
+                            <Grid>
+                                <TabPanel IsItemsHost="True" KeyboardNavigation.TabIndex="1" VerticalAlignment="Center"/>
+                                <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" Visibility="Collapsed"/>
+                            </Grid>
+                        </ControlTemplate>
+                    </TabControl.Template>
+                    <TabItem Header="Folders  ·  Ctrl+1"/>
+                    <TabItem Header="Files  ·  Ctrl+2"/>
+                    <TabItem Header="Websites  ·  Ctrl+3"/>
+                    <TabItem Header="Applications  ·  Ctrl+4"/>
+                </TabControl>
+                <Border Margin="28,13,28,15" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}"
+                        BorderThickness="1" CornerRadius="12" Padding="14">
+                    <StackPanel>
+                        <WrapPanel VerticalAlignment="Center">
+                            <TextBlock Text="Filter by name  ·  F3" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource Muted}"/>
+                            <TextBox x:Name="FilterBox" Width="260" Margin="0,0,8,0" AutomationProperties.Name="Filter by name"
+                                     Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"/>
+                            <Button Content="Clear" Click="ClearFilter_Click"/>
+                            <Button Content="+ Shortcut" Click="Add_Click" Style="{StaticResource PrimaryButton}"/>
+                            <Button Content="Edit (F2)" Click="Edit_Click" IsEnabled="{Binding HasSelection}"/>
+                            <Button Content="Delete" Click="Delete_Click" IsEnabled="{Binding HasSelection}"/>
+                            <Button Content="{Binding AddGroupLabel}" Click="AddGroup_Click"/>
+                            <Button Content="Copy" Click="Copy_Click" IsEnabled="{Binding HasShortcutSelection}"/>
+                            <Button Content="← Earlier" Click="MoveUp_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position earlier among its siblings"/>
+                            <Button Content="Later →" Click="MoveDown_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position later among its siblings"/>
+                        </WrapPanel>
+                        <WrapPanel Margin="0,13,0,0">
+                            <WrapPanel.Style>
+                                <Style TargetType="WrapPanel">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ShortcutKind.Folders}">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </WrapPanel.Style>
+                            <TextBlock Text="Open with:" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                            <RadioButton x:Name="FolderExplorerRadio" Content="Explorer  ·  Alt+1" GroupName="Folders"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Explorer}"/>
+                            <RadioButton x:Name="FolderCommanderRadio" Content="Total Commander  ·  Alt+2" GroupName="Folders"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=TotalCommander}"/>
+                            <RadioButton x:Name="FolderCmdRadio" Content="CMD  ·  Alt+3" GroupName="Folders"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Cmd}"/>
+                            <RadioButton x:Name="FolderPowerShellRadio" Content="PowerShell  ·  Alt+4" GroupName="Folders"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=PowerShell}"/>
+                            <RadioButton x:Name="FolderGitExtensionsRadio" Content="Git Extensions  ·  Alt+5" GroupName="Folders"
+                                ToolTip="Browse the Git repository; otherwise open the folder in Explorer."
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=GitExtensions}"/>
+                        </WrapPanel>
+                        <WrapPanel Margin="0,13,0,0">
+                            <WrapPanel.Style>
+                                <Style TargetType="WrapPanel">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ShortcutKind.Files}">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </WrapPanel.Style>
+                            <TextBlock Text="Open with:" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                            <RadioButton x:Name="FileDefaultRadio" Content="Default  ·  Alt+1" GroupName="Files"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Default}"/>
+                            <RadioButton x:Name="FileNotepadRadio" Content="Notepad++  ·  Alt+2" GroupName="Files"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=NotepadPlusPlus}"/>
+                            <RadioButton x:Name="FileFirefoxRadio" Content="Firefox  ·  Alt+3" GroupName="Files"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Firefox}"/>
+                            <RadioButton x:Name="FileVisualStudioRadio" Content="Visual Studio  ·  Alt+4" GroupName="Files"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=VisualStudio}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
             </StackPanel>
-        </Border>
-        <Grid Grid.Row="3" Margin="28,0,28,13">
+        </ScrollViewer>
+        <Grid Grid.Row="1" Margin="28,0,28,13">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
@@ -306,7 +318,7 @@
                 </Border>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="{Binding LibrarySummary}" FontWeight="SemiBold" FontSize="14"/>
-                    <TextBlock Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,3,0,0">
+                    <TextBlock Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Text" Value="Drag to either side of a card to reorder; drop in the middle of a group to move inside it."/>
@@ -408,7 +420,7 @@
                 </StackPanel>
             </Grid>
         </Grid>
-        <Border Grid.Row="4" Padding="28,12" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,1,0,0">
+        <Border Grid.Row="2" Padding="28,12" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,1,0,0">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1.2*"/>
@@ -417,7 +429,8 @@
                 <TextBlock x:Name="FooterLaunchHint" Text="{Binding LaunchHint}" Foreground="{DynamicResource Ink}"
                            TextWrapping="Wrap" Margin="0,0,18,0" VerticalAlignment="Center"/>
                 <TextBlock x:Name="FooterKeyboardHint" Grid.Column="1"
-                           Text="Ctrl+1–4: switch tabs   ·   F2: edit   ·   F3: filter   ·   Esc: hide"
+                           Text="Ctrl+1–4: tabs   ·   F2: edit   ·   F3: filter   ·   Ctrl+wheel: zoom (100%)   ·   Esc: hide"
+                           ToolTip="Alt+number selects Open with. Ctrl+0 resets zoom."
                            Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Right"
                            VerticalAlignment="Center"/>
             </Grid>

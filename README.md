@@ -28,7 +28,7 @@ The main window contains four tabs. Each tab is accessible by clicking its heade
 | `Ctrl+3` | Websites | Open saved website URLs. |
 | `Ctrl+4` | Applications | Launch installed or portable applications. |
 
-Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Unmodified number keys remain available for normal typing. Press F2 to edit the selected shortcut (name, description, target, and group) or group (name and parent). F2 does nothing when no item is selected. Press F3 to focus the name filter and select its current text without clearing it.
+Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Alt+1 through Alt+5 select the corresponding Open with radio button on Folders (Explorer, Total Commander, CMD, PowerShell, Git Extensions); Alt+1 through Alt+4 select Default, Notepad++, Firefox and Visual Studio on Files. The shortcut is a temporary toolbar override, not a change to the stored shortcut preference. It does nothing for unavailable modes or other tabs. Unmodified number keys remain available for normal typing. Press F2 to edit the selected shortcut (name, description, target, and group) or group (name and parent). F2 does nothing when no item is selected. Press F3 to focus the name filter and select its current text without clearing it.
 
 ### Common features
 
@@ -142,6 +142,7 @@ Application shortcuts support installed and portable programs, as well as existi
 - Configurable global keyboard shortcut for opening the main window, plus an independently enabled Ctrl+Alt+Win modifier chord.
 - A persistent **Start BadWolfLauncher automatically with Windows** setting, enabled by default. Saving the setting adds or removes only the launcher's current-user registry Run value; no administrator privileges or application restart are required.
 - Configurable executable paths for external applications, including Total Commander, Git Extensions, Notepad++, Firefox, and Visual Studio, when automatic detection is unavailable.
+- Interface scale from 60% to 160% in 10% steps. Ctrl+mouse wheel adjusts the whole launcher and its owned editors, Ctrl+0 resets to 100%, and Settings → Interface scale allows choosing the saved percentage. Scaling uses WPF layout transforms and reflows the card grid rather than magnifying a fixed image. At high zoom or on smaller monitors, the header and toolbar can scroll independently so the library remains accessible. Windows-native dialogs and title bars keep their Windows scaling.
 - Light and Dark appearance, switchable immediately using the header button or Settings → Appearance. The preference is stored in settings.json; Dark is the default when no theme is saved. Windows-native dialogs and title bars follow Windows appearance settings.
 - Local persistence of shortcuts, descriptions, groups, and application settings.
 - A conflicting or unavailable global shortcut must be reported without preventing access through the system tray.
@@ -204,6 +205,8 @@ The interface uses custom Light and Dark WPF palettes, indigo navigation and pri
 - [ ] Startup registration and hidden launch after signing in. Disable startup in Settings, restart the launcher and verify that it remains disabled; re-enable startup and confirm the registry registration is restored.
 - [ ] Tray show/hide/exit, single-instance protection and configurable global hotkeys (including conflicts). Verify Ctrl+Alt+Win with either Windows key, in different press/release orders, while held, after release, and after disabling/re-enabling it. The launcher must open only after all three modifiers are released. Verify that Ctrl+Alt+Win+F9, Ctrl+Alt+Win+O, additional Shift, and quick extra-key taps never open the launcher; ensure other shortcuts and the existing configurable hotkey remain usable.
 - [ ] Full-screen display on monitors with different DPI settings; ESC hides the window.
+- [ ] Alt+1–5 select folder opening modes, Alt+1–4 select file opening modes, including from the filter. Other tabs and unavailable mode numbers are unaffected.
+- [ ] Ctrl+mouse wheel zooms in/out without ordinary scrolling, Ctrl+0 resets, Settings offers the saved scale, and main and owned editor layouts remain usable on compact and high-DPI displays.
 - [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. F3 focuses and selects the name filter. Name filters, shortcut CRUD, descriptions and groups survive restart.
 - [ ] Single clicks select; double clicks launch once; clicking two different rows does not launch.
 - [ ] Create nested groups, reorder with Up/Down and drag-and-drop, move groups and shortcuts between groups and root, reject cyclic moves, preserve the order after restart.

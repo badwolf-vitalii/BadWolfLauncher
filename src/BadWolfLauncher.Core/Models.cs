@@ -12,6 +12,17 @@ public enum LaunchMode { Explorer, TotalCommander, Cmd, PowerShell, Default, Not
 
 public enum LauncherTheme { Light, Dark }
 
+public static class LauncherZoom
+{
+    public const int Minimum = 60;
+    public const int Maximum = 160;
+    public const int Default = 100;
+    public const int Step = 10;
+
+    public static bool IsValid(int percent) =>
+        percent >= Minimum && percent <= Maximum && (percent - Minimum) % Step == 0;
+}
+
 public static class LaunchModes
 {
     public static IReadOnlyList<LaunchMode> Available(ShortcutKind kind) => kind switch
@@ -292,6 +303,7 @@ public sealed record HotkeySettings
 public sealed record LauncherSettings
 {
     public LauncherTheme Theme { get; init; } = LauncherTheme.Dark;
+    public int ZoomPercent { get; init; } = LauncherZoom.Default;
     public bool StartWithWindows { get; init; } = true;
     public bool EnableModifierHotkey { get; init; } = true;
     public HotkeySettings Hotkey { get; init; } = new();

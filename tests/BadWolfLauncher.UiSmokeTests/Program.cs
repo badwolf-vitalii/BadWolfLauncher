@@ -133,6 +133,24 @@ internal static class Program
             list.SelectedItem = model.VisibleRows.Single(x => x.Id == tc.Id);
             PumpBindings();
             Check(model.CurrentMode == LaunchMode.TotalCommander, "Reselecting a shortcut restores its preference");
+            var folderModes = LaunchModes.Available(ShortcutKind.Folders);
+            var folderRadioNames = new[] { "FolderExplorerRadio", "FolderCommanderRadio", "FolderCmdRadio", "FolderPowerShellRadio", "FolderGitExtensionsRadio" };
+            for (var index = 0; index < folderModes.Count; index++)
+            {
+                Check(window.TrySelectMode((Key)((int)Key.D1 + index), ModifierKeys.Alt), "Alt+number selects a folder opening mode");
+                PumpBindings();
+                Check(model.CurrentMode == folderModes[index] &&
+                      ((RadioButton)window.FindName(folderRadioNames[index])).IsChecked == true,
+                      "Alt+number updates the corresponding folder radio");
+            }
+            Check(window.TrySelectMode(Key.NumPad2, ModifierKeys.Alt) && model.CurrentMode == LaunchMode.TotalCommander,
+                  "Alt+numpad selects the corresponding opening mode");
+            Check(!window.TrySelectMode(Key.D6, ModifierKeys.Alt) &&
+                  !window.TrySelectMode(Key.D1, ModifierKeys.None) &&
+                  !window.TrySelectMode(Key.D1, ModifierKeys.Control) &&
+                  !window.TrySelectMode(Key.D1, ModifierKeys.Alt | ModifierKeys.Shift) &&
+                  model.SelectedEntry?.PreferredMode == LaunchMode.TotalCommander,
+                  "Unavailable or modified mode shortcuts do not change the stored preference");
             var folderEditor = new EntryEditor(ShortcutKind.Folders, tc, model.Groups, copy: true);
             var editorRadios = LogicalDescendants(folderEditor).OfType<RadioButton>().ToArray();
             Check(editorRadios.Length == 5 && editorRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.TotalCommander,
@@ -152,6 +170,18 @@ internal static class Program
                 PreferredMode: LaunchMode.NotepadPlusPlus);
             model.SaveShortcut(file);
             PumpBindings();
+            var fileModes = LaunchModes.Available(ShortcutKind.Files);
+            var fileRadioNames = new[] { "FileDefaultRadio", "FileNotepadRadio", "FileFirefoxRadio", "FileVisualStudioRadio" };
+            for (var index = 0; index < fileModes.Count; index++)
+            {
+                Check(window.TrySelectMode((Key)((int)Key.D1 + index), ModifierKeys.Alt), "Alt+number selects a file opening mode");
+                PumpBindings();
+                Check(model.CurrentMode == fileModes[index] &&
+                      ((RadioButton)window.FindName(fileRadioNames[index])).IsChecked == true,
+                      "Alt+number updates the corresponding file radio");
+            }
+            Check(!window.TrySelectMode(Key.D5, ModifierKeys.Alt), "Alt+5 is unused for files");
+            Check(window.TrySelectMode(Key.D2, ModifierKeys.Alt), "Restore file mode for existing tests");
             Check(model.CurrentMode == LaunchMode.NotepadPlusPlus &&
                   ((RadioButton)window.FindName("FileNotepadRadio")).IsChecked == true,
                   "File selection activates its saved toolbar radio");
@@ -413,10 +443,17 @@ internal static class Program
                 Check(modifierMonitor.Enabled, "Raw Input can be re-enabled");
             }
 
-            var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false }, _ => { });
+            CheckZoom(window, model, root);
+            var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false, ZoomPercent = 130 }, _ => { });
             Check(LogicalDescendants(settingsEditor).OfType<CheckBox>().Any(x =>
                 Equals(x.Content, "Also open with Ctrl+Alt+Win") && x.IsChecked == false),
                 "Settings editor exposes the additional modifier hotkey toggle");
+            var zoomChoice = LogicalDescendants(settingsEditor).OfType<ComboBox>().Single(x => x.Name == "ZoomChoice");
+            Check(zoomChoice.Items.Count == 11 && Equals(zoomChoice.SelectedValue, 130), "Settings shows the stored interface scale and all supported values");
+            settingsEditor.ApplyZoom(140);
+            Check(Equals(zoomChoice.SelectedValue, 140), "An open settings editor stays synchronized with wheel zoom");
+            Check(Math.Abs(((FrameworkElement)settingsEditor.Content).LayoutTransform.Value.M11 - 1.4) < 0.0001,
+                  "Settings dialog contents scale together");
             settingsEditor.Close();
             CheckRenderedLibrary(root);
             Check(WindowsLauncher.DisplayName(LaunchMode.GitExtensions) == "Git Extensions", "Git Extensions has a readable label");
@@ -487,6 +524,37 @@ internal static class Program
             }
         }
         finally { host.Close(); }
+    }
+
+    private static void CheckZoom(MainWindow window, MainViewModel model, string root)
+    {
+        model.SelectedTab = 2;
+        Check(!window.TrySelectMode(Key.D1, ModifierKeys.Alt), "Websites have no opening-mode hotkeys");
+        model.SelectedTab = 3;
+        Check(!window.TrySelectMode(Key.D1, ModifierKeys.Alt), "Applications have no opening-mode hotkeys");
+        var layout = (FrameworkElement)window.Content;
+        Check(window.ZoomPercent == 100 && layout.LayoutTransform.Value.M11 == 1, "Main window starts at normal scale");
+        Check(!window.TryZoomWheel(120, ModifierKeys.None) &&
+              !window.TryZoomWheel(120, ModifierKeys.Control | ModifierKeys.Shift) &&
+              window.ZoomPercent == 100, "Normal scrolling and other modifier chords do not zoom");
+        Check(window.TryZoomWheel(60, ModifierKeys.Control) && window.ZoomPercent == 100 &&
+              window.TryZoomWheel(60, ModifierKeys.Control) && window.ZoomPercent == 110,
+              "High-resolution wheel deltas accumulate to one zoom step");
+        Check(Math.Abs(layout.LayoutTransform.Value.M11 - 1.1) < 0.0001 &&
+              new SettingsStore(Path.Combine(root, "settings.json")).Load().ZoomPercent == 110,
+              "Wheel zoom updates layout and persists the setting immediately");
+        Check(window.TryZoomWheel(240, ModifierKeys.Control) && window.ZoomPercent == 130,
+              "Multiple wheel detents apply multiple steps");
+        Check(window.TryZoomWheel(-120, ModifierKeys.Control) && window.ZoomPercent == 120,
+              "Wheel down reduces the scale");
+        Check(window.TryZoomWheel(12000, ModifierKeys.Control) && window.ZoomPercent == LauncherZoom.Maximum,
+              "Zoom stops at the upper bound");
+        Check(window.TryZoomWheel(-12000, ModifierKeys.Control) && window.ZoomPercent == LauncherZoom.Minimum,
+              "Zoom stops at the lower bound");
+        window.ResetZoom();
+        Check(window.ZoomPercent == LauncherZoom.Default && model.Settings.ZoomPercent == 100 &&
+              layout.LayoutTransform.Value.M11 == 1,
+              "Reset restores and saves the original interface scale");
     }
 
     private static void CheckRenderedLibrary(string root)
@@ -567,6 +635,22 @@ internal static class Program
         ThemeManager.Apply(LauncherTheme.Dark);
         LayoutAndRender(1440, 900, "launcher-dark-wide.png");
         LayoutAndRender(900, 700, "launcher-dark-compact.png");
+
+        preview.TryZoomWheel(-240, ModifierKeys.Control);
+        rootVisual.Measure(new Size(900, 700));
+        rootVisual.Arrange(new Rect(0, 0, 900, 700));
+        rootVisual.UpdateLayout();
+        Check(Math.Abs(rootVisual.LayoutTransform.Value.M11 - 0.8) < 0.0001 &&
+              library.ActualHeight > 0, "Rendered compact library uses 80 percent layout scaling");
+        preview.TryZoomWheel(720, ModifierKeys.Control);
+        rootVisual.Measure(new Size(1440, 900));
+        rootVisual.Arrange(new Rect(0, 0, 1440, 900));
+        rootVisual.UpdateLayout();
+        PumpBindings();
+        rootVisual.UpdateLayout();
+        Check(Math.Abs(rootVisual.LayoutTransform.Value.M11 - 1.4) < 0.0001 &&
+              library.ActualHeight > 0, "Zoomed-in library reflows and preserves a visible card viewport");
+        preview.ResetZoom();
     }
 
     private static void CheckAdaptiveLayout()

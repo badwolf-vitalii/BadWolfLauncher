@@ -33,6 +33,7 @@ public partial class MainWindow : Window, IDisposable
     private ListBoxItem? _dropIndicator;
     private bool _dragging;
     private long _lastScroll;
+    private int _zoomWheelRemainder;
     private Guid? _lastClicked;
     private MouseButton? _lastButton;
     private bool _exiting;
@@ -46,6 +47,7 @@ public partial class MainWindow : Window, IDisposable
         InitializeComponent();
         UpdateThemeButton();
         DataContext = model;
+        ApplyZoom();
         _model.Error += ShowError;
         _model.PropertyChanged += Model_PropertyChanged;
     }
@@ -148,14 +150,29 @@ public partial class MainWindow : Window, IDisposable
         }
 
         var modifiers = Keyboard.Modifiers;
+        // Alt combinations are reported as Key.System by WPF.
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
 
-        if (TryFocusFilter(e.Key, modifiers))
+        if (TrySelectMode(key, modifiers))
         {
             e.Handled = true;
             return;
         }
 
-        if (e.Key == Key.F2 && modifiers == ModifierKeys.None && _model.HasSelection)
+        if (modifiers == ModifierKeys.Control && (key is Key.D0 or Key.NumPad0))
+        {
+            ResetZoom();
+            e.Handled = true;
+            return;
+        }
+
+        if (TryFocusFilter(key, modifiers))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (key == Key.F2 && modifiers == ModifierKeys.None && _model.HasSelection)
         {
             e.Handled = true;
             if (!e.IsRepeat) EditSelected();
@@ -163,7 +180,7 @@ public partial class MainWindow : Window, IDisposable
         }
 
         if (modifiers != ModifierKeys.Control) return;
-        var tab = e.Key switch
+        var tab = key switch
         {
             Key.D1 or Key.NumPad1 => 0,
             Key.D2 or Key.NumPad2 => 1,
@@ -177,6 +194,112 @@ public partial class MainWindow : Window, IDisposable
             Tabs.Focus();
             e.Handled = true;
         }
+    }
+
+    internal bool TrySelectMode(Key key, ModifierKeys modifiers)
+    {
+        if (modifiers != ModifierKeys.Alt) return false;
+        var index = key switch
+        {
+            Key.D1 or Key.NumPad1 => 0,
+            Key.D2 or Key.NumPad2 => 1,
+            Key.D3 or Key.NumPad3 => 2,
+            Key.D4 or Key.NumPad4 => 3,
+            Key.D5 or Key.NumPad5 => 4,
+            Key.D6 or Key.NumPad6 => 5,
+            Key.D7 or Key.NumPad7 => 6,
+            Key.D8 or Key.NumPad8 => 7,
+            Key.D9 or Key.NumPad9 => 8,
+            _ => -1
+        };
+        var modes = LaunchModes.Available(_model.Kind);
+        if (index < 0 || index >= modes.Count) return false;
+        _model.CurrentMode = modes[index];
+        return true;
+    }
+
+    internal int ZoomPercent => _model.Settings.ZoomPercent;
+
+    private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (TryZoomWheel(e.Delta, Keyboard.Modifiers))
+            e.Handled = true;
+    }
+
+    internal bool TryZoomWheel(int delta, ModifierKeys modifiers)
+    {
+        if (modifiers != ModifierKeys.Control || delta == 0)
+        {
+            _zoomWheelRemainder = 0;
+            return false;
+        }
+
+        // Preserve fractional detents from high-resolution mouse wheels.
+        var total = (long)_zoomWheelRemainder + delta;
+        var steps = total / 120;
+        _zoomWheelRemainder = (int)(total % 120);
+        var next = (int)Math.Clamp(ZoomPercent + steps * LauncherZoom.Step,
+            LauncherZoom.Minimum, LauncherZoom.Maximum);
+        if ((next == LauncherZoom.Maximum && delta > 0) ||
+            (next == LauncherZoom.Minimum && delta < 0))
+            _zoomWheelRemainder = 0;
+        SetZoom(next);
+        return true;
+    }
+
+    internal void ResetZoom()
+    {
+        _zoomWheelRemainder = 0;
+        SetZoom(LauncherZoom.Default);
+    }
+
+    private void SetZoom(int percent)
+    {
+        if (percent == ZoomPercent) return;
+        TryOperation(() =>
+        {
+            _model.SaveSettings(_model.Settings with { ZoomPercent = percent });
+            ApplyZoom();
+        });
+    }
+
+    private void ApplyZoom()
+    {
+        var scale = ZoomPercent / 100.0;
+        RootLayout.LayoutTransform = new ScaleTransform(scale, scale);
+        FooterKeyboardHint.Text =
+            $"Ctrl+1–4: tabs   ·   F2: edit   ·   F3: filter   ·   Ctrl+wheel: zoom ({ZoomPercent}%)   ·   Esc: hide";
+
+        // Modal editors use the same setting, including nested Start-menu pickers.
+        void UpdateEditors(Window owner)
+        {
+            foreach (Window child in owner.OwnedWindows.Cast<Window>().ToArray())
+            {
+                if (child is EditorWindow editor) editor.ApplyZoom(ZoomPercent);
+                UpdateEditors(child);
+            }
+        }
+        UpdateEditors(this);
+    }
+
+    private void RootLayout_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // At high zoom on smaller screens, let the toolbar scroll instead of
+        // consuming the entire library viewport.
+        if (TopControls is not null && e.NewSize.Height > 0)
+            TopControls.MaxHeight = e.NewSize.Height * 0.55;
+    }
+
+    private void HeaderLayout_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (HeaderActions is null || HeaderBrand is null) return;
+        var compact = e.NewSize.Width < 830;
+        Grid.SetRow(HeaderActions, compact ? 1 : 0);
+        Grid.SetColumn(HeaderActions, compact ? 0 : 1);
+        Grid.SetColumnSpan(HeaderActions, compact ? 2 : 1);
+        Grid.SetColumnSpan(HeaderBrand, compact ? 2 : 1);
+        HeaderActions.HorizontalAlignment = compact ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        HeaderActions.Margin = compact ? new Thickness(0, 10, 0, 0) : new Thickness(0);
     }
 
     internal bool TryFocusFilter(Key key, ModifierKeys modifiers)
@@ -565,6 +688,8 @@ public partial class MainWindow : Window, IDisposable
             throw;
         }
         ApplyTheme();
+        _zoomWheelRemainder = 0;
+        ApplyZoom();
     }
 
     private bool Confirm(string message) => MessageBox.Show(this, message, "BadWolfLauncher",
