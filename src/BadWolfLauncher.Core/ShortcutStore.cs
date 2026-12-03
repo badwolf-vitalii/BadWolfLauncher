@@ -20,26 +20,63 @@ public sealed class ShortcutStore
             Pooling = false
         }.ToString();
         using var connection = Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS shortcut_groups (
-                id TEXT PRIMARY KEY NOT NULL,
-                kind INTEGER NOT NULL,
-                name TEXT NOT NULL,
-                expanded INTEGER NOT NULL,
-                UNIQUE (id, kind)
-            );
-            CREATE TABLE IF NOT EXISTS shortcuts (
-                id TEXT PRIMARY KEY NOT NULL,
-                kind INTEGER NOT NULL,
-                name TEXT NOT NULL,
-                description TEXT NOT NULL,
-                target TEXT NOT NULL,
-                group_id TEXT NULL,
-                FOREIGN KEY (group_id, kind) REFERENCES shortcut_groups (id, kind)
-            );
-            """;
-        command.ExecuteNonQuery();
+        using var transaction = connection.BeginTransaction();
+        using (var versionCommand = connection.CreateCommand())
+        {
+            versionCommand.Transaction = transaction;
+            versionCommand.CommandText = "PRAGMA user_version";
+            var version = Convert.ToInt32(versionCommand.ExecuteScalar());
+            if (version > 1) throw new InvalidOperationException("This database requires a newer version of BadWolfLauncher.");
+            if (version == 0)
+            {
+                // Both a new database and the original flat schema are migrated
+                // in one transaction. Existing IDs and shortcut data are retained.
+                Execute(connection, transaction, """
+                    CREATE TABLE IF NOT EXISTS shortcut_groups (
+                        id TEXT PRIMARY KEY NOT NULL, kind INTEGER NOT NULL,
+                        name TEXT NOT NULL, expanded INTEGER NOT NULL, UNIQUE (id, kind)
+                    );
+                    CREATE TABLE IF NOT EXISTS shortcuts (
+                        id TEXT PRIMARY KEY NOT NULL, kind INTEGER NOT NULL,
+                        name TEXT NOT NULL, description TEXT NOT NULL, target TEXT NOT NULL,
+                        group_id TEXT NULL,
+                        FOREIGN KEY (group_id, kind) REFERENCES shortcut_groups (id, kind)
+                    );
+                    ALTER TABLE shortcut_groups ADD COLUMN parent_id TEXT NULL REFERENCES shortcut_groups(id);
+                    ALTER TABLE shortcut_groups ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE shortcuts ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
+                    """);
+                // Preserve the original initial display: ungrouped shortcuts
+                // first, then groups; items were sorted alphabetically.
+                Execute(connection, transaction, """
+                    WITH nodes AS (
+                        SELECT id,kind,group_id AS parent_id,name,0 AS item_type FROM shortcuts
+                        UNION ALL
+                        SELECT id,kind,parent_id,name,1 AS item_type FROM shortcut_groups
+                    ), ranked AS (
+                        SELECT id,item_type,ROW_NUMBER() OVER (
+                            PARTITION BY kind,parent_id ORDER BY item_type,name COLLATE NOCASE,id
+                        ) - 1 AS position FROM nodes
+                    )
+                    UPDATE shortcuts SET sort_order = (
+                        SELECT position FROM ranked WHERE ranked.id = shortcuts.id AND item_type = 0
+                    );
+                    """);
+                // Root groups follow root shortcuts; nested groups do not exist yet.
+                Execute(connection, transaction, """
+                    WITH ranked AS (
+                        SELECT id, kind, ROW_NUMBER() OVER (PARTITION BY kind ORDER BY name COLLATE NOCASE,id) - 1 AS position
+                        FROM shortcut_groups
+                    )
+                    UPDATE shortcut_groups SET sort_order = (
+                        SELECT position + (SELECT COUNT(*) FROM shortcuts s WHERE s.kind = ranked.kind AND s.group_id IS NULL)
+                        FROM ranked WHERE ranked.id = shortcut_groups.id
+                    );
+                    PRAGMA user_version = 1;
+                    """);
+            }
+        }
+        transaction.Commit();
     }
 
     private SqliteConnection Open()
@@ -58,21 +95,22 @@ public sealed class ShortcutStore
         using (var command = connection.CreateCommand())
         {
             command.Transaction = transaction;
-            command.CommandText = "SELECT id, kind, name, expanded FROM shortcut_groups";
+            command.CommandText = "SELECT id,kind,name,expanded,parent_id,sort_order FROM shortcut_groups";
             using var reader = command.ExecuteReader();
             while (reader.Read())
                 groups.Add(new(Guid.Parse(reader.GetString(0)), (ShortcutKind)reader.GetInt32(1),
-                    reader.GetString(2), reader.GetBoolean(3)));
+                    reader.GetString(2), reader.GetBoolean(3), reader.IsDBNull(4) ? null : Guid.Parse(reader.GetString(4)),
+                    reader.GetInt32(5)));
         }
         using (var command = connection.CreateCommand())
         {
             command.Transaction = transaction;
-            command.CommandText = "SELECT id, kind, name, description, target, group_id FROM shortcuts";
+            command.CommandText = "SELECT id,kind,name,description,target,group_id,sort_order FROM shortcuts";
             using var reader = command.ExecuteReader();
             while (reader.Read())
                 shortcuts.Add(new(Guid.Parse(reader.GetString(0)), (ShortcutKind)reader.GetInt32(1),
                     reader.GetString(2), reader.GetString(3), reader.GetString(4),
-                    reader.IsDBNull(5) ? null : Guid.Parse(reader.GetString(5))));
+                    reader.IsDBNull(5) ? null : Guid.Parse(reader.GetString(5)), reader.GetInt32(6)));
         }
         transaction.Commit();
         var state = new LauncherState(groups, shortcuts);
@@ -80,24 +118,26 @@ public sealed class ShortcutStore
         return state;
     }
 
-    // The launcher is a single-instance application. A transaction makes each
-    // snapshot update atomic, including moving entries out of a deleted group.
     public void Save(LauncherState state)
     {
         state.Validate();
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
-        Execute(connection, transaction, "DELETE FROM shortcuts; DELETE FROM shortcut_groups;");
+        // Parent references can point to groups inserted later in the same
+        // snapshot. SQLite still validates all foreign keys at commit.
+        Execute(connection, transaction, "PRAGMA defer_foreign_keys = ON; DELETE FROM shortcuts; DELETE FROM shortcut_groups;");
         foreach (var group in state.Groups)
             Execute(connection, transaction,
-                "INSERT INTO shortcut_groups (id,kind,name,expanded) VALUES ($id,$kind,$name,$expanded)",
+                "INSERT INTO shortcut_groups (id,kind,name,expanded,parent_id,sort_order) VALUES ($id,$kind,$name,$expanded,$parent,$order)",
                 ("$id", group.Id.ToString()), ("$kind", (int)group.Kind),
-                ("$name", group.Name), ("$expanded", group.IsExpanded ? 1 : 0));
+                ("$name", group.Name), ("$expanded", group.IsExpanded ? 1 : 0),
+                ("$parent", group.ParentId?.ToString()), ("$order", group.SortOrder));
         foreach (var entry in state.Shortcuts)
             Execute(connection, transaction,
-                "INSERT INTO shortcuts (id,kind,name,description,target,group_id) VALUES ($id,$kind,$name,$description,$target,$group)",
+                "INSERT INTO shortcuts (id,kind,name,description,target,group_id,sort_order) VALUES ($id,$kind,$name,$description,$target,$group,$order)",
                 ("$id", entry.Id.ToString()), ("$kind", (int)entry.Kind), ("$name", entry.Name),
-                ("$description", entry.Description), ("$target", entry.Target), ("$group", entry.GroupId?.ToString()));
+                ("$description", entry.Description), ("$target", entry.Target), ("$group", entry.GroupId?.ToString()),
+                ("$order", entry.SortOrder));
         transaction.Commit();
     }
 

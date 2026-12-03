@@ -8,46 +8,216 @@ public enum ShortcutKind { Folders, Files, Websites, Applications }
 
 public enum LaunchMode { Explorer, TotalCommander, Cmd, PowerShell, Default, NotepadPlusPlus, Firefox, VisualStudio }
 
-public sealed record Shortcut(Guid Id, ShortcutKind Kind, string Name, string Description, string Target, Guid? GroupId);
+public sealed record Shortcut(Guid Id, ShortcutKind Kind, string Name, string Description, string Target, Guid? GroupId,
+    int SortOrder = 0);
 
-public sealed record ShortcutGroup(Guid Id, ShortcutKind Kind, string Name, bool IsExpanded = true);
+public sealed record ShortcutGroup(Guid Id, ShortcutKind Kind, string Name, bool IsExpanded = true,
+    Guid? ParentId = null, int SortOrder = 0);
+
+public sealed record TreeItem(Guid Id, ShortcutKind Kind, Guid? ParentId, int SortOrder, bool IsGroup);
 
 public sealed record LauncherState(IReadOnlyList<ShortcutGroup> Groups, IReadOnlyList<Shortcut> Shortcuts)
 {
+    public const int MaxGroupDepth = 64;
     public static LauncherState Empty { get; } = new(Array.Empty<ShortcutGroup>(), Array.Empty<Shortcut>());
 
-    public LauncherState SaveShortcut(Shortcut entry) =>
-        this with { Shortcuts = Shortcuts.Where(x => x.Id != entry.Id).Append(entry).ToArray() };
+    public IEnumerable<TreeItem> Children(ShortcutKind kind, Guid? parent) =>
+        Groups.Where(x => x.Kind == kind && x.ParentId == parent)
+            .Select(x => new TreeItem(x.Id, x.Kind, x.ParentId, x.SortOrder, true))
+            .Concat(Shortcuts.Where(x => x.Kind == kind && x.GroupId == parent)
+                .Select(x => new TreeItem(x.Id, x.Kind, x.GroupId, x.SortOrder, false)))
+            .OrderBy(x => x.SortOrder).ThenBy(x => x.Id);
+
+    public TreeItem Find(Guid id)
+    {
+        if (Groups.FirstOrDefault(x => x.Id == id) is ShortcutGroup group)
+            return new(group.Id, group.Kind, group.ParentId, group.SortOrder, true);
+        if (Shortcuts.FirstOrDefault(x => x.Id == id) is Shortcut entry)
+            return new(entry.Id, entry.Kind, entry.GroupId, entry.SortOrder, false);
+        throw new InvalidOperationException("The selected item no longer exists.");
+    }
+
+    private int NextOrder(ShortcutKind kind, Guid? parent) =>
+        checked(Children(kind, parent).Select(x => x.SortOrder).DefaultIfEmpty(-1).Max() + 1);
+
+    public LauncherState SaveShortcut(Shortcut entry)
+    {
+        var existing = Shortcuts.FirstOrDefault(x => x.Id == entry.Id);
+        entry = entry with { SortOrder = existing is not null && existing.Kind == entry.Kind && existing.GroupId == entry.GroupId
+            ? existing.SortOrder : NextOrder(entry.Kind, entry.GroupId) };
+        return this with { Shortcuts = Shortcuts.Where(x => x.Id != entry.Id).Append(entry).ToArray() };
+    }
 
     public LauncherState RemoveShortcut(Guid id) =>
         this with { Shortcuts = Shortcuts.Where(x => x.Id != id).ToArray() };
 
-    public LauncherState SaveGroup(ShortcutGroup group) =>
-        this with { Groups = Groups.Where(x => x.Id != group.Id).Append(group).ToArray() };
-
-    public LauncherState RemoveGroup(Guid id) => this with
+    public LauncherState SaveGroup(ShortcutGroup group)
     {
-        Groups = Groups.Where(x => x.Id != id).ToArray(),
-        Shortcuts = Shortcuts.Select(x => x.GroupId == id ? x with { GroupId = null } : x).ToArray()
-    };
+        var existing = Groups.FirstOrDefault(x => x.Id == group.Id);
+        group = group with { SortOrder = existing is not null && existing.Kind == group.Kind && existing.ParentId == group.ParentId
+            ? existing.SortOrder : NextOrder(group.Kind, group.ParentId) };
+        return this with { Groups = Groups.Where(x => x.Id != group.Id).Append(group).ToArray() };
+    }
+
+    public LauncherState RemoveGroup(Guid id)
+    {
+        var group = Groups.Single(x => x.Id == id);
+        // Promote the immediate children to the deleted group's position;
+        // deeper descendants remain attached to their own groups.
+        var siblings = Children(group.Kind, group.ParentId).ToList();
+        var index = siblings.FindIndex(x => x.Id == id);
+        siblings.RemoveAt(index);
+        siblings.InsertRange(index, Children(group.Kind, id).Select(x => x with { ParentId = group.ParentId }));
+        var result = this with { Groups = Groups.Where(x => x.Id != id).ToArray() };
+        return result.ApplyOrder(siblings, group.ParentId);
+    }
+
+    public LauncherState Move(Guid id, Guid? parent, Guid? before = null)
+    {
+        var item = Find(id);
+        if (parent is Guid parentId)
+        {
+            var target = Groups.FirstOrDefault(x => x.Id == parentId);
+            if (target is null || target.Kind != item.Kind)
+                throw new InvalidOperationException("Choose a group in the same tab.");
+            if (item.IsGroup && (parentId == id || IsDescendant(parentId, id)))
+                throw new InvalidOperationException("A group cannot be moved into itself or its descendants.");
+        }
+        if (before == id && parent == item.ParentId) return this;
+        var siblings = Children(item.Kind, parent).Where(x => x.Id != id).ToList();
+        var position = before is Guid b ? siblings.FindIndex(x => x.Id == b) : siblings.Count;
+        if (position < 0) throw new InvalidOperationException("The drop target is not in the destination group.");
+        siblings.Insert(position, item with { ParentId = parent });
+        var result = ApplyOrder(siblings, parent);
+        if (item.ParentId != parent)
+            result = result.ApplyOrder(result.Children(item.Kind, item.ParentId).ToList(), item.ParentId);
+        result.Validate();
+        return result;
+    }
+
+    public LauncherState MoveRelative(Guid id, int direction)
+    {
+        if (direction != -1 && direction != 1) throw new ArgumentOutOfRangeException(nameof(direction));
+        var item = Find(id);
+        var siblings = Children(item.Kind, item.ParentId).ToList();
+        var index = siblings.FindIndex(x => x.Id == id);
+        var destination = index + direction;
+        if (destination < 0 || destination >= siblings.Count) return this;
+        (siblings[index], siblings[destination]) = (siblings[destination], siblings[index]);
+        return ApplyOrder(siblings, item.ParentId);
+    }
+
+    private LauncherState ApplyOrder(IReadOnlyList<TreeItem> siblings, Guid? parent)
+    {
+        var positions = siblings.Select((x, i) => (x.Id, Index: i)).ToDictionary(x => x.Id, x => x.Index);
+        return this with
+        {
+            Groups = Groups.Select(x => positions.TryGetValue(x.Id, out var i)
+                ? x with { ParentId = parent, SortOrder = i } : x).ToArray(),
+            Shortcuts = Shortcuts.Select(x => positions.TryGetValue(x.Id, out var i)
+                ? x with { GroupId = parent, SortOrder = i } : x).ToArray()
+        };
+    }
+
+    public bool IsDescendant(Guid candidate, Guid ancestor)
+    {
+        var map = Groups.ToDictionary(x => x.Id);
+        var visited = new HashSet<Guid>();
+        Guid? current = candidate;
+        while (current is Guid id && map.TryGetValue(id, out var group) && visited.Add(id))
+        {
+            if (id == ancestor) return true;
+            current = group.ParentId;
+        }
+        return false;
+    }
+
+    public string GroupPath(Guid id)
+    {
+        var map = Groups.ToDictionary(x => x.Id);
+        var names = new Stack<string>();
+        var visited = new HashSet<Guid>();
+        Guid? current = id;
+        while (current is Guid key && map.TryGetValue(key, out var group) && visited.Add(key))
+        {
+            names.Push(group.Name);
+            current = group.ParentId;
+        }
+        return string.Join(" / ", names);
+    }
 
     public IEnumerable<Shortcut> Filter(ShortcutKind kind, string? name) =>
         Shortcuts.Where(x => x.Kind == kind &&
             (string.IsNullOrWhiteSpace(name) || x.Name.Contains(name.Trim(), StringComparison.OrdinalIgnoreCase)))
-            .OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase);
+            .OrderBy(x => x.SortOrder).ThenBy(x => x.Id);
 
     public void Validate()
     {
-        if (Groups.Any(x => x.Id == Guid.Empty || !Enum.IsDefined(x.Kind) || string.IsNullOrWhiteSpace(x.Name)) ||
-            Groups.Select(x => x.Id).Distinct().Count() != Groups.Count)
-            throw new InvalidOperationException("The saved groups are invalid.");
-
-        if (Shortcuts.Any(x => x.Id == Guid.Empty || !Enum.IsDefined(x.Kind) ||
+        if (Groups is null || Shortcuts is null ||
+            Groups.Any(x => x is null || x.Id == Guid.Empty || !Enum.IsDefined(x.Kind) ||
+                string.IsNullOrWhiteSpace(x.Name) || x.SortOrder < 0) ||
+            Shortcuts.Any(x => x is null || x.Id == Guid.Empty || !Enum.IsDefined(x.Kind) ||
                 string.IsNullOrWhiteSpace(x.Name) || string.IsNullOrWhiteSpace(x.Target) ||
-                x.Description is null ||
-                (x.GroupId is Guid id && !Groups.Any(g => g.Id == id && g.Kind == x.Kind))) ||
-            Shortcuts.Select(x => x.Id).Distinct().Count() != Shortcuts.Count)
-            throw new InvalidOperationException("The saved shortcuts are invalid.");
+                x.Description is null || x.SortOrder < 0) ||
+            Groups.Select(x => x.Id).Concat(Shortcuts.Select(x => x.Id)).Distinct().Count() != Groups.Count + Shortcuts.Count)
+            throw new InvalidOperationException("The saved groups or shortcuts are invalid.");
+
+        var map = Groups.ToDictionary(x => x.Id);
+        foreach (var group in Groups)
+        {
+            var visited = new HashSet<Guid> { group.Id };
+            var depth = 1;
+            var current = group.ParentId;
+            while (current is Guid parentId)
+            {
+                if (!map.TryGetValue(parentId, out var parent) || parent.Kind != group.Kind || !visited.Add(parentId))
+                    throw new InvalidOperationException("A group has an invalid or circular parent.");
+                if (++depth > MaxGroupDepth)
+                    throw new InvalidOperationException($"Groups may be nested up to {MaxGroupDepth} levels.");
+                current = parent.ParentId;
+            }
+        }
+
+        if (Shortcuts.Any(x => x.GroupId is Guid id &&
+            (!map.TryGetValue(id, out var group) || group.Kind != x.Kind)))
+            throw new InvalidOperationException("A shortcut has an invalid parent group.");
+    }
+
+    public LauncherState Merge(LauncherState incoming)
+    {
+        Validate();
+        incoming.Validate();
+        var ids = incoming.Groups.Select(x => x.Id).Concat(incoming.Shortcuts.Select(x => x.Id))
+            .ToDictionary(x => x, _ => Guid.NewGuid());
+        var groups = Groups.ToList();
+        var shortcuts = Shortcuts.ToList();
+        foreach (var kind in Enum.GetValues<ShortcutKind>())
+        {
+            Append(kind, null, null, NextOrder(kind, null));
+        }
+        var result = new LauncherState(groups, shortcuts);
+        result.Validate();
+        return result;
+
+        void Append(ShortcutKind kind, Guid? sourceParent, Guid? destinationParent, int start)
+        {
+            var order = start;
+            foreach (var node in incoming.Children(kind, sourceParent))
+            {
+                if (node.IsGroup)
+                {
+                    var g = incoming.Groups.Single(x => x.Id == node.Id);
+                    var newId = ids[g.Id];
+                    groups.Add(g with { Id = newId, ParentId = destinationParent, SortOrder = checked(order++) });
+                    Append(kind, g.Id, newId, 0);
+                }
+                else
+                {
+                    var s = incoming.Shortcuts.Single(x => x.Id == node.Id);
+                    shortcuts.Add(s with { Id = ids[s.Id], GroupId = destinationParent, SortOrder = checked(order++) });
+                }
+            }
+        }
     }
 }
 
