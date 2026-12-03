@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using BadWolfLauncher.Core;
+using Microsoft.Data.Sqlite;
 
 var root = Path.Combine(Path.GetTempPath(), "BadWolfLauncher-tests-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
@@ -10,6 +11,14 @@ try
 {
     var store = new ShortcutStore(Path.Combine(root, "shortcuts.db"));
     Check(store.Load().Shortcuts.Count == 0, "Empty database");
+    using (var connection = new SqliteConnection("Data Source=:memory:"))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT sqlite_version()";
+        var version = Version.Parse((string)command.ExecuteScalar()!);
+        Check(version >= new Version(3, 50, 2), $"Patched native SQLite version ({version})");
+    }
     var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Work", false);
     var file = Path.Combine(root, "file with spaces.txt");
     File.WriteAllText(file, "test");
