@@ -10,12 +10,18 @@ namespace BadWolfLauncher;
 
 public partial class App : System.Windows.Application
 {
+    private readonly bool _skipStartup;
     private Mutex? _instance;
     private bool _ownsMutex;
     private MainWindow? _window;
 
+    public App() : this(false) { }
+
+    internal App(bool skipStartup) => _skipStartup = skipStartup;
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (_skipStartup) return;
         base.OnStartup(e);
         try
         {
