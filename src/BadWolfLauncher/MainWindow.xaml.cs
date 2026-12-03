@@ -143,6 +143,12 @@ public partial class MainWindow : Window, IDisposable
 
         var modifiers = Keyboard.Modifiers;
 
+        if (TryFocusFilter(e.Key, modifiers))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.F2 && modifiers == ModifierKeys.None && _model.HasSelection)
         {
             e.Handled = true;
@@ -165,6 +171,14 @@ public partial class MainWindow : Window, IDisposable
             Tabs.Focus();
             e.Handled = true;
         }
+    }
+
+    internal bool TryFocusFilter(Key key, ModifierKeys modifiers)
+    {
+        if (key != Key.F3 || modifiers != ModifierKeys.None) return false;
+        FilterBox.Focus();
+        FilterBox.SelectAll();
+        return true;
     }
 
     private void Entry_MouseDown(object sender, MouseButtonEventArgs e)

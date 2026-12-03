@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Windows.Input;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -63,6 +66,13 @@ internal static class Program
             model.Filter = "example";
             Check(model.VisibleRows.Count == 3 && model.VisibleRows[0].Expanded && model.IsFiltering,
                 "Filter reveals matching descendants and their ancestors");
+            PumpBindings();
+            var filterBox = (TextBox)window.FindName("FilterBox");
+            Check(window.TryFocusFilter(Key.F3, ModifierKeys.None) &&
+                  filterBox.SelectionLength == filterBox.Text.Length && filterBox.Text == "example",
+                  "F3 selects existing name filter text without clearing it");
+            Check(!window.TryFocusFilter(Key.F3, ModifierKeys.Control) && !window.TryFocusFilter(Key.F2, ModifierKeys.None),
+                  "Only unmodified F3 activates the filter");
             model.Filter = "";
             Check(model.VisibleRows.Count == 1 && !model.VisibleRows[0].Expanded, "Clearing filter restores saved collapse state");
             model.ToggleGroup(a.Id);
@@ -150,16 +160,25 @@ internal static class Program
                 };
             });
             var newRadios = LogicalDescendants(newEditor).OfType<RadioButton>().ToArray();
-            var targetBox = LogicalDescendants(newEditor).OfType<TextBox>().ElementAt(2);
+            var editorTextBoxes = LogicalDescendants(newEditor).OfType<TextBox>().ToArray();
+            var targetBox = editorTextBoxes.Single(x => x.Name == "TargetBox");
+            var nameBox = editorTextBoxes.Single(x => x.Name == "NameBox");
+            Check(Array.IndexOf(editorTextBoxes, targetBox) < Array.IndexOf(editorTextBoxes, nameBox),
+                  "Target path precedes the name field");
             Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.Default, "New file editor starts with Default");
+            targetBox.Text = filePath;
+            Check(nameBox.Text == "source", "New file editor suggests the filename without extension");
+            targetBox.Text = Path.Combine(root, "example.report.txt");
+            Check(nameBox.Text == "example.report", "Changing a target refreshes the automatically suggested name");
             targetBox.Text = filePath;
             Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.NotepadPlusPlus &&
                   queried.Last() == filePath, "Setting a new file target automatically selects its associated editor");
             newRadios.Single(x => x.Tag is LaunchMode mode && mode == LaunchMode.Default).IsChecked = true;
-            LogicalDescendants(newEditor).OfType<TextBox>().First().Text = "Manual choice";
+            nameBox.Text = "Manual choice";
             Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.Default,
                 "Manual mode choice survives unrelated field edits");
             targetBox.Text = Path.Combine(root, "page.html");
+            Check(nameBox.Text == "Manual choice", "Changing the target preserves a manually chosen name");
             Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.Firefox, "A new target refreshes the automatic selection");
             targetBox.Text = Path.Combine(root, "project.sln");
             Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.VisualStudio, "Visual Studio association updates radio");
@@ -218,7 +237,57 @@ internal static class Program
             var applicationEditor = new EntryEditor(ShortcutKind.Applications, null, Array.Empty<ShortcutGroup>());
             Check(LogicalDescendants(applicationEditor).OfType<Button>().Any(x => Equals(x.Content, "Choose from Start menu…")),
                   "Application editor exposes the Start menu shortcut picker");
+            var appTarget = LogicalDescendants(applicationEditor).OfType<TextBox>().Single(x => x.Name == "TargetBox");
+            var appName = LogicalDescendants(applicationEditor).OfType<TextBox>().Single(x => x.Name == "NameBox");
+            var appArguments = LogicalDescendants(applicationEditor).OfType<TextBox>().Single(x => x.Name == "ArgumentsBox");
+            appTarget.Text = userShortcut;
+            Check(appName.Text == "Example", "Start menu target suggests the name without .lnk");
+            var exe = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+            appTarget.Text = exe;
+            Check(appName.Text == "notepad" && appArguments.Text == "", "Application editor suggests an extensionless name and has an empty arguments field");
             applicationEditor.Close();
+
+            const string arguments = "--profile \"Work profile\" --mode test";
+            var appEntry = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "My application", "", exe, null, LaunchArguments: arguments);
+            var appCopy = new EntryEditor(ShortcutKind.Applications, appEntry, Array.Empty<ShortcutGroup>(), copy: true);
+            Check(LogicalDescendants(appCopy).OfType<TextBox>().Single(x => x.Name == "ArgumentsBox").Text == arguments,
+                  "Copy editor retains application arguments");
+            appCopy.Close();
+            var appStart = WindowsLauncher.CreateStartInfo(new LaunchPlan(exe, Array.Empty<string>(), Path.GetDirectoryName(exe), true, arguments));
+            Check(appStart.UseShellExecute && appStart.Verb == "runas" && appStart.Arguments == arguments &&
+                  appStart.ArgumentList.Count == 0, "Application arguments pass verbatim to the unchanged Windows Shell launch");
+            Check(EntryEditor.SuggestName(ShortcutKind.Folders, Path.Combine(root, "folder.v1")) == "folder.v1",
+                  "Folder names keep their dots");
+
+            // Create a trusted temporary shortcut for icon extraction only. Do not execute it.
+            var realLink = Path.Combine(root, "Icon test.lnk");
+            var shellType = Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!;
+            object shell = Activator.CreateInstance(shellType)!;
+            object? linkObject = null;
+            try
+            {
+                linkObject = ((dynamic)shell).CreateShortcut(realLink);
+                ((dynamic)linkObject).TargetPath = exe;
+                ((dynamic)linkObject).IconLocation = Path.Combine(Environment.SystemDirectory, "shell32.dll") + ",3";
+                ((dynamic)linkObject).Save();
+            }
+            finally
+            {
+                if (linkObject is not null) Marshal.FinalReleaseComObject(linkObject);
+                Marshal.FinalReleaseComObject(shell);
+            }
+            var iconEntry = appEntry with { Target = realLink, LaunchArguments = null };
+            Check(ShortcutIconConverter.GetIconLookup(iconEntry) == (realLink, true) &&
+                  ShortcutIconConverter.GetIconLookup(appEntry) == (exe, true),
+                  "Real local application shortcuts and executables use their distinct paths for icon lookup");
+            Check(ShortcutIconConverter.ReadIcon(realLink, false, true) is ImageSource,
+                  "Windows Shell extracts an icon from the real .lnk");
+            var converter = new ShortcutIconConverter();
+            Check(converter.Convert(iconEntry, typeof(ImageSource), null!, CultureInfo.InvariantCulture) is ImageSource,
+                  "Application shortcut converter displays a real icon");
+            Check(converter.Convert(iconEntry with { Target = Path.Combine(root, "Missing shortcut.lnk") },
+                  typeof(ImageSource), null!, CultureInfo.InvariantCulture) is ImageSource,
+                  "Missing shortcut has a fallback icon");
             Console.WriteLine("All BadWolfLauncher WPF smoke tests passed.");
         }
         finally { Directory.Delete(root, true); }

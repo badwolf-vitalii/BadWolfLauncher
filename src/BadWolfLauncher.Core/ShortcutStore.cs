@@ -26,7 +26,7 @@ public sealed class ShortcutStore
             versionCommand.Transaction = transaction;
             versionCommand.CommandText = "PRAGMA user_version";
             var version = Convert.ToInt32(versionCommand.ExecuteScalar());
-            if (version > 2) throw new InvalidOperationException("This database requires a newer version of BadWolfLauncher.");
+            if (version > 3) throw new InvalidOperationException("This database requires a newer version of BadWolfLauncher.");
             if (version == 0)
             {
                 // Both a new database and the original flat schema are migrated
@@ -84,6 +84,13 @@ public sealed class ShortcutStore
                     PRAGMA user_version = 2;
                     """);
             }
+            if (version < 3)
+            {
+                Execute(connection, transaction, """
+                    ALTER TABLE shortcuts ADD COLUMN launch_arguments TEXT NULL;
+                    PRAGMA user_version = 3;
+                    """);
+            }
         }
         transaction.Commit();
     }
@@ -114,13 +121,14 @@ public sealed class ShortcutStore
         using (var command = connection.CreateCommand())
         {
             command.Transaction = transaction;
-            command.CommandText = "SELECT id,kind,name,description,target,group_id,sort_order,preferred_mode FROM shortcuts";
+            command.CommandText = "SELECT id,kind,name,description,target,group_id,sort_order,preferred_mode,launch_arguments FROM shortcuts";
             using var reader = command.ExecuteReader();
             while (reader.Read())
                 shortcuts.Add(new(Guid.Parse(reader.GetString(0)), (ShortcutKind)reader.GetInt32(1),
                     reader.GetString(2), reader.GetString(3), reader.GetString(4),
                     reader.IsDBNull(5) ? null : Guid.Parse(reader.GetString(5)), reader.GetInt32(6),
-                    reader.IsDBNull(7) ? null : (LaunchMode)reader.GetInt32(7)));
+                    reader.IsDBNull(7) ? null : (LaunchMode)reader.GetInt32(7),
+                    reader.IsDBNull(8) ? null : reader.GetString(8)));
         }
         transaction.Commit();
         var state = new LauncherState(groups, shortcuts);
@@ -144,11 +152,12 @@ public sealed class ShortcutStore
                 ("$parent", group.ParentId?.ToString()), ("$order", group.SortOrder));
         foreach (var entry in state.Shortcuts)
             Execute(connection, transaction,
-                "INSERT INTO shortcuts (id,kind,name,description,target,group_id,sort_order,preferred_mode) VALUES ($id,$kind,$name,$description,$target,$group,$order,$mode)",
+                "INSERT INTO shortcuts (id,kind,name,description,target,group_id,sort_order,preferred_mode,launch_arguments) VALUES ($id,$kind,$name,$description,$target,$group,$order,$mode,$arguments)",
                 ("$id", entry.Id.ToString()), ("$kind", (int)entry.Kind), ("$name", entry.Name),
                 ("$description", entry.Description), ("$target", entry.Target), ("$group", entry.GroupId?.ToString()),
                 ("$order", entry.SortOrder),
-                ("$mode", entry.PreferredMode is LaunchMode mode ? (int?)mode : null));
+                ("$mode", entry.PreferredMode is LaunchMode mode ? (int?)mode : null),
+                ("$arguments", entry.LaunchArguments));
         transaction.Commit();
     }
 

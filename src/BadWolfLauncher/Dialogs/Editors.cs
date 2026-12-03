@@ -74,9 +74,10 @@ internal abstract class EditorWindow : Window
 
 internal sealed class EntryEditor : EditorWindow
 {
-    private readonly TextBox _name = new();
+    private readonly TextBox _name = new() { Name = "NameBox" };
     private readonly TextBox _description = new();
-    private readonly TextBox _target = new();
+    private readonly TextBox _target = new() { Name = "TargetBox" };
+    private readonly TextBox _arguments = new() { Name = "ArgumentsBox" };
     private readonly ComboBox _group = new() { DisplayMemberPath = "Name" };
     public Shortcut? Result { get; private set; }
 
@@ -87,12 +88,12 @@ internal sealed class EntryEditor : EditorWindow
         _name.Text = copy && existing is not null ? existing.Name + " (copy)" : existing?.Name ?? "";
         _description.Text = existing?.Description ?? "";
         _target.Text = existing?.Target ?? "";
+        _arguments.Text = existing?.LaunchArguments ?? "";
+        var isNew = existing is null && !copy;
         var choices = GroupChoice.Build(groups);
         _group.ItemsSource = choices;
         var parent = existing is not null ? existing.GroupId : defaultGroup;
         _group.SelectedItem = choices.FirstOrDefault(x => x.Id == parent) ?? choices[0];
-        AddField("Name", _name);
-        AddField("Short description (optional)", _description);
         AddField(kind switch
         {
             ShortcutKind.Folders => "Folder path",
@@ -119,7 +120,30 @@ internal sealed class EntryEditor : EditorWindow
             AddField("Installed application shortcuts", startMenu);
         }
 
+        AddField("Name", _name);
+        AddField("Short description (optional)", _description);
+        if (kind == ShortcutKind.Applications)
+        {
+            _arguments.ToolTip = "Enter the application's command-line arguments, including any required quotes. For example: --profile \"Work profile\". Existing .lnk shortcuts use their own arguments.";
+            AddField("Launch arguments (optional, .exe only)", _arguments);
+        }
         AddField("Group", _group);
+
+        if (isNew && kind != ShortcutKind.Websites)
+        {
+            string? lastSuggestedName = null;
+            _target.TextChanged += (_, _) =>
+            {
+                var path = _target.Text.Trim();
+                if (!Path.IsPathFullyQualified(path)) return;
+                var suggested = SuggestName(kind, path);
+                if (string.IsNullOrWhiteSpace(_name.Text) || _name.Text == lastSuggestedName)
+                {
+                    _name.Text = suggested;
+                    lastSuggestedName = suggested;
+                }
+            };
+        }
 
         var modes = LaunchModes.Available(kind);
         var modeButtons = new List<RadioButton>();
@@ -166,12 +190,20 @@ internal sealed class EntryEditor : EditorWindow
             var target = _target.Text.Trim();
             if (name.Length == 0) throw new ArgumentException("Enter a name.");
             LaunchPlanner.ValidateTarget(kind, target);
+            var arguments = kind == ShortcutKind.Applications && !string.IsNullOrWhiteSpace(_arguments.Text)
+                ? _arguments.Text : null;
+            LaunchPlanner.ValidateArguments(kind, target, arguments);
             var preferredMode = modeButtons.FirstOrDefault(x => x.IsChecked == true)?.Tag is LaunchMode chosen
                 ? chosen : (LaunchMode?)null;
             Result = new Shortcut(copy ? Guid.NewGuid() : existing?.Id ?? Guid.NewGuid(), kind, name, _description.Text.Trim(),
-                target, (_group.SelectedItem as GroupChoice)?.Id, PreferredMode: preferredMode);
+                target, (_group.SelectedItem as GroupChoice)?.Id, PreferredMode: preferredMode, LaunchArguments: arguments);
         });
-        Loaded += (_, _) => { _name.Focus(); _name.SelectAll(); };
+        Loaded += (_, _) =>
+        {
+            var input = isNew ? _target : _name;
+            input.Focus();
+            input.SelectAll();
+        };
     }
 
     private void Browse(ShortcutKind kind)
@@ -190,11 +222,17 @@ internal sealed class EntryEditor : EditorWindow
         _target.Text = selected;
         if (string.IsNullOrWhiteSpace(_name.Text))
         {
-            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(selected));
-            _name.Text = string.IsNullOrEmpty(name) ? selected : name;
+            _name.Text = SuggestName(kind, selected);
         }
     }
 
+    internal static string SuggestName(ShortcutKind kind, string path)
+    {
+        var fileName = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        var name = kind is ShortcutKind.Files or ShortcutKind.Applications
+            ? Path.GetFileNameWithoutExtension(fileName) : fileName;
+        return !string.IsNullOrEmpty(name) ? name : !string.IsNullOrEmpty(fileName) ? fileName : path;
+    }
 }
 
 internal sealed class StartMenuPicker : EditorWindow

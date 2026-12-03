@@ -27,19 +27,12 @@ public sealed class ShortcutIconConverter : IValueConverter
     public object? Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
         if (value is not Shortcut entry) return null;
-        var path = entry.Kind switch
-        {
-            ShortcutKind.Folders => "Folder",
-            ShortcutKind.Websites => "website.url",
-            ShortcutKind.Applications when !LaunchPlanner.IsShellShortcut(entry.Target) &&
-                !entry.Target.StartsWith(@"\\", StringComparison.Ordinal) => entry.Target,
-            _ => "file" + Path.GetExtension(entry.Target)
-        };
-        var actual = entry.Kind == ShortcutKind.Applications && path == entry.Target;
+        var (path, actual) = GetIconLookup(entry);
         var key = entry.Kind + ":" + path;
         if (_cache.TryGetValue(key, out var image)) return image;
         var result = ReadIcon(path, entry.Kind == ShortcutKind.Folders, actual)
-            ?? ReadIcon("file.exe", false, false);
+            ?? ReadIcon("file.exe", false, false)
+            ?? CreateImage(System.Drawing.SystemIcons.Application.Handle);
         if (result is not null)
         {
             if (_cache.Count >= 512) _cache.Clear();
@@ -48,19 +41,36 @@ public sealed class ShortcutIconConverter : IValueConverter
         return result;
     }
 
-    private static ImageSource? ReadIcon(string path, bool folder, bool actual)
+    // Query the actual local .lnk, not a fictional file.lnk. Windows can
+    // then read its icon location or the icon of its target. This does not
+    // change the launch target or request execution of the shortcut.
+    internal static (string Path, bool Actual) GetIconLookup(Shortcut entry)
+    {
+        var path = entry.Kind switch
+        {
+            ShortcutKind.Folders => "Folder",
+            ShortcutKind.Websites => "website.url",
+            ShortcutKind.Applications when !entry.Target.StartsWith(@"\\", StringComparison.Ordinal) => entry.Target,
+            _ => "file" + System.IO.Path.GetExtension(entry.Target)
+        };
+        return (path, entry.Kind == ShortcutKind.Applications && path == entry.Target);
+    }
+
+    private static ImageSource CreateImage(IntPtr handle)
+    {
+        var image = Imaging.CreateBitmapSourceFromHIcon(handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+        image.Freeze();
+        return image;
+    }
+
+    internal static ImageSource? ReadIcon(string path, bool folder, bool actual)
     {
         const uint icon = 0x100, smallIcon = 0x1, useAttributes = 0x10;
         var flags = icon | smallIcon | (actual ? 0u : useAttributes);
         var attributes = folder ? 0x10u : 0x80u;
         _ = SHGetFileInfo(path, attributes, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(), flags);
         if (info.Icon == IntPtr.Zero) return null;
-        try
-        {
-            var image = Imaging.CreateBitmapSourceFromHIcon(info.Icon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            image.Freeze();
-            return image;
-        }
+        try { return CreateImage(info.Icon); }
         finally { _ = DestroyIcon(info.Icon); }
     }
 

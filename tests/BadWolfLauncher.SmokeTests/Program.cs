@@ -52,6 +52,7 @@ try
     CheckHierarchy(root, folder, file);
     CheckLegacyMigration(root, folder);
     CheckLaunchPreferences(root, folder, file, exe);
+    CheckApplicationArguments(root, exe, file);
 
     var settingsPath = Path.Combine(root, "settings.json");
     var settingsStore = new SettingsStore(settingsPath);
@@ -91,6 +92,64 @@ try
 }
 finally { Directory.Delete(root, true); }
 
+static void CheckApplicationArguments(string root, string exe, string file)
+{
+    const string arguments = "--profile \"Work profile\" --mode test";
+    var app = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Example", "", exe, null);
+    var fileEntry = new Shortcut(Guid.NewGuid(), ShortcutKind.Files, "File", "", file, null);
+    var original = LauncherState.Empty.SaveShortcut(app).SaveShortcut(fileEntry);
+    var dbPath = Path.Combine(root, "arguments.db");
+    var store = new ShortcutStore(dbPath);
+    store.Save(original);
+    using (var connection = new SqliteConnection("Data Source=" + dbPath + ";Pooling=False"))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN launch_arguments; PRAGMA user_version=2;";
+        command.ExecuteNonQuery();
+    }
+    store = new ShortcutStore(dbPath);
+    var migrated = store.Load();
+    Check(migrated.Shortcuts.OrderBy(x => x.Id).SequenceEqual(original.Shortcuts.OrderBy(x => x.Id)),
+          "Version 2 database migration retains entries with no custom arguments");
+    var updatedApp = app with { LaunchArguments = arguments };
+    store.Save(migrated.SaveShortcut(updatedApp));
+    var saved = store.Load();
+    Check(saved.Shortcuts.Single(x => x.Id == app.Id).LaunchArguments == arguments, "Application arguments persist verbatim in SQLite");
+
+    var planner = new LaunchPlanner(new FakeResolver());
+    foreach (var elevated in new[] { false, true })
+    {
+        var plan = planner.Create(updatedApp, elevated);
+        Check(plan.FileName == exe && plan.Elevated == elevated && plan.RawArguments == arguments &&
+              plan.Arguments.Count == 0 && plan.WorkingDirectory == Path.GetDirectoryName(exe),
+              $"Application arguments retain quoting and original target (elevated={elevated})");
+    }
+    Check(planner.Create(app, false).RawArguments is null, "Old application shortcut has no custom arguments");
+    var link = updatedApp with { Target = Path.Combine(root, "Example.lnk") };
+    Throws<ArgumentException>(() => planner.Create(link, false));
+    Throws<ArgumentException>(() => planner.Create(updatedApp with { LaunchArguments = "invalid\0argument" }, false));
+    Throws<InvalidOperationException>(() => store.Save(saved.SaveShortcut(fileEntry with { LaunchArguments = arguments })));
+    Throws<InvalidOperationException>(() => store.Save(saved.SaveShortcut(link)));
+    Check(store.Load().Shortcuts.Single(x => x.Id == app.Id).LaunchArguments == arguments,
+          "Invalid arguments do not change saved shortcuts");
+
+    var archivePath = Path.Combine(root, "arguments.json");
+    ShortcutExchange.Export(archivePath, saved);
+    var imported = ShortcutExchange.Import(archivePath);
+    Check(imported.Shortcuts.Single(x => x.Id == app.Id).LaunchArguments == arguments,
+          "JSON archive preserves quoted application arguments");
+    Check(saved.Merge(imported).Shortcuts.Count(x => x.LaunchArguments == arguments) == 2,
+          "Merge preserves original and copied application arguments");
+    var legacy = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(archivePath))!;
+    legacy["Version"] = 1;
+    foreach (var item in legacy["Data"]!["Shortcuts"]!.AsArray())
+        item!.AsObject().Remove("LaunchArguments");
+    File.WriteAllText(archivePath, legacy.ToJsonString());
+    Check(ShortcutExchange.Import(archivePath).Shortcuts.All(x => x.LaunchArguments is null),
+          "Version 1 archive imports with empty application arguments");
+}
+
 static void CheckLaunchPreferences(string root, string folder, string file, string exe)
 {
     var kind = ShortcutKind.Folders;
@@ -111,7 +170,7 @@ static void CheckLaunchPreferences(string root, string folder, string file, stri
     {
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN preferred_mode; PRAGMA user_version=1;";
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN launch_arguments; ALTER TABLE shortcuts DROP COLUMN preferred_mode; PRAGMA user_version=1;";
         command.ExecuteNonQuery();
     }
     store = new ShortcutStore(dbPath);
@@ -256,7 +315,7 @@ static void CheckHierarchy(string root, string folder, string file)
     db.Save(merged);
     Check(db.Load().Groups.Count == merged.Groups.Count, "Merged library persists");
     var invalid = Path.Combine(root, "invalid.json");
-    File.WriteAllText(invalid, "{\"Version\":2,\"Data\":{\"Groups\":[],\"Shortcuts\":[]}}");
+    File.WriteAllText(invalid, "{\"Version\":3,\"Data\":{\"Groups\":[],\"Shortcuts\":[]}}");
     Throws<InvalidDataException>(() => ShortcutExchange.Import(invalid));
     File.WriteAllText(invalid, "{\"Version\":1,\"Data\":{\"Groups\":null,\"Shortcuts\":[]}}");
     Throws<InvalidOperationException>(() => ShortcutExchange.Import(invalid));

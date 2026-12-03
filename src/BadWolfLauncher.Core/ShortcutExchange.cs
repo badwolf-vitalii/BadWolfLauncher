@@ -6,7 +6,7 @@ namespace BadWolfLauncher.Core;
 
 public static class ShortcutExchange
 {
-    public const int FormatVersion = 1;
+    public const int FormatVersion = 2;
     public const long MaxFileBytes = 32 * 1024 * 1024;
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
@@ -40,7 +40,7 @@ public static class ShortcutExchange
         if (stream.Length > MaxFileBytes)
             throw new InvalidDataException("The archive exceeds the supported file size (32 MiB).");
         var archive = JsonSerializer.Deserialize<Archive>(stream, Options);
-        if (archive is null || archive.Version != FormatVersion || archive.Data is null)
+        if (archive is null || (archive.Version != 1 && archive.Version != FormatVersion) || archive.Data is null)
             throw new InvalidDataException("This is not a supported BadWolfLauncher archive.");
         archive.Data.Validate();
         foreach (var entry in archive.Data.Shortcuts)

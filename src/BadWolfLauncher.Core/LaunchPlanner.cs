@@ -40,11 +40,23 @@ public sealed class LaunchPlanner(IProgramResolver programs)
     public static bool IsShellShortcut(string path) =>
         string.Equals(Path.GetExtension(path), ".lnk", StringComparison.OrdinalIgnoreCase);
 
+    internal static bool AreArgumentsValid(ShortcutKind kind, string target, string? arguments) =>
+        string.IsNullOrEmpty(arguments) ||
+        (kind == ShortcutKind.Applications && IsExecutable(target) &&
+         arguments.Length <= 32767 && arguments.IndexOfAny(new[] { '\0', '\r', '\n' }) < 0);
+
+    public static void ValidateArguments(ShortcutKind kind, string target, string? arguments)
+    {
+        if (!AreArgumentsValid(kind, target, arguments))
+            throw new ArgumentException("Custom launch arguments require an executable (.exe) and a single valid command line. Windows shortcuts (.lnk) retain their own arguments.");
+    }
+
     public LaunchPlan Create(Shortcut entry, bool elevated) => Create(entry, entry.EffectiveMode, elevated);
 
     public LaunchPlan Create(Shortcut entry, LaunchMode mode, bool elevated)
     {
         ValidateTarget(entry.Kind, entry.Target);
+        ValidateArguments(entry.Kind, entry.Target, entry.LaunchArguments);
         if (entry.Kind == ShortcutKind.Websites)
         {
             if (elevated) throw new InvalidOperationException("Websites cannot be launched as administrator.");
@@ -64,7 +76,8 @@ public sealed class LaunchPlanner(IProgramResolver programs)
             // Let Windows resolve an explicitly selected shortcut's target,
             // arguments and working directory. Never retry a policy-denied
             // launch through a different target or mechanism.
-            return new(path, Array.Empty<string>(), IsShellShortcut(path) ? null : directory, elevated);
+            return new(path, Array.Empty<string>(), IsShellShortcut(path) ? null : directory, elevated,
+                RawArguments: string.IsNullOrEmpty(entry.LaunchArguments) ? null : entry.LaunchArguments);
         }
 
         return mode switch

@@ -28,7 +28,7 @@ The main window contains four tabs. Each tab is accessible by clicking its heade
 | `Ctrl+3` | Websites | Open saved website URLs. |
 | `Ctrl+4` | Applications | Launch installed or portable applications. |
 
-Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Unmodified number keys remain available for normal typing. Press F2 to edit the selected shortcut (name, description, target, and group) or group (name and parent). F2 does nothing when no item is selected.
+Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Unmodified number keys remain available for normal typing. Press F2 to edit the selected shortcut (name, description, target, and group) or group (name and parent). F2 does nothing when no item is selected. Press F3 to focus the name filter and select its current text without clearing it.
 
 ### Common features
 
@@ -63,6 +63,9 @@ Each shortcut contains:
 | Target | Folder path, file path, website URL, executable (.exe), or Windows shortcut (.lnk), depending on the tab. | Yes |
 | Group | The group containing the shortcut, if assigned. | No |
 | Open with | Saved application preference for folder and file shortcuts. | No (Explorer / Default) |
+| Launch arguments | Optional Windows command-line arguments for .exe application shortcuts. | No |
+
+The Add/Edit/Copy editor places the target first. In a new file or application editor, typing, pasting or browsing a path suggests the filename without its final extension. Changing the path refreshes an automatic name but preserves a manually chosen name. Folder names retain dots.
 
 Removing a saved shortcut must never delete the original folder, file, or application. Removing a group promotes its immediate children to its parent (or root) at the removed group's position after confirmation. Nested subtrees and shortcuts are retained.
 
@@ -73,11 +76,11 @@ Removing a saved shortcut must never delete the original folder, file, or applic
 - Drop an item on the **Root** area to move it outside all groups in the current tab.
 - The drop indicator shows the insertion edge or destination group. A group cannot be moved into itself or any descendant, and items cannot be moved across tabs.
 - Reordering and drag-and-drop are disabled while a name filter is active. Filtering reveals matching shortcuts and their ancestor groups without changing saved expansion states.
-- The original flat SQLite schema is migrated transactionally on startup. Existing shortcuts, IDs, descriptions, and groups are preserved. The initial display order is migrated from alphabetical order; subsequent ordering is manual. Schema version 2 adds nullable per-shortcut opening preferences to either existing schema version, without changing hierarchy or order. Old JSON archives without this field use the original defaults.
+- The original flat SQLite schema is migrated transactionally on startup. Existing shortcuts, IDs, descriptions, and groups are preserved. The initial display order is migrated from alphabetical order; subsequent ordering is manual. Schema version 2 adds nullable per-shortcut opening preferences to either existing schema version, without changing hierarchy or order. Schema version 3 adds nullable application launch arguments. Old databases and JSON archives without these fields retain their original launch behavior.
 
 ### Import and export
 
-Use **Export** to save all four tabs' groups and shortcuts as a versioned JSON archive. It includes names, descriptions, targets, preferred opening applications, nesting, ordering, and expansion state; it does not contain application settings or the target files themselves.
+Use **Export** to save all four tabs' groups and shortcuts as a versioned JSON archive. The current archive format is version 2; importing version 1 is supported. It includes names, descriptions, targets, preferred opening applications, application launch arguments, nesting, ordering, and expansion state; it does not contain application settings or the target files themselves.
 
 Use **Import** to load an archive. Choose **Merge** to retain your current library and add imported copies (new IDs), or **Replace** to replace the entire library after an additional confirmation. Imported targets are not launched. Archives are validated before database changes; before either import mode, the current library is automatically backed up in `%LOCALAPPDATA%\BadWolfLauncher\Backups`. Import changes are committed atomically. The archive size limit is 32 MiB.
 
@@ -129,7 +132,7 @@ The Applications tab provides quick access to executable programs.
 | Double left click | Launch the application normally. |
 | Double right click | Request an administrator-mode launch using Windows UAC. |
 
-Application shortcuts support installed and portable programs, as well as existing Windows shortcut (.lnk) files. Use **Choose from Start menu** in the application editor to browse and filter classic shortcuts from the current user's and all-users Start menu Programs folders. This read-only picker stores the selected original shortcut path and suggests its name; it does not launch anything, resolve the executable, change Windows policies, or introduce a different launch mechanism. Packaged applications without .lnk shortcuts are not included. A .lnk target is passed intact to the Windows Shell so Windows handles its target, arguments, working directory, and supported verbs. Only select trusted shortcuts. Policy restrictions still apply; elevation is requested with the standard runas verb and is not guaranteed for every shortcut.
+Application shortcuts support installed and portable programs, as well as existing Windows shortcut (.lnk) files. Use **Choose from Start menu** in the application editor to browse and filter classic shortcuts from the current user's and all-users Start menu Programs folders. This read-only picker stores the selected original shortcut path and suggests its name; it does not launch anything, resolve the executable, change Windows policies, or introduce a different launch mechanism. Packaged applications without .lnk shortcuts are not included. The application row queries the actual local .lnk for its icon, with a generic fallback if no icon is available. A .lnk target is passed intact to the Windows Shell so Windows handles its target, arguments, working directory, and supported verbs. For .exe targets, enter optional **Launch arguments** (for example, `--profile "Work profile" --mode test`). The command-line string is preserved in SQLite, copies and JSON archives and passed to the existing normal/elevated shell launch. Extra arguments are not supported for .lnk targets, which keep their original arguments. Do not store passwords or secrets in launch arguments; they are not encrypted. Only select trusted shortcuts. Policy restrictions still apply; elevation is requested with the standard runas verb and is not guaranteed for every shortcut.
 
 ## Settings and persistence
 
@@ -197,14 +200,15 @@ The current interface uses a light WPF palette with explicit foreground/backgrou
 - [ ] Startup registration and hidden launch after signing in. Disable startup in Settings, restart the launcher and verify that it remains disabled; re-enable startup and confirm the registry registration is restored.
 - [ ] Tray show/hide/exit, single-instance protection and configurable global hotkeys (including conflicts).
 - [ ] Full-screen display on monitors with different DPI settings; ESC hides the window.
-- [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. Name filters, shortcut CRUD, descriptions and groups survive restart.
+- [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. F3 focuses and selects the name filter. Name filters, shortcut CRUD, descriptions and groups survive restart.
 - [ ] Single clicks select; double clicks launch once; clicking two different rows does not launch.
 - [ ] Create nested groups, reorder with Up/Down and drag-and-drop, move groups and shortcuts between groups and root, reject cyclic moves, preserve the order after restart.
 - [ ] Copy a shortcut, edit its copy, save or cancel without modifying the original.
 - [ ] Export all tabs and import using both Merge and Replace; confirm backup and preservation of hierarchy.
 - [ ] Text fields and open drop-down lists remain readable, including selected text, highlighted items, and disabled controls; selected shortcut names and descriptions remain visible. In particular, select part of a name with the mouse or Shift+arrow and verify all selected characters are still readable.
 - [ ] Normal and elevated launches for each supported program, including missing targets, invalid associations, Windows shortcut (.lnk) targets, policy-denied launches, and cancelled UAC.
-- [ ] Browse Start menu shortcuts for current user and all users; filter by name, select a trusted shortcut for a permitted application, save and verify that the original .lnk path is retained.
+- [ ] Browse Start menu shortcuts for current user and all users; filter by name, select a trusted shortcut for a permitted application, save and verify that the original .lnk path and its icon are retained.
+- [ ] Verify target-first editors, automatic names without file extensions, manual name preservation, and quoted .exe launch arguments in normal/elevated launches, after editing, copying, restarting and importing an archive.
 - [ ] Save different Open with preferences for files and folders; verify the selected toolbar radio, temporary override, copy, persistence after restart, and import/export.
 - [ ] Add file shortcuts using Browse and pasted paths with different Windows default associations; verify automatic radio selection, manual override before saving, fallback to Default, and preservation of existing and copied preferences.
 

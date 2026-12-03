@@ -25,7 +25,7 @@ public static class LaunchModes
 }
 
 public sealed record Shortcut(Guid Id, ShortcutKind Kind, string Name, string Description, string Target, Guid? GroupId,
-    int SortOrder = 0, LaunchMode? PreferredMode = null)
+    int SortOrder = 0, LaunchMode? PreferredMode = null, string? LaunchArguments = null)
 {
     [JsonIgnore]
     public LaunchMode EffectiveMode => PreferredMode ?? LaunchModes.DefaultFor(Kind);
@@ -213,7 +213,8 @@ public sealed record LauncherState(IReadOnlyList<ShortcutGroup> Groups, IReadOnl
             Shortcuts.Any(x => x is null || x.Id == Guid.Empty || !Enum.IsDefined(x.Kind) ||
                 string.IsNullOrWhiteSpace(x.Name) || string.IsNullOrWhiteSpace(x.Target) ||
                 x.Description is null || x.SortOrder < 0 ||
-                (x.PreferredMode is LaunchMode mode && !LaunchModes.IsAllowed(x.Kind, mode))) ||
+                (x.PreferredMode is LaunchMode mode && !LaunchModes.IsAllowed(x.Kind, mode)) ||
+                !LaunchPlanner.AreArgumentsValid(x.Kind, x.Target, x.LaunchArguments)) ||
             Groups.Select(x => x.Id).Concat(Shortcuts.Select(x => x.Id)).Distinct().Count() != Groups.Count + Shortcuts.Count)
             throw new InvalidOperationException("The saved groups or shortcuts are invalid.");
 
