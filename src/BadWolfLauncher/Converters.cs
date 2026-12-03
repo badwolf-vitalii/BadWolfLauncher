@@ -65,6 +65,12 @@ public sealed class ShortcutIconConverter : IValueConverter
 
     internal static ImageSource? ReadIcon(string path, bool folder, bool actual)
     {
+        // SHGFI_ICON may include the shortcut arrow even without LINKOVERLAY.
+        // For real application links, copy the base image from the system
+        // image list without requesting any overlay.
+        if (actual && LaunchPlanner.IsShellShortcut(path))
+            return ReadBaseIcon(path);
+
         const uint icon = 0x100, smallIcon = 0x1, useAttributes = 0x10;
         var flags = icon | smallIcon | (actual ? 0u : useAttributes);
         var attributes = folder ? 0x10u : 0x80u;
@@ -72,6 +78,21 @@ public sealed class ShortcutIconConverter : IValueConverter
         if (info.Icon == IntPtr.Zero) return null;
         try { return CreateImage(info.Icon); }
         finally { _ = DestroyIcon(info.Icon); }
+    }
+
+    internal static ImageSource? ReadBaseIcon(string path)
+    {
+        const uint sysIconIndex = 0x4000, smallIcon = 0x1, transparent = 0x1;
+        var imageList = SHGetFileInfo(path, 0, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(),
+            sysIconIndex | smallIcon);
+        if (imageList == IntPtr.Zero || info.IconIndex < 0) return null;
+
+        // The Shell owns its system image list; do not modify or destroy it.
+        // ImageList_GetIcon returns a separate HICON owned by this caller.
+        var handle = ImageList_GetIcon(imageList, info.IconIndex, transparent);
+        if (handle == IntPtr.Zero) return null;
+        try { return CreateImage(handle); }
+        finally { _ = DestroyIcon(handle); }
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
@@ -88,6 +109,9 @@ public sealed class ShortcutIconConverter : IValueConverter
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHGetFileInfoW")]
     private static extern IntPtr SHGetFileInfo(string path, uint attributes, out ShellFileInfo info, uint size, uint flags);
+
+    [DllImport("comctl32.dll")]
+    private static extern IntPtr ImageList_GetIcon(IntPtr imageList, int index, uint flags);
 
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr icon);

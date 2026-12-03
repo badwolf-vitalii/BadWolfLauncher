@@ -261,6 +261,9 @@ internal static class Program
 
             // Create a trusted temporary shortcut for icon extraction only. Do not execute it.
             var realLink = Path.Combine(root, "Icon test.lnk");
+            var customIcon = Path.Combine(root, "Custom application icon.ico");
+            using (var stream = File.Create(customIcon))
+                System.Drawing.SystemIcons.Information.Save(stream);
             var shellType = Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!;
             object shell = Activator.CreateInstance(shellType)!;
             object? linkObject = null;
@@ -268,7 +271,7 @@ internal static class Program
             {
                 linkObject = ((dynamic)shell).CreateShortcut(realLink);
                 ((dynamic)linkObject).TargetPath = exe;
-                ((dynamic)linkObject).IconLocation = Path.Combine(Environment.SystemDirectory, "shell32.dll") + ",3";
+                ((dynamic)linkObject).IconLocation = customIcon + ",0";
                 ((dynamic)linkObject).Save();
             }
             finally
@@ -283,14 +286,35 @@ internal static class Program
             Check(ShortcutIconConverter.ReadIcon(realLink, false, true) is ImageSource,
                   "Windows Shell extracts an icon from the real .lnk");
             var converter = new ShortcutIconConverter();
-            Check(converter.Convert(iconEntry, typeof(ImageSource), null!, CultureInfo.InvariantCulture) is ImageSource,
+            var displayedIcon = converter.Convert(iconEntry, typeof(ImageSource), null!, CultureInfo.InvariantCulture)
+                as System.Windows.Media.Imaging.BitmapSource;
+            var expectedIcon = ShortcutIconConverter.ReadBaseIcon(customIcon) as System.Windows.Media.Imaging.BitmapSource;
+            Check(displayedIcon is not null && expectedIcon is not null,
                   "Application shortcut converter displays a real icon");
+            Check(SameIconPixels(displayedIcon!, expectedIcon!),
+                  "Shortcut displays its custom base icon without the arrow overlay");
+            Check(File.Exists(realLink), "Icon extraction retains the original Windows shortcut");
             Check(converter.Convert(iconEntry with { Target = Path.Combine(root, "Missing shortcut.lnk") },
                   typeof(ImageSource), null!, CultureInfo.InvariantCulture) is ImageSource,
                   "Missing shortcut has a fallback icon");
             Console.WriteLine("All BadWolfLauncher WPF smoke tests passed.");
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    private static bool SameIconPixels(System.Windows.Media.Imaging.BitmapSource a,
+        System.Windows.Media.Imaging.BitmapSource b)
+    {
+        if (a.PixelWidth != b.PixelWidth || a.PixelHeight != b.PixelHeight) return false;
+        static byte[] Pixels(System.Windows.Media.Imaging.BitmapSource source)
+        {
+            var bitmap = new System.Windows.Media.Imaging.FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
+            var stride = bitmap.PixelWidth * 4;
+            var bytes = new byte[stride * bitmap.PixelHeight];
+            bitmap.CopyPixels(bytes, stride, 0);
+            return bytes;
+        }
+        return Pixels(a).SequenceEqual(Pixels(b));
     }
 
     private static void PumpBindings() =>
