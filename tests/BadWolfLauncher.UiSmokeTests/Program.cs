@@ -457,9 +457,12 @@ internal static class Program
             {
                 ThemeManager.Apply(theme);
                 PumpBindings();
+                host.UpdateLayout();
                 var bg = ColorOf(text.Background);
                 var fg = ColorOf(text.Foreground);
-                Check((theme == LauncherTheme.Dark) == (bg != lightBackground), "Existing controls update when switching " + theme);
+                var expected = theme == LauncherTheme.Dark ? Color.FromRgb(28, 39, 57) : Colors.White;
+                Console.WriteLine($"Theme {theme}: control={bg}, application={ColorOf((Brush)app.FindResource("InputSurface"))}, window={ColorOf((Brush)host.FindResource("InputSurface"))}, light={lightBackground}");
+                Check(bg == expected && (theme == LauncherTheme.Dark) == (bg != lightBackground), "Existing controls update when switching " + theme);
                 Check(Contrast(fg, bg) >= 4.5 && Contrast(ColorOf(text.CaretBrush), bg) >= 4.5, theme + " input and caret contrast");
                 Check(Contrast(fg, Blend(bg, ColorOf(text.SelectionBrush), text.SelectionOpacity)) >= 4.5 &&
                       Contrast(Blend(fg, ColorOf(text.SelectionBrush), text.SelectionOpacity),
