@@ -4,13 +4,15 @@ BadWolfLauncher is a customizable Windows desktop launcher that provides quick a
 
 It is designed to run in the background in the Windows system tray and to be accessible at any time using a configurable global keyboard shortcut.
 
-> **Project status:** Planning and requirements definition. The features described below are planned for the initial implementation and are not yet available.
+> **Project status:** Initial implementation (v0.1.0). Windows runtime validation is required before the first release.
 
 ## General behavior
 
 - Automatically enable startup with Windows and launch directly into the system tray without showing the main window.
 - Open the main window in full-screen mode using the system tray icon or a configurable global keyboard shortcut.
 - Press `Esc` in the main window to hide it and return to the system tray without terminating the application.
+- Hide the main window after Windows accepts a launch request; keep it visible when a launch fails or an elevation request is cancelled.
+- Open full-screen on the monitor containing the mouse pointer. Only one launcher instance runs per Windows session.
 - Provide an explicit Exit command in the tray menu to terminate the application.
 - Provide a settings interface for changing the global shortcut and configuring paths to supported external programs when needed.
 - Keep the launcher running with normal user privileges. Request elevation only for individual launch operations that require it.
@@ -59,7 +61,7 @@ Each shortcut contains:
 | Target | Folder path, file path, website URL, or executable path, depending on the tab. | Yes |
 | Group | The group containing the shortcut, if assigned. | No |
 
-Removing a saved shortcut must never delete the original folder, file, or application. Removing a group must not silently delete its saved shortcuts.
+Removing a saved shortcut must never delete the original folder, file, or application. Removing a group moves its saved shortcuts to Ungrouped after confirmation.
 
 ## 1. Folders
 
@@ -128,7 +130,7 @@ Application shortcuts support installed and portable programs. Each shortcut ref
 - External programs are optional dependencies and must be installed separately to use their corresponding launch modes.
 - Failure to open a target must not terminate the launcher or silently change the selected launch mode.
 
-## Planned technology stack
+## Technology stack
 
 | Component | Technology |
 | --- | --- |
@@ -143,18 +145,48 @@ Application shortcuts support installed and portable programs. Each shortcut ref
 | Windows startup | Current-user registry Run entry |
 | Administrator-mode launching | Windows Shell / UAC |
 
-The technology stack is proposed for the initial implementation and may be refined during development.
+## Getting started
+
+Requirements: Windows 10/11 and the .NET 10 SDK (with Windows desktop development support for Visual Studio).
+
+Open `BadWolfLauncher.slnx` in Visual Studio and set `BadWolfLauncher` as the startup project, or use:
+
+```powershell
+dotnet build BadWolfLauncher.slnx -c Release
+dotnet run --project src/BadWolfLauncher -c Release
+```
+
+The first run registers the executable for current-user Windows startup. Open the tray icon or press **Ctrl+Alt+Space** to show the launcher. Change the hotkey and external application paths in Settings. Exit using the tray menu.
+
+Data is stored locally in `%LOCALAPPDATA%\\BadWolfLauncher\\shortcuts.db` and `settings.json`. Back up both files while the launcher is closed. To remove startup registration permanently, exit the launcher and remove the `BadWolfLauncher` value from `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run` before uninstalling or deleting the executable.
+
+Run the automated core smoke tests with:
+
+```powershell
+dotnet run --project tests/BadWolfLauncher.SmokeTests -c Release
+```
+
+The smoke tests cover persistence, filtering, group removal, target validation, launch plans and elevation exceptions. Actual application launching, UAC, global hotkey registration, tray interactions and multi-monitor behavior require manual Windows testing. External applications that reuse an existing process (especially Firefox with an active profile) may not open a new elevated window; packaged or broker-only file associations are rejected rather than silently falling back to normal mode.
+
+## Windows acceptance checklist
+
+- [ ] Startup registration and hidden launch after signing in.
+- [ ] Tray show/hide/exit, single-instance protection and configurable global hotkeys (including conflicts).
+- [ ] Full-screen display on monitors with different DPI settings; ESC hides the window.
+- [ ] Tabs 1–4, name filters, shortcut CRUD, descriptions and groups survive restart.
+- [ ] Single clicks select; double clicks launch once; clicking two different rows does not launch.
+- [ ] Normal and elevated launches for each supported program, including missing targets, invalid associations and cancelled UAC.
 
 ## Development roadmap
 
 - [x] Create the GitHub repository.
 - [x] Document the initial functional requirements.
-- [ ] Create the solution and WPF application.
-- [ ] Implement system tray integration, automatic startup, and global keyboard shortcut handling.
-- [ ] Implement the full-screen interface and four-tab keyboard navigation.
-- [ ] Implement shortcut management, optional descriptions, and filtering.
-- [ ] Implement expandable and collapsible groups.
-- [ ] Implement folder, file, website, and application launching.
-- [ ] Implement administrator-mode launching and external application configuration.
-- [ ] Implement persistent storage and settings.
+- [x] Create the solution and WPF application.
+- [x] Implement system tray integration, automatic startup, and global keyboard shortcut handling.
+- [x] Implement the full-screen interface and four-tab keyboard navigation.
+- [x] Implement shortcut management, optional descriptions, and filtering.
+- [x] Implement expandable and collapsible groups.
+- [x] Implement folder, file, website, and application launching.
+- [x] Implement administrator-mode launching and external application configuration.
+- [x] Implement persistent storage and settings.
 - [ ] Test the application on Windows and prepare the initial release.

@@ -1,0 +1,183 @@
+<Window x:Class="BadWolfLauncher.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:core="clr-namespace:BadWolfLauncher.Core;assembly=BadWolfLauncher.Core"
+        xmlns:local="clr-namespace:BadWolfLauncher"
+        Title="BadWolfLauncher" WindowStyle="None" ResizeMode="NoResize"
+        ShowInTaskbar="False" WindowStartupLocation="Manual" Width="1100" Height="700"
+        Style="{StaticResource {x:Type Window}}" PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <local:ModeConverter x:Key="ModeConverter"/>
+        <local:ShortcutIconConverter x:Key="ShortcutIconConverter"/>
+        <Style x:Key="EntryContainer" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Margin" Value="0,2"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <EventSetter Event="PreviewMouseLeftButtonDown" Handler="Entry_MouseDown"/>
+            <EventSetter Event="PreviewMouseRightButtonDown" Handler="Entry_MouseDown"/>
+        </Style>
+    </Window.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Border Grid.Row="0" Background="#182B49" Padding="30,20">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Settings" Click="Settings_Click"/>
+                    <Button Content="Hide (Esc)" Click="Hide_Click" Margin="0"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="BadWolfLauncher" FontSize="26" FontWeight="SemiBold" Foreground="White"/>
+                    <TextBlock Text="Your shortcuts, one keyboard shortcut away" Foreground="#C1D1EA" Margin="0,4,0,0"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <TabControl x:Name="Tabs" Grid.Row="1" Margin="26,16,26,0" Height="46"
+                    SelectedIndex="{Binding SelectedTab, Mode=TwoWay}" Background="Transparent">
+            <TabControl.Resources>
+                <Style TargetType="TabItem">
+                    <Setter Property="Padding" Value="20,9"/>
+                    <Setter Property="FontSize" Value="15"/>
+                    <Setter Property="MinWidth" Value="115"/>
+                </Style>
+            </TabControl.Resources>
+            <TabItem Header="1   Folders"/>
+            <TabItem Header="2   Files"/>
+            <TabItem Header="3   Websites"/>
+            <TabItem Header="4   Applications"/>
+        </TabControl>
+        <Border Grid.Row="2" Margin="26,12,26,16" Background="White" BorderBrush="#D9E1EC"
+                BorderThickness="1" CornerRadius="7" Padding="16">
+            <StackPanel>
+                <WrapPanel VerticalAlignment="Center">
+                    <TextBlock Text="Filter by name" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{StaticResource Muted}"/>
+                    <TextBox x:Name="FilterBox" Width="260" Margin="0,0,16,0"
+                             Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"/>
+                    <Button Content="Clear" Click="ClearFilter_Click"/>
+                    <Button Content="+ Shortcut" Click="Add_Click"/>
+                    <Button Content="Edit" Click="Edit_Click" IsEnabled="{Binding HasSelection}"/>
+                    <Button Content="Delete" Click="Delete_Click" IsEnabled="{Binding HasSelection}"/>
+                    <Button Content="+ Group" Click="AddGroup_Click"/>
+                </WrapPanel>
+                <WrapPanel Margin="0,13,0,0">
+                    <WrapPanel.Style>
+                        <Style TargetType="WrapPanel">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ShortcutKind.Folders}">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </WrapPanel.Style>
+                    <TextBlock Text="Open with:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                    <RadioButton Content="Explorer" GroupName="Folders"
+                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Explorer}"/>
+                    <RadioButton Content="Total Commander" GroupName="Folders"
+                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=TotalCommander}"/>
+                    <RadioButton Content="CMD" GroupName="Folders"
+                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Cmd}"/>
+                    <RadioButton Content="PowerShell" GroupName="Folders"
+                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=PowerShell}"/>
+                </WrapPanel>
+                <WrapPanel Margin="0,13,0,0">
+                    <WrapPanel.Style>
+                        <Style TargetType="WrapPanel">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ShortcutKind.Files}">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </WrapPanel.Style>
+                    <TextBlock Text="Open with:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                    <RadioButton Content="Default" GroupName="Files"
+                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Default}"/>
+                    <RadioButton Content="Notepad++" GroupName="Files"
+                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=NotepadPlusPlus}"/>
+                    <RadioButton Content="Firefox" GroupName="Files"
+                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Firefox}"/>
+                    <RadioButton Content="Visual Studio" GroupName="Files"
+                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=VisualStudio}"/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+        <Grid Grid.Row="3" Margin="26,0,26,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding VisibleGroups}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="White" BorderBrush="#D9E1EC" BorderThickness="1" CornerRadius="7" Margin="0,0,0,12">
+                                <Expander IsExpanded="{Binding IsExpanded, Mode=TwoWay}" Padding="8">
+                                    <Expander.Header>
+                                        <StackPanel Orientation="Horizontal" Margin="4,4">
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding CountText}" Foreground="{StaticResource Muted}"
+                                                       Margin="12,0,14,0" VerticalAlignment="Center"/>
+                                            <StackPanel Orientation="Horizontal" Visibility="{Binding CanEdit, Converter={StaticResource BoolVisibility}}">
+                                                <Button Content="Rename" Click="RenameGroup_Click" Padding="9,3" MinHeight="27"/>
+                                                <Button Content="Remove group" Click="DeleteGroup_Click" Padding="9,3" MinHeight="27"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Expander.Header>
+                                    <ListBox ItemsSource="{Binding Entries}" BorderThickness="0" Background="Transparent"
+                                             ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                             ItemContainerStyle="{StaticResource EntryContainer}" SelectionChanged="Entries_SelectionChanged">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="10,8" ToolTip="{Binding Target}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="48"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Width="38" Height="38" CornerRadius="6" Background="#EDF2F9">
+                                                        <Image Source="{Binding Converter={StaticResource ShortcutIconConverter}}"
+                                                               Width="24" Height="24" Stretch="Uniform"/>
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Description}" Foreground="{StaticResource Muted}"
+                                                                   FontSize="13" TextWrapping="Wrap">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding Description}" Value="">
+                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </Expander>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"
+                        Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}">
+                <TextBlock Text="No shortcuts to display" FontSize="21" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                <TextBlock Text="Add a shortcut or change the name filter." Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+            </StackPanel>
+        </Grid>
+        <Border Grid.Row="4" Padding="28,12" Background="#E5EBF5">
+            <DockPanel>
+                <TextBlock Text="1–4: switch tabs   |   Esc: hide" DockPanel.Dock="Right" Foreground="{StaticResource Muted}"/>
+                <TextBlock Text="{Binding LaunchHint}" Foreground="{StaticResource Ink}"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

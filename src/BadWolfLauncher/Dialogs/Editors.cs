@@ -1,0 +1,219 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using BadWolfLauncher.Core;
+using BadWolfLauncher.Services;
+using Microsoft.Win32;
+
+namespace BadWolfLauncher.Dialogs;
+
+internal abstract class EditorWindow : Window
+{
+    protected readonly StackPanel Fields = new() { Margin = new Thickness(22) };
+
+    protected EditorWindow(string title, double width = 560)
+    {
+        Title = title;
+        Width = width;
+        SizeToContent = SizeToContent.Height;
+        MaxHeight = SystemParameters.WorkArea.Height;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ResizeMode = ResizeMode.NoResize;
+        ShowInTaskbar = false;
+        SetResourceReference(StyleProperty, typeof(Window));
+        Content = new ScrollViewer { Content = Fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    }
+
+    protected void AddField(string label, FrameworkElement input)
+    {
+        Fields.Children.Add(new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
+        input.Margin = new Thickness(0, 0, 0, 15);
+        Fields.Children.Add(input);
+    }
+
+    protected void AddButtons(Action save)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var ok = new Button { Content = "Save", IsDefault = true, MinWidth = 100 };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 100 };
+        ok.Click += (_, _) =>
+        {
+            try { save(); DialogResult = true; }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Warning); }
+        };
+        panel.Children.Add(ok);
+        panel.Children.Add(cancel);
+        Fields.Children.Add(panel);
+    }
+
+    protected FrameworkElement BrowseRow(TextBox text, Action browse)
+    {
+        var panel = new DockPanel();
+        var button = new Button { Content = "Browse…", Margin = new Thickness(8, 0, 0, 0) };
+        DockPanel.SetDock(button, Dock.Right);
+        button.Click += (_, _) =>
+        {
+            try { browse(); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Warning); }
+        };
+        panel.Children.Add(button);
+        panel.Children.Add(text);
+        return panel;
+    }
+
+    protected string? BrowseFile(string filter)
+    {
+        var dialog = new OpenFileDialog { Filter = filter, CheckFileExists = true };
+        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+    }
+}
+
+internal sealed class EntryEditor : EditorWindow
+{
+    private readonly TextBox _name = new();
+    private readonly TextBox _description = new();
+    private readonly TextBox _target = new();
+    private readonly ComboBox _group = new() { DisplayMemberPath = "Name" };
+    public Shortcut? Result { get; private set; }
+
+    public EntryEditor(ShortcutKind kind, Shortcut? existing, IReadOnlyList<ShortcutGroup> groups)
+        : base(existing is null ? "Add shortcut" : "Edit shortcut", 620)
+    {
+        _name.Text = existing?.Name ?? "";
+        _description.Text = existing?.Description ?? "";
+        _target.Text = existing?.Target ?? "";
+        var choices = new[] { new GroupChoice(null, "Ungrouped") }
+            .Concat(groups.Select(x => new GroupChoice(x.Id, x.Name))).ToArray();
+        _group.ItemsSource = choices;
+        _group.SelectedItem = choices.FirstOrDefault(x => x.Id == existing?.GroupId) ?? choices[0];
+        AddField("Name", _name);
+        AddField("Short description (optional)", _description);
+        AddField(kind switch
+        {
+            ShortcutKind.Folders => "Folder path",
+            ShortcutKind.Files => "File path",
+            ShortcutKind.Websites => "Website URL (https://…)",
+            _ => "Application executable (.exe)"
+        }, kind == ShortcutKind.Websites ? _target : BrowseRow(_target, () => Browse(kind)));
+        AddField("Group", _group);
+        AddButtons(() =>
+        {
+            var name = _name.Text.Trim();
+            var target = _target.Text.Trim();
+            if (name.Length == 0) throw new ArgumentException("Enter a name.");
+            LaunchPlanner.ValidateTarget(kind, target);
+            Result = new Shortcut(existing?.Id ?? Guid.NewGuid(), kind, name, _description.Text.Trim(),
+                target, (_group.SelectedItem as GroupChoice)?.Id);
+        });
+        Loaded += (_, _) => { _name.Focus(); _name.SelectAll(); };
+    }
+
+    private void Browse(ShortcutKind kind)
+    {
+        string? selected;
+        if (kind == ShortcutKind.Folders)
+        {
+            var dialog = new OpenFolderDialog { Title = "Choose a folder" };
+            selected = dialog.ShowDialog(this) == true ? dialog.FolderName : null;
+        }
+        else selected = BrowseFile(kind == ShortcutKind.Applications ? "Applications (*.exe)|*.exe" : "All files (*.*)|*.*");
+        if (selected is null) return;
+        _target.Text = selected;
+        if (string.IsNullOrWhiteSpace(_name.Text))
+        {
+            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(selected));
+            _name.Text = string.IsNullOrEmpty(name) ? selected : name;
+        }
+    }
+
+    private sealed record GroupChoice(Guid? Id, string Name);
+}
+
+internal sealed class GroupEditor : EditorWindow
+{
+    public string? Result { get; private set; }
+
+    public GroupEditor(ShortcutGroup? existing, IReadOnlyList<ShortcutGroup> groups)
+        : base(existing is null ? "Add group" : "Rename group", 440)
+    {
+        var name = new TextBox { Text = existing?.Name ?? "" };
+        AddField("Group name", name);
+        AddButtons(() =>
+        {
+            var value = name.Text.Trim();
+            if (value.Length == 0) throw new ArgumentException("Enter a group name.");
+            if (value.Equals("Ungrouped", StringComparison.OrdinalIgnoreCase) ||
+                groups.Any(x => x.Id != existing?.Id && x.Name.Equals(value, StringComparison.OrdinalIgnoreCase)))
+                throw new ArgumentException("A group with that name already exists.");
+            Result = value;
+        });
+        Loaded += (_, _) => { name.Focus(); name.SelectAll(); };
+    }
+}
+
+internal sealed class SettingsEditor : EditorWindow
+{
+    public SettingsEditor(LauncherSettings settings, Action<LauncherSettings> save) : base("BadWolfLauncher settings", 660)
+    {
+        var ctrl = new CheckBox { Content = "Ctrl", IsChecked = settings.Hotkey.Ctrl, Margin = new Thickness(0, 0, 18, 0) };
+        var alt = new CheckBox { Content = "Alt", IsChecked = settings.Hotkey.Alt, Margin = new Thickness(0, 0, 18, 0) };
+        var shift = new CheckBox { Content = "Shift", IsChecked = settings.Hotkey.Shift, Margin = new Thickness(0, 0, 18, 0) };
+        var win = new CheckBox { Content = "Win", IsChecked = settings.Hotkey.Win };
+        var modifiers = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var item in new[] { ctrl, alt, shift, win }) modifiers.Children.Add(item);
+        AddField("Global hotkey modifiers", modifiers);
+        var keys = Enumerable.Range(0, 26).Select(x => ((char)('A' + x)).ToString())
+            .Concat(Enumerable.Range(0, 10).Select(x => "D" + x))
+            .Concat(Enumerable.Range(1, 24).Select(x => "F" + x))
+            .Concat(new[] { "Space", "Tab", "Enter", "Escape", "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Left", "Right", "Up", "Down" })
+            .Append(settings.Hotkey.Key).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var key = new ComboBox { ItemsSource = keys, SelectedItem = keys.First(x => x.Equals(settings.Hotkey.Key, StringComparison.OrdinalIgnoreCase)) };
+        AddField("Global hotkey key", key);
+
+        Fields.Children.Add(new TextBlock
+        {
+            Text = "External applications — leave blank for automatic detection.",
+            FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 15)
+        });
+        var paths = new Dictionary<LaunchMode, TextBox>();
+        foreach (var mode in new[] { LaunchMode.TotalCommander, LaunchMode.NotepadPlusPlus, LaunchMode.Firefox, LaunchMode.VisualStudio })
+        {
+            var box = new TextBox { Text = settings.ProgramPaths.GetValueOrDefault(mode, "") };
+            paths.Add(mode, box);
+            AddField(WindowsLauncher.DisplayName(mode) + " executable", BrowseRow(box, () =>
+            {
+                if (BrowseFile("Applications (*.exe)|*.exe") is string file) box.Text = file;
+            }));
+        }
+        Fields.Children.Add(new TextBlock
+        {
+            Text = "Windows startup is enabled automatically for the current user. The launcher remains in the tray after closing its main window.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 18)
+        });
+
+        AddButtons(() =>
+        {
+            var hotkey = new HotkeySettings
+            {
+                Key = key.SelectedItem as string ?? throw new ArgumentException("Choose a key."),
+                Ctrl = ctrl.IsChecked == true,
+                Alt = alt.IsChecked == true,
+                Shift = shift.IsChecked == true,
+                Win = win.IsChecked == true
+            };
+            var updated = new LauncherSettings { Hotkey = hotkey };
+            foreach (var (mode, box) in paths)
+            {
+                var value = box.Text.Trim();
+                if (value.Length == 0) continue;
+                LaunchPlanner.ValidateTarget(ShortcutKind.Applications, Environment.ExpandEnvironmentVariables(value));
+                updated.ProgramPaths.Add(mode, value);
+            }
+            save(updated);
+        });
+    }
+}
