@@ -184,6 +184,41 @@ internal static class Program
             Check(policy.Contains("1260") && policy.Contains("AppLocker/CodeIntegrity") &&
                   policy.Contains("Administrator (runas)") && policy.Contains(linkPath),
                   "Policy denial identifies target, requested elevation and error code");
+            var userPrograms = Path.Combine(root, "User programs");
+            var commonPrograms = Path.Combine(root, "Common programs");
+            var toolsFolder = Path.Combine(userPrograms, "Tools");
+            Directory.CreateDirectory(toolsFolder);
+            Directory.CreateDirectory(commonPrograms);
+            var userShortcut = Path.Combine(toolsFolder, "Example.lnk");
+            var commonShortcut = Path.Combine(commonPrograms, "Example.lnk");
+            File.WriteAllText(userShortcut, "");
+            File.WriteAllText(commonShortcut, "");
+            File.WriteAllText(Path.Combine(toolsFolder, "Ignore.txt"), "");
+            var catalog = StartMenuCatalog.Read(new[]
+            {
+                (userPrograms, "Current user"), (commonPrograms, "All users"),
+                (userPrograms, "Duplicate root"), (Path.Combine(root, "Missing"), "Missing")
+            });
+            Check(catalog.Count == 2, "Start menu catalog discovers only distinct classic shortcuts");
+            Check(catalog.Any(x => x.FilePath == userShortcut && x.Name == "Example" &&
+                  x.DisplayName.Contains("Tools") && x.DisplayName.Contains("Current user")),
+                  "Catalog preserves nested paths and current-user scope");
+            Check(catalog.Any(x => x.FilePath == commonShortcut && x.DisplayName.Contains("All users")),
+                  "Catalog includes all-users shortcuts");
+            var picker = new StartMenuPicker(catalog);
+            var catalogFilter = LogicalDescendants(picker).OfType<TextBox>().Single();
+            var catalogChoices = LogicalDescendants(picker).OfType<ComboBox>().Single();
+            catalogFilter.Text = "Tools";
+            Check(catalogChoices.Items.Count == 1 &&
+                  catalogChoices.SelectedItem is StartMenuShortcut chosen && chosen.FilePath == userShortcut,
+                  "Start menu picker filters original shortcuts");
+            catalogFilter.Text = "No matching item";
+            Check(catalogChoices.Items.Count == 0 && picker.Result is null, "Catalog does not create or launch a shortcut while browsing");
+            picker.Close();
+            var applicationEditor = new EntryEditor(ShortcutKind.Applications, null, Array.Empty<ShortcutGroup>());
+            Check(LogicalDescendants(applicationEditor).OfType<Button>().Any(x => Equals(x.Content, "Choose from Start menu…")),
+                  "Application editor exposes the Start menu shortcut picker");
+            applicationEditor.Close();
             Console.WriteLine("All BadWolfLauncher WPF smoke tests passed.");
         }
         finally { Directory.Delete(root, true); }

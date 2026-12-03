@@ -35,10 +35,10 @@ internal abstract class EditorWindow : Window
         Fields.Children.Add(input);
     }
 
-    protected void AddButtons(Action save)
+    protected void AddButtons(Action save, string confirmLabel = "Save")
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var ok = new Button { Content = "Save", IsDefault = true, MinWidth = 100 };
+        var ok = new Button { Content = confirmLabel, IsDefault = true, MinWidth = 100 };
         var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 100 };
         ok.Click += (_, _) =>
         {
@@ -100,6 +100,25 @@ internal sealed class EntryEditor : EditorWindow
             ShortcutKind.Websites => "Website URL (https://…)",
             _ => "Application executable (.exe) or Windows shortcut (.lnk)"
         }, kind == ShortcutKind.Websites ? _target : BrowseRow(_target, () => Browse(kind)));
+        if (kind == ShortcutKind.Applications)
+        {
+            var startMenu = new Button { Content = "Choose from Start menu…", HorizontalAlignment = HorizontalAlignment.Left };
+            startMenu.Click += (_, _) =>
+            {
+                try
+                {
+                    var picker = new StartMenuPicker(StartMenuCatalog.Read()) { Owner = this };
+                    if (picker.ShowDialog() == true && picker.Result is StartMenuShortcut selected)
+                    {
+                        _target.Text = selected.FilePath;
+                        if (string.IsNullOrWhiteSpace(_name.Text)) _name.Text = selected.Name;
+                    }
+                }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Warning); }
+            };
+            AddField("Installed application shortcuts", startMenu);
+        }
+
         AddField("Group", _group);
 
         var modes = LaunchModes.Available(kind);
@@ -176,6 +195,40 @@ internal sealed class EntryEditor : EditorWindow
         }
     }
 
+}
+
+internal sealed class StartMenuPicker : EditorWindow
+{
+    public StartMenuShortcut? Result { get; private set; }
+
+    public StartMenuPicker(IReadOnlyList<StartMenuShortcut> shortcuts) : base("Choose from Start menu", 680)
+    {
+        var filter = new TextBox();
+        var choices = new ComboBox { DisplayMemberPath = nameof(StartMenuShortcut.DisplayName), MaxDropDownHeight = 360 };
+        var detail = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = SystemColors.ControlTextBrush };
+        AddField("Filter by application name or folder", filter);
+        AddField("Start menu shortcut", choices);
+        AddField("Shortcut path", detail);
+
+        void Refresh()
+        {
+            var query = filter.Text.Trim();
+            choices.ItemsSource = shortcuts.Where(x => x.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+            choices.SelectedIndex = choices.Items.Count > 0 ? 0 : -1;
+        }
+
+        choices.SelectionChanged += (_, _) =>
+            detail.Text = (choices.SelectedItem as StartMenuShortcut)?.FilePath ?? "No matching shortcuts.";
+        filter.TextChanged += (_, _) => Refresh();
+        Refresh();
+        AddButtons(() =>
+        {
+            if (choices.SelectedItem is not StartMenuShortcut selected)
+                throw new InvalidOperationException("Select an application shortcut.");
+            Result = selected;
+        }, "Select");
+        Loaded += (_, _) => filter.Focus();
+    }
 }
 
 internal sealed record GroupChoice(Guid? Id, string Name)

@@ -129,7 +129,7 @@ The Applications tab provides quick access to executable programs.
 | Double left click | Launch the application normally. |
 | Double right click | Request an administrator-mode launch using Windows UAC. |
 
-Application shortcuts support installed and portable programs, as well as existing Windows shortcut (.lnk) files. A .lnk target is passed intact to the Windows Shell so Windows handles its target, arguments, working directory, and supported verbs. Only select trusted shortcuts. Policy restrictions still apply; elevation is requested with the standard runas verb and is not guaranteed for every shortcut.
+Application shortcuts support installed and portable programs, as well as existing Windows shortcut (.lnk) files. Use **Choose from Start menu** in the application editor to browse and filter classic shortcuts from the current user's and all-users Start menu Programs folders. This read-only picker stores the selected original shortcut path and suggests its name; it does not launch anything, resolve the executable, change Windows policies, or introduce a different launch mechanism. Packaged applications without .lnk shortcuts are not included. A .lnk target is passed intact to the Windows Shell so Windows handles its target, arguments, working directory, and supported verbs. Only select trusted shortcuts. Policy restrictions still apply; elevation is requested with the standard runas verb and is not guaranteed for every shortcut.
 
 ## Settings and persistence
 
@@ -204,6 +204,7 @@ The current interface uses a light WPF palette with explicit foreground/backgrou
 - [ ] Export all tabs and import using both Merge and Replace; confirm backup and preservation of hierarchy.
 - [ ] Text fields and open drop-down lists remain readable, including selected text, highlighted items, and disabled controls; selected shortcut names and descriptions remain visible. In particular, select part of a name with the mouse or Shift+arrow and verify all selected characters are still readable.
 - [ ] Normal and elevated launches for each supported program, including missing targets, invalid associations, Windows shortcut (.lnk) targets, policy-denied launches, and cancelled UAC.
+- [ ] Browse Start menu shortcuts for current user and all users; filter by name, select a trusted shortcut for a permitted application, save and verify that the original .lnk path is retained.
 - [ ] Save different Open with preferences for files and folders; verify the selected toolbar radio, temporary override, copy, persistence after restart, and import/export.
 - [ ] Add file shortcuts using Browse and pasted paths with different Windows default associations; verify automatic radio selection, manual override before saving, fallback to Default, and preservation of existing and copied preferences.
 
