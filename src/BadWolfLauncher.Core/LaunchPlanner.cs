@@ -100,6 +100,13 @@ public sealed class LaunchPlanner(IProgramResolver programs)
         {
             case LaunchMode.Explorer:
                 return new(programs.Resolve(mode), new[] { path }, null, false);
+            case LaunchMode.GitExtensions:
+                var repository = GitRepository.FindRoot(path);
+                // Only an actual repository requires Git Extensions. An ordinary
+                // folder follows the existing non-elevated Explorer behavior.
+                return repository is null
+                    ? Folder(path, LaunchMode.Explorer, elevated)
+                    : new(programs.Resolve(mode), new[] { "browse", repository }, repository, elevated);
             case LaunchMode.TotalCommander:
                 return new(programs.Resolve(mode), new[] { "/N", "/L=" + path }, path, elevated);
             case LaunchMode.PowerShell:

@@ -7,13 +7,16 @@ namespace BadWolfLauncher.Core;
 
 public enum ShortcutKind { Folders, Files, Websites, Applications }
 
-public enum LaunchMode { Explorer, TotalCommander, Cmd, PowerShell, Default, NotepadPlusPlus, Firefox, VisualStudio }
+// Append new values: existing SQLite records and JSON archives store the numeric enum.
+public enum LaunchMode { Explorer, TotalCommander, Cmd, PowerShell, Default, NotepadPlusPlus, Firefox, VisualStudio, GitExtensions }
+
+public enum LauncherTheme { Light, Dark }
 
 public static class LaunchModes
 {
     public static IReadOnlyList<LaunchMode> Available(ShortcutKind kind) => kind switch
     {
-        ShortcutKind.Folders => new[] { LaunchMode.Explorer, LaunchMode.TotalCommander, LaunchMode.Cmd, LaunchMode.PowerShell },
+        ShortcutKind.Folders => new[] { LaunchMode.Explorer, LaunchMode.TotalCommander, LaunchMode.Cmd, LaunchMode.PowerShell, LaunchMode.GitExtensions },
         ShortcutKind.Files => new[] { LaunchMode.Default, LaunchMode.NotepadPlusPlus, LaunchMode.Firefox, LaunchMode.VisualStudio },
         _ => Array.Empty<LaunchMode>()
     };
@@ -288,6 +291,7 @@ public sealed record HotkeySettings
 
 public sealed record LauncherSettings
 {
+    public LauncherTheme Theme { get; init; } = LauncherTheme.Dark;
     public bool StartWithWindows { get; init; } = true;
     public bool EnableModifierHotkey { get; init; } = true;
     public HotkeySettings Hotkey { get; init; } = new();

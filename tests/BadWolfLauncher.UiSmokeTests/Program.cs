@@ -55,6 +55,7 @@ internal static class Program
             Check(Contrast(ColorOf((Brush)app.FindResource("Muted")), ColorOf((Brush)app.FindResource("GroupSurface"))) >= 4.5,
                   "Group secondary text has sufficient contrast");
             CheckAdaptiveLayout();
+            CheckThemes(app);
 
             var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "library.db")),
                 new SettingsStore(Path.Combine(root, "settings.json")));
@@ -125,9 +126,15 @@ internal static class Program
             Check(model.CurrentMode == LaunchMode.TotalCommander, "Reselecting a shortcut restores its preference");
             var folderEditor = new EntryEditor(ShortcutKind.Folders, tc, model.Groups, copy: true);
             var editorRadios = LogicalDescendants(folderEditor).OfType<RadioButton>().ToArray();
-            Check(editorRadios.Length == 4 && editorRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.TotalCommander,
+            Check(editorRadios.Length == 5 && editorRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.TotalCommander,
                   "Copy editor preselects the original folder preference");
+            Check(editorRadios.Any(x => x.Tag is LaunchMode.GitExtensions), "Folder editor includes Git Extensions");
             folderEditor.Close();
+            var gitEntry = tc with { PreferredMode = LaunchMode.GitExtensions };
+            model.SaveShortcut(gitEntry);
+            PumpBindings();
+            Check(((RadioButton)window.FindName("FolderGitExtensionsRadio")).IsChecked == true,
+                  "Git Extensions preference selects its toolbar radio");
 
             model.SelectedTab = 1;
             var filePath = Path.Combine(root, "source.txt");
@@ -403,6 +410,11 @@ internal static class Program
                 "Settings editor exposes the additional modifier hotkey toggle");
             settingsEditor.Close();
             CheckRenderedLibrary(root);
+            Check(WindowsLauncher.DisplayName(LaunchMode.GitExtensions) == "Git Extensions", "Git Extensions has a readable label");
+            var configuredGitExtensions = new LauncherSettings();
+            configuredGitExtensions.ProgramPaths[LaunchMode.GitExtensions] = exe;
+            Check(new WindowsLauncher(() => configuredGitExtensions).Resolve(LaunchMode.GitExtensions) == exe,
+                  "Configured Git Extensions executable is resolved");
             Console.WriteLine("All BadWolfLauncher WPF smoke tests passed.");
         }
         finally { Directory.Delete(root, true); }
@@ -415,6 +427,35 @@ internal static class Program
             var child = VisualTreeHelper.GetChild(parent, i);
             yield return child;
             foreach (var descendant in VisualDescendants(child)) yield return descendant;
+        }
+    }
+
+    private static void CheckThemes(App app)
+    {
+        ThemeManager.Apply(LauncherTheme.Light);
+        var text = new TextBox { Style = (Style)app.FindResource(typeof(TextBox)), Text = "Theme test" };
+        var combo = new ComboBoxItem { Style = (Style)app.FindResource(typeof(ComboBoxItem)), Content = "Selected", IsSelected = true };
+        var button = new Button { Style = (Style)app.FindResource("PrimaryButton"), Content = "Save" };
+        var lightBackground = ColorOf(text.Background);
+
+        foreach (var theme in new[] { LauncherTheme.Dark, LauncherTheme.Light })
+        {
+            ThemeManager.Apply(theme);
+            PumpBindings();
+            var bg = ColorOf(text.Background);
+            var fg = ColorOf(text.Foreground);
+            Check((theme == LauncherTheme.Dark) == (bg != lightBackground), "Existing controls update when switching " + theme);
+            Check(Contrast(fg, bg) >= 4.5 && Contrast(ColorOf(text.CaretBrush), bg) >= 4.5, theme + " input and caret contrast");
+            Check(Contrast(fg, Blend(bg, ColorOf(text.SelectionBrush), text.SelectionOpacity)) >= 4.5 &&
+                  Contrast(Blend(fg, ColorOf(text.SelectionBrush), text.SelectionOpacity),
+                      Blend(bg, ColorOf(text.SelectionBrush), text.SelectionOpacity)) >= 4.5, theme + " selection contrast");
+            Check(Contrast(ColorOf(combo.Foreground), ColorOf(combo.Background)) >= 4.5, theme + " dropdown selection contrast");
+            Check(Contrast(ColorOf(button.Foreground), ColorOf(button.Background)) >= 4.5, theme + " primary action contrast");
+            Check(Contrast(ColorOf((Brush)app.FindResource("Muted")), ColorOf((Brush)app.FindResource("GroupSurface"))) >= 4.5,
+                  theme + " secondary text contrast");
+            text.IsEnabled = false;
+            Check(Contrast(ColorOf(text.Foreground), ColorOf(text.Background)) >= 4.5, theme + " disabled input contrast");
+            text.IsEnabled = true;
         }
     }
 
@@ -490,8 +531,12 @@ internal static class Program
             }
         }
 
-        LayoutAndRender(1440, 900, "launcher-wide.png");
-        LayoutAndRender(900, 700, "launcher-compact.png");
+        ThemeManager.Apply(LauncherTheme.Light);
+        LayoutAndRender(1440, 900, "launcher-light-wide.png");
+        LayoutAndRender(900, 700, "launcher-light-compact.png");
+        ThemeManager.Apply(LauncherTheme.Dark);
+        LayoutAndRender(1440, 900, "launcher-dark-wide.png");
+        LayoutAndRender(900, 700, "launcher-dark-compact.png");
     }
 
     private static void CheckAdaptiveLayout()

@@ -16,7 +16,7 @@ public sealed class SettingsStore
         if (!File.Exists(_path)) return new();
         var settings = JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(_path), Options);
         if (settings is null || settings.Hotkey is null || settings.ProgramPaths is null ||
-            string.IsNullOrWhiteSpace(settings.Hotkey.Key))
+            string.IsNullOrWhiteSpace(settings.Hotkey.Key) || !Enum.IsDefined(settings.Theme))
             throw new InvalidDataException("The launcher settings are invalid.");
         return settings;
     }

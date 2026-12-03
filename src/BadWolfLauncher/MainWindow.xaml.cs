@@ -42,7 +42,9 @@ public partial class MainWindow : Window, IDisposable
     {
         _model = model;
         _planner = new LaunchPlanner(new WindowsLauncher(() => _model.Settings));
+        ThemeManager.Apply(_model.Settings.Theme);
         InitializeComponent();
+        UpdateThemeButton();
         DataContext = model;
         _model.Error += ShowError;
         _model.PropertyChanged += Model_PropertyChanged;
@@ -488,6 +490,27 @@ public partial class MainWindow : Window, IDisposable
     private void Hide_Click(object sender, RoutedEventArgs e) => HideLauncher();
     private void Settings_Click(object sender, RoutedEventArgs e) => ShowSettings();
 
+    private void Theme_Click(object sender, RoutedEventArgs e)
+    {
+        TryOperation(() =>
+        {
+            var theme = _model.Settings.Theme == LauncherTheme.Dark ? LauncherTheme.Light : LauncherTheme.Dark;
+            _model.SaveSettings(_model.Settings with { Theme = theme });
+            ApplyTheme();
+        });
+    }
+
+    private void ApplyTheme()
+    {
+        ThemeManager.Apply(_model.Settings.Theme);
+        UpdateThemeButton();
+    }
+
+    private void UpdateThemeButton()
+    {
+        ThemeButton.Content = _model.Settings.Theme == LauncherTheme.Dark ? "☀ Light" : "☾ Dark";
+    }
+
     private void ShowSettings()
     {
         if (OwnedWindows.Cast<Window>().Any(x => x.IsVisible)) return;
@@ -541,6 +564,7 @@ public partial class MainWindow : Window, IDisposable
                     saveError.Message + " " + string.Join(" ", restoreErrors.Select(x => x.Message)));
             throw;
         }
+        ApplyTheme();
     }
 
     private bool Confirm(string message) => MessageBox.Show(this, message, "BadWolfLauncher",

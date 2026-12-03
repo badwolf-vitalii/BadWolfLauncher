@@ -16,6 +16,7 @@ internal sealed class WindowsLauncher(Func<LauncherSettings> settings) : IProgra
     public static string DisplayName(LaunchMode mode) => mode switch
     {
         LaunchMode.TotalCommander => "Total Commander",
+        LaunchMode.GitExtensions => "Git Extensions",
         LaunchMode.Cmd => "CMD",
         LaunchMode.PowerShell => "PowerShell",
         LaunchMode.NotepadPlusPlus => "Notepad++",
@@ -80,6 +81,7 @@ internal sealed class WindowsLauncher(Func<LauncherSettings> settings) : IProgra
         var names = mode switch
         {
             LaunchMode.TotalCommander => new[] { "TOTALCMD64.EXE", "TOTALCMD.EXE" },
+            LaunchMode.GitExtensions => new[] { "GitExtensions.exe" },
             LaunchMode.NotepadPlusPlus => new[] { "notepad++.exe" },
             LaunchMode.Firefox => new[] { "firefox.exe" },
             LaunchMode.VisualStudio => new[] { "devenv.exe" },
@@ -107,6 +109,7 @@ internal sealed class WindowsLauncher(Func<LauncherSettings> settings) : IProgra
             var directories = mode switch
             {
                 LaunchMode.TotalCommander => new[] { "totalcmd", "Total Commander" },
+                LaunchMode.GitExtensions => new[] { "GitExtensions", "Git Extensions", @"Programs\GitExtensions", @"Programs\Git Extensions" },
                 LaunchMode.NotepadPlusPlus => new[] { "Notepad++", @"Programs\Notepad++" },
                 LaunchMode.Firefox => new[] { "Mozilla Firefox", @"Programs\Mozilla Firefox" },
                 _ => Array.Empty<string>()
@@ -117,6 +120,20 @@ internal sealed class WindowsLauncher(Func<LauncherSettings> settings) : IProgra
                     var path = Path.Combine(root, directory, name);
                     if (File.Exists(path)) return path;
                 }
+        }
+        if (mode == LaunchMode.GitExtensions)
+        {
+            foreach (var entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+            {
+                var directory = entry.Trim().Trim('"');
+                if (!Path.IsPathFullyQualified(directory)) continue;
+                try
+                {
+                    var candidate = Path.Combine(directory, "GitExtensions.exe");
+                    if (File.Exists(candidate)) return candidate;
+                }
+                catch (ArgumentException) { }
+            }
         }
         throw new FileNotFoundException($"{DisplayName(mode)} was not found. Configure its executable path in Settings.");
     }

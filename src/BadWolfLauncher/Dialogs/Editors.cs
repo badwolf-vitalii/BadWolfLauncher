@@ -328,6 +328,14 @@ internal sealed class SettingsEditor : EditorWindow
         };
         AddField("Startup", startWithWindows);
 
+        var theme = new ComboBox
+        {
+            Name = "ThemeChoice",
+            ItemsSource = Enum.GetValues<LauncherTheme>(),
+            SelectedItem = settings.Theme
+        };
+        AddField("Appearance", theme);
+
         var ctrl = new CheckBox { Content = "Ctrl", IsChecked = settings.Hotkey.Ctrl, Margin = new Thickness(0, 0, 18, 0) };
         var alt = new CheckBox { Content = "Alt", IsChecked = settings.Hotkey.Alt, Margin = new Thickness(0, 0, 18, 0) };
         var shift = new CheckBox { Content = "Shift", IsChecked = settings.Hotkey.Shift, Margin = new Thickness(0, 0, 18, 0) };
@@ -356,7 +364,7 @@ internal sealed class SettingsEditor : EditorWindow
             FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 15)
         });
         var paths = new Dictionary<LaunchMode, TextBox>();
-        foreach (var mode in new[] { LaunchMode.TotalCommander, LaunchMode.NotepadPlusPlus, LaunchMode.Firefox, LaunchMode.VisualStudio })
+        foreach (var mode in new[] { LaunchMode.TotalCommander, LaunchMode.GitExtensions, LaunchMode.NotepadPlusPlus, LaunchMode.Firefox, LaunchMode.VisualStudio })
         {
             var box = new TextBox { Text = settings.ProgramPaths.GetValueOrDefault(mode, "") };
             paths.Add(mode, box);
@@ -384,6 +392,7 @@ internal sealed class SettingsEditor : EditorWindow
             var updated = new LauncherSettings
             {
                 Hotkey = hotkey,
+                Theme = theme.SelectedItem is LauncherTheme selectedTheme ? selectedTheme : settings.Theme,
                 EnableModifierHotkey = modifierHotkey.IsChecked == true,
                 StartWithWindows = startWithWindows.IsChecked == true
             };

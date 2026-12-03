@@ -15,13 +15,13 @@
             <Grid Margin="13,9" ClipToBounds="True">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Border Width="46" Height="46" CornerRadius="10" VerticalAlignment="Center"
-                        Background="{StaticResource IconSurface}">
+                        Background="{DynamicResource IconSurface}">
                     <Image Width="32" Height="32" Stretch="Uniform"
                            Source="{Binding Shortcut, Converter={StaticResource ShortcutIconConverter}}"/>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
                     <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock Foreground="{StaticResource Muted}" FontSize="12"
+                    <TextBlock Foreground="{DynamicResource Muted}" FontSize="12"
                                TextTrimming="CharacterEllipsis" Margin="0,4,0,0">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
@@ -43,7 +43,7 @@
                 <Button Content="{Binding Chevron}" Click="ToggleGroup_Click" Width="28" Height="28" Padding="0" Margin="0"
                         MinHeight="0" FontSize="18" VerticalAlignment="Center" ToolTip="Expand or collapse group"/>
                 <Viewbox Grid.Column="1" Width="22" Height="22" VerticalAlignment="Center">
-                    <Path Data="M 0,4 L 0,20 L 24,20 L 24,6 L 11,6 L 9,3 L 1,3 Z" Fill="#C28C35" Stretch="Uniform"/>
+                    <Path Data="M 0,4 L 0,20 L 24,20 L 24,6 L 11,6 L 9,3 L 1,3 Z" Fill="{DynamicResource FolderInk}" Stretch="Uniform"/>
                 </Viewbox>
                 <TextBlock Grid.Column="2" Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="7,0,0,0"/>
@@ -55,9 +55,9 @@
             <Setter Property="Padding" Value="0"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="AllowDrop" Value="True"/>
-            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
-            <Setter Property="Background" Value="{StaticResource InputSurface}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource CardBorder}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="Background" Value="{DynamicResource InputSurface}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource CardBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
@@ -70,8 +70,8 @@
                                 <ToolTip MaxWidth="520" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                                     <StackPanel>
                                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                        <TextBlock Text="{Binding Description}" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                                        <TextBlock Text="{Binding Target}" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding Description}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding Target}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </ToolTip>
                             </Border.ToolTip>
@@ -88,26 +88,26 @@
             <EventSetter Event="Drop" Handler="Row_Drop"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsGroup}" Value="True">
-                    <Setter Property="Background" Value="{StaticResource GroupSurface}"/>
+                    <Setter Property="Background" Value="{DynamicResource GroupSurface}"/>
                 </DataTrigger>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{StaticResource HoverSurface}"/>
-                    <Setter Property="BorderBrush" Value="{StaticResource SelectedBorder}"/>
+                    <Setter Property="Background" Value="{DynamicResource HoverSurface}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource SelectedBorder}"/>
                 </Trigger>
                 <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="Background" Value="{StaticResource SelectedSurface}"/>
-                    <Setter Property="BorderBrush" Value="{StaticResource SelectedBorder}"/>
+                    <Setter Property="Background" Value="{DynamicResource SelectedSurface}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource SelectedBorder}"/>
                 </Trigger>
                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                    <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
                     <Setter Property="BorderThickness" Value="2"/>
                 </Trigger>
                 <Trigger Property="Tag" Value="Before">
-                    <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
                     <Setter Property="BorderThickness" Value="3,0,0,0"/>
                 </Trigger>
                 <Trigger Property="Tag" Value="After">
-                    <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
                     <Setter Property="BorderThickness" Value="0,0,3,0"/>
                 </Trigger>
                 <MultiDataTrigger>
@@ -125,8 +125,8 @@
                     <Setter Property="BorderThickness" Value="0,0,0,3"/>
                 </MultiDataTrigger>
                 <Trigger Property="Tag" Value="Inside">
-                    <Setter Property="Background" Value="{StaticResource SelectedSurface}"/>
-                    <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+                    <Setter Property="Background" Value="{DynamicResource SelectedSurface}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
                     <Setter Property="BorderThickness" Value="2"/>
                 </Trigger>
             </Style.Triggers>
@@ -137,7 +137,7 @@
             <Setter Property="MinWidth" Value="116"/>
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -153,21 +153,21 @@
             </Setter>
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{StaticResource HoverSurface}"/>
-                    <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+                    <Setter Property="Background" Value="{DynamicResource HoverSurface}"/>
+                    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
                 </Trigger>
                 <Trigger Property="IsSelected" Value="True">
-                    <Setter Property="Background" Value="{StaticResource Accent}"/>
+                    <Setter Property="Background" Value="{DynamicResource Accent}"/>
                     <Setter Property="Foreground" Value="White"/>
-                    <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
                 </Trigger>
                 <Trigger Property="IsKeyboardFocused" Value="True">
-                    <Setter Property="BorderBrush" Value="{StaticResource SelectedBorder}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource SelectedBorder}"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
     </Window.Resources>
-    <Grid Background="{StaticResource Surface}">
+    <Grid Background="{DynamicResource Surface}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -175,24 +175,25 @@
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <Border Grid.Row="0" Background="{StaticResource InputSurface}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,0,0,1" Padding="30,18">
+        <Border Grid.Row="0" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,0,0,1" Padding="30,18">
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="Import" Click="Import_Click"/>
                     <Button Content="Export" Click="Export_Click"/>
+                    <Button x:Name="ThemeButton" Content="Theme" Click="Theme_Click" ToolTip="Switch light/dark appearance"/>
                     <Button Content="Settings" Click="Settings_Click"/>
                     <Button Content="Hide (Esc)" Click="Hide_Click" Margin="0"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Background="{StaticResource Accent}" CornerRadius="11" Width="46" Height="46" Margin="0,0,13,0">
+                    <Border Background="{DynamicResource Accent}" CornerRadius="11" Width="46" Height="46" Margin="0,0,13,0">
                         <Viewbox Width="28" Height="28">
                             <Path Data="M 0,0 L 8,5 L 14,3 L 20,5 L 28,0 L 25,15 L 20,23 L 14,28 L 8,23 L 3,15 Z M 6,10 L 12,13 L 8,15 Z M 22,10 L 16,13 L 20,15 Z M 11,20 L 17,20 L 14,23 Z"
                                   Fill="White" Stretch="Uniform"/>
                         </Viewbox>
                     </Border>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="BadWolfLauncher" FontSize="25" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
-                        <TextBlock Text="Your personal shortcut library" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
+                        <TextBlock Text="BadWolfLauncher" FontSize="25" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"/>
+                        <TextBlock Text="Your personal shortcut library" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
                     </StackPanel>
                 </StackPanel>
             </DockPanel>
@@ -213,11 +214,11 @@
             <TabItem Header="Websites  ·  Ctrl+3"/>
             <TabItem Header="Applications  ·  Ctrl+4"/>
         </TabControl>
-        <Border Grid.Row="2" Margin="28,13,28,15" Background="{StaticResource InputSurface}" BorderBrush="{StaticResource CardBorder}"
+        <Border Grid.Row="2" Margin="28,13,28,15" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}"
                 BorderThickness="1" CornerRadius="12" Padding="14">
             <StackPanel>
                 <WrapPanel VerticalAlignment="Center">
-                    <TextBlock Text="Filter by name  ·  F3" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{StaticResource Muted}"/>
+                    <TextBlock Text="Filter by name  ·  F3" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource Muted}"/>
                     <TextBox x:Name="FilterBox" Width="260" Margin="0,0,8,0" AutomationProperties.Name="Filter by name"
                              Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"/>
                     <Button Content="Clear" Click="ClearFilter_Click"/>
@@ -240,7 +241,7 @@
                             </Style.Triggers>
                         </Style>
                     </WrapPanel.Style>
-                    <TextBlock Text="Open with:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                    <TextBlock Text="Open with:" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
                     <RadioButton x:Name="FolderExplorerRadio" Content="Explorer" GroupName="Folders"
                         IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Explorer}"/>
                     <RadioButton x:Name="FolderCommanderRadio" Content="Total Commander" GroupName="Folders"
@@ -249,6 +250,9 @@
                         IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Cmd}"/>
                     <RadioButton x:Name="FolderPowerShellRadio" Content="PowerShell" GroupName="Folders"
                         IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=PowerShell}"/>
+                    <RadioButton x:Name="FolderGitExtensionsRadio" Content="Git Extensions" GroupName="Folders"
+                        ToolTip="Browse the Git repository; otherwise open the folder in Explorer."
+                        IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=GitExtensions}"/>
                 </WrapPanel>
                 <WrapPanel Margin="0,13,0,0">
                     <WrapPanel.Style>
@@ -261,7 +265,7 @@
                             </Style.Triggers>
                         </Style>
                     </WrapPanel.Style>
-                    <TextBlock Text="Open with:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                    <TextBlock Text="Open with:" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
                     <RadioButton x:Name="FileDefaultRadio" Content="Default" GroupName="Files"
                         IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Default}"/>
                     <RadioButton x:Name="FileNotepadRadio" Content="Notepad++" GroupName="Files"
@@ -285,12 +289,12 @@
                         ToolTip="Drop an item here to move it outside all groups.">
                     <Border.Style>
                         <Style TargetType="Border">
-                            <Setter Property="Background" Value="{StaticResource InputSurface}"/>
-                            <Setter Property="BorderBrush" Value="{StaticResource InputBorder}"/>
+                            <Setter Property="Background" Value="{DynamicResource InputSurface}"/>
+                            <Setter Property="BorderBrush" Value="{DynamicResource InputBorder}"/>
                             <Style.Triggers>
                                 <Trigger Property="Tag" Value="Inside">
-                                    <Setter Property="Background" Value="{StaticResource SelectedSurface}"/>
-                                    <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                    <Setter Property="Background" Value="{DynamicResource SelectedSurface}"/>
+                                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
                                 </Trigger>
                                 <DataTrigger Binding="{Binding IsFiltering}" Value="True">
                                     <Setter Property="Opacity" Value="0.65"/>
@@ -302,7 +306,7 @@
                 </Border>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="{Binding LibrarySummary}" FontWeight="SemiBold" FontSize="14"/>
-                    <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="0,3,0,0">
+                    <TextBlock Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,3,0,0">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Text" Value="Drag to either side of a card to reorder; drop in the middle of a group to move inside it."/>
@@ -349,10 +353,10 @@
                                                                 <Thumb MinHeight="26">
                                                                     <Thumb.Template>
                                                                         <ControlTemplate TargetType="Thumb">
-                                                                            <Border x:Name="Grip" Background="#BAC7D9" CornerRadius="4" Margin="2,0"/>
+                                                                            <Border x:Name="Grip" Background="{DynamicResource ScrollGrip}" CornerRadius="4" Margin="2,0"/>
                                                                             <ControlTemplate.Triggers>
-                                                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="#8C9FB9"/></Trigger>
-                                                                                <Trigger Property="IsDragging" Value="True"><Setter TargetName="Grip" Property="Background" Value="{StaticResource Accent}"/></Trigger>
+                                                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource ScrollHover}"/></Trigger>
+                                                                                <Trigger Property="IsDragging" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource Accent}"/></Trigger>
                                                                             </ControlTemplate.Triggers>
                                                                         </ControlTemplate>
                                                                     </Thumb.Template>
@@ -396,25 +400,25 @@
                 </ListBox>
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"
                             Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}">
-                    <Border Width="62" Height="62" Background="{StaticResource GroupSurface}" CornerRadius="16" HorizontalAlignment="Center" Margin="0,0,0,14">
-                        <TextBlock Text="+" FontSize="34" Foreground="{StaticResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <Border Width="62" Height="62" Background="{DynamicResource GroupSurface}" CornerRadius="16" HorizontalAlignment="Center" Margin="0,0,0,14">
+                        <TextBlock Text="+" FontSize="34" Foreground="{DynamicResource AccentInk}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <TextBlock Text="No shortcuts to display" FontSize="21" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                    <TextBlock Text="Add a shortcut or group, or change the name filter." Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
+                    <TextBlock Text="Add a shortcut or group, or change the name filter." Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
                 </StackPanel>
             </Grid>
         </Grid>
-        <Border Grid.Row="4" Padding="28,12" Background="{StaticResource InputSurface}" BorderBrush="{StaticResource CardBorder}" BorderThickness="0,1,0,0">
+        <Border Grid.Row="4" Padding="28,12" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,1,0,0">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1.2*"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="FooterLaunchHint" Text="{Binding LaunchHint}" Foreground="{StaticResource Ink}"
+                <TextBlock x:Name="FooterLaunchHint" Text="{Binding LaunchHint}" Foreground="{DynamicResource Ink}"
                            TextWrapping="Wrap" Margin="0,0,18,0" VerticalAlignment="Center"/>
                 <TextBlock x:Name="FooterKeyboardHint" Grid.Column="1"
                            Text="Ctrl+1–4: switch tabs   ·   F2: edit   ·   F3: filter   ·   Esc: hide"
-                           Foreground="{StaticResource Muted}" TextWrapping="Wrap" TextAlignment="Right"
+                           Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Right"
                            VerticalAlignment="Center"/>
             </Grid>
         </Border>

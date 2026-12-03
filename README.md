@@ -94,6 +94,9 @@ Each folder shortcut has its own **Open with** setting in the Add/Edit/Copy edit
 | --- | --- | --- |
 | Explorer | Open the folder in Windows File Explorer. | Open normally; elevation is not supported. |
 | Total Commander | Open the folder in Total Commander. | Launch Total Commander as administrator and open the folder. |
+| Git Extensions | Browse the nearest Git repository; otherwise open the original folder in Explorer. | Request elevation for Git Extensions; non-repositories open normally in Explorer. |
+
+Git Extensions mode detects standard repositories, linked worktrees, submodules and bare repository layouts using read-only Git metadata. Selecting a nested folder opens the nearest repository root. Non-repositories and invalid metadata fall back to Explorer without resolving Git Extensions. For confirmed repositories, an unavailable Git Extensions installation or rejected launch is reported rather than silently retried. Configure its executable path in Settings if automatic discovery (App Paths, common installation directories, or absolute PATH entries) fails.
 | CMD | Open Command Prompt in the folder. | Open an elevated Command Prompt in the folder. |
 | PowerShell | Open PowerShell in the folder. | Open an elevated PowerShell session in the folder. |
 
@@ -138,7 +141,8 @@ Application shortcuts support installed and portable programs, as well as existi
 
 - Configurable global keyboard shortcut for opening the main window, plus an independently enabled Ctrl+Alt+Win modifier chord.
 - A persistent **Start BadWolfLauncher automatically with Windows** setting, enabled by default. Saving the setting adds or removes only the launcher's current-user registry Run value; no administrator privileges or application restart are required.
-- Configurable executable paths for external applications, such as Total Commander, Notepad++, Firefox, and Visual Studio, when automatic detection is unavailable.
+- Configurable executable paths for external applications, including Total Commander, Git Extensions, Notepad++, Firefox, and Visual Studio, when automatic detection is unavailable.
+- Light and Dark appearance, switchable immediately using the header button or Settings → Appearance. The preference is stored in settings.json; Dark is the default when no theme is saved. Windows-native dialogs and title bars follow Windows appearance settings.
 - Local persistence of shortcuts, descriptions, groups, and application settings.
 - A conflicting or unavailable global shortcut must be reported without preventing access through the system tray.
 
@@ -193,7 +197,7 @@ The smoke tests cover persistence, filtering, group removal, target validation, 
 
 ## UI readability
 
-The interface uses a custom cool-light WPF palette, indigo navigation and primary actions, rounded controls, and responsive shortcut cards with full-width group headers. The layout preserves the existing flattened list and selection model; it realizes all currently visible items rather than using the previous virtualized vertical panel. Collapsed groups and filtering reduce the number of rendered items. Text inputs, drop-down items, cards and group headers use explicit foreground/background pairs. Keep names, descriptions, editable text, caret, and selection text readable in normal, hover, selected, focused, and disabled states. Any future UI library or theme changes must be checked in both light and dark themes (when implemented), including open drop-down lists and selected items; do not inherit incompatible foreground and background colors.
+The interface uses custom Light and Dark WPF palettes, indigo navigation and primary actions, rounded controls, and responsive shortcut cards with full-width group headers. Dynamic palette resources update existing windows and editors without restarting. The layout preserves the existing flattened list and selection model; it realizes all currently visible items rather than using the previous virtualized vertical panel. Collapsed groups and filtering reduce the number of rendered items. Text inputs, drop-down items, cards and group headers use explicit foreground/background pairs. Keep names, descriptions, editable text, caret, and selection text readable in normal, hover, selected, focused, and disabled states. Any future UI library or theme changes must be checked in both light and dark themes, including open drop-down lists and selected items; do not inherit incompatible foreground and background colors.
 
 ## Windows acceptance checklist
 
@@ -210,6 +214,8 @@ The interface uses a custom cool-light WPF palette, indigo navigation and primar
 - [ ] Normal and elevated launches for each supported program, including missing targets, invalid associations, Windows shortcut (.lnk) targets, policy-denied launches, and cancelled UAC.
 - [ ] Browse Start menu shortcuts for current user and all users; filter by name, select a trusted shortcut for a permitted application, save and verify that the original .lnk path is retained and its application icon is displayed without the shortcut arrow.
 - [ ] Verify target-first editors, automatic names without file extensions, manual name preservation, and quoted .exe launch arguments in normal/elevated launches, after editing, copying, restarting and importing an archive.
+- [ ] Switch Light/Dark from the header and Settings, reopen editors and dropdowns, restart, and verify appearance persistence.
+- [ ] Open a Git repository, nested directory, worktree and ordinary folder using Git Extensions mode in normal and elevated modes; verify non-repositories use Explorer.
 - [ ] Save different Open with preferences for files and folders; verify the selected toolbar radio, temporary override, copy, persistence after restart, and import/export.
 - [ ] Add file shortcuts using Browse and pasted paths with different Windows default associations; verify automatic radio selection, manual override before saving, fallback to Default, and preservation of existing and copied preferences.
 

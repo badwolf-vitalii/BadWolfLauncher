@@ -53,21 +53,30 @@ try
     CheckLegacyMigration(root, folder);
     CheckLaunchPreferences(root, folder, file, exe);
     CheckApplicationArguments(root, exe, file);
+    CheckGitExtensions(root);
 
     var settingsPath = Path.Combine(root, "settings.json");
     var settingsStore = new SettingsStore(settingsPath);
     Check(settingsStore.Load().Hotkey.Key == "Space", "Default hotkey");
+    Check(settingsStore.Load().Theme == LauncherTheme.Dark, "Dark appearance is enabled by default");
     Check(settingsStore.Load().EnableModifierHotkey, "Ctrl+Alt+Win enabled by default");
     Check(settingsStore.Load().StartWithWindows, "Automatic startup enabled by default");
     File.WriteAllText(settingsPath, "{}");
+    Check(settingsStore.Load().Theme == LauncherTheme.Dark, "Existing settings without appearance use Dark");
     Check(settingsStore.Load().StartWithWindows, "Existing settings default to startup enabled");
     Check(settingsStore.Load().EnableModifierHotkey, "Existing settings enable the additional modifier hotkey");
     var settings = new LauncherSettings { StartWithWindows = false, Hotkey = new() { Key = "F8", Alt = false, Shift = true } };
     settings.ProgramPaths[LaunchMode.Firefox] = exe;
+    settings.ProgramPaths[LaunchMode.GitExtensions] = exe;
+    settings = settings with { Theme = LauncherTheme.Light };
     settingsStore.Save(settings);
     Check(settingsStore.Load().Hotkey == settings.Hotkey &&
         settingsStore.Load().ProgramPaths[LaunchMode.Firefox] == exe, "Settings persistence");
     Check(!settingsStore.Load().StartWithWindows, "Disabled startup survives settings reload");
+    Check(settingsStore.Load().Theme == LauncherTheme.Light &&
+          settingsStore.Load().ProgramPaths[LaunchMode.GitExtensions] == exe, "Theme choice and Git Extensions path persist");
+    settingsStore.Save(settings with { Theme = LauncherTheme.Dark });
+    Check(settingsStore.Load().Theme == LauncherTheme.Dark, "Dark theme preference survives restart");
     settingsStore.Save(settings with { StartWithWindows = true, EnableModifierHotkey = false });
     Check(settingsStore.Load().StartWithWindows, "Re-enabled startup survives settings reload");
     Check(!settingsStore.Load().EnableModifierHotkey, "Disabled modifier hotkey survives settings reload");
@@ -97,6 +106,78 @@ try
     Console.WriteLine("All BadWolfLauncher smoke tests passed.");
 }
 finally { Directory.Delete(root, true); }
+
+static void CheckGitExtensions(string root)
+{
+    var planner = new LaunchPlanner(new FakeResolver());
+    var ordinary = Path.Combine(root, "Ordinary folder");
+    Directory.CreateDirectory(ordinary);
+    var entry = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Repository", "", ordinary, null,
+        PreferredMode: LaunchMode.GitExtensions);
+    Check(LaunchModes.IsAllowed(ShortcutKind.Folders, LaunchMode.GitExtensions) &&
+          !LaunchModes.IsAllowed(ShortcutKind.Files, LaunchMode.GitExtensions) &&
+          (int)LaunchMode.VisualStudio == 7, "New folder mode preserves existing numeric modes");
+    foreach (var elevated in new[] { false, true })
+    {
+        var fallback = planner.Create(entry, elevated);
+        Check(fallback == planner.Create(entry, LaunchMode.Explorer, elevated) ||
+              (fallback.FileName == "Explorer" && fallback.Arguments.SequenceEqual(new[] { ordinary }) && !fallback.Elevated),
+              "A non-repository folder uses ordinary Explorer regardless of elevation");
+    }
+
+    static void InitMetadata(string path)
+    {
+        Directory.CreateDirectory(Path.Combine(path, "objects"));
+        Directory.CreateDirectory(Path.Combine(path, "refs", "heads"));
+        File.WriteAllText(Path.Combine(path, "HEAD"), "ref: refs/heads/main\n");
+    }
+    var repository = Path.Combine(root, "Repository with spaces");
+    var git = Path.Combine(repository, ".git");
+    InitMetadata(git);
+    var nested = Path.Combine(repository, "src", "project");
+    Directory.CreateDirectory(nested);
+    foreach (var target in new[] { repository, nested })
+        foreach (var elevated in new[] { false, true })
+        {
+            var plan = planner.Create(entry with { Target = target }, elevated);
+            Check(plan.FileName == "GitExtensions" && plan.Arguments.SequenceEqual(new[] { "browse", repository }) &&
+                  plan.WorkingDirectory == repository && plan.Elevated == elevated && plan.RawArguments is null,
+                  "Repository opens in Git Extensions browse mode with correctly separated path and elevation");
+        }
+    var worktree = Path.Combine(root, "Linked worktree");
+    var metadata = Path.Combine(git, "worktrees", "linked");
+    Directory.CreateDirectory(worktree);
+    Directory.CreateDirectory(metadata);
+    File.WriteAllText(Path.Combine(worktree, ".git"), "gitdir: " + metadata + "\n");
+    File.WriteAllText(Path.Combine(metadata, "HEAD"), "ref: refs/heads/test\n");
+    File.WriteAllText(Path.Combine(metadata, "commondir"), "../..\n");
+    Check(planner.Create(entry with { Target = worktree }, false).Arguments.Last() == worktree,
+          "Linked worktree with gitdir and commondir is recognized");
+    var submodule = Path.Combine(repository, "module");
+    var moduleMetadata = Path.Combine(git, "modules", "module");
+    Directory.CreateDirectory(submodule);
+    InitMetadata(moduleMetadata);
+    File.WriteAllText(Path.Combine(submodule, ".git"), "gitdir: ../.git/modules/module\n");
+    Check(planner.Create(entry with { Target = submodule }, false).Arguments.Last() == submodule,
+          "Relative gitdir file selects the nearest submodule root");
+    var bare = Path.Combine(root, "bare.git");
+    InitMetadata(bare);
+    Check(planner.Create(entry with { Target = bare }, false).Arguments.Last() == bare,
+          "Bare repository layout is recognized");
+    File.WriteAllText(Path.Combine(ordinary, ".git"), "gitdir: missing\n");
+    Check(planner.Create(entry, false).FileName == "Explorer", "Broken gitdir pointer falls back to Explorer");
+    File.Delete(Path.Combine(ordinary, ".git"));
+    Directory.CreateDirectory(Path.Combine(ordinary, ".git"));
+    Check(planner.Create(entry, false).FileName == "Explorer", "Empty .git directory is not a repository");
+    var db = new ShortcutStore(Path.Combine(root, "git-extensions.db"));
+    db.Save(LauncherState.Empty.SaveShortcut(entry with { Target = repository }));
+    Check(db.Load().Shortcuts.Single().PreferredMode == LaunchMode.GitExtensions,
+          "Git Extensions preference persists in SQLite");
+    var archive = Path.Combine(root, "git-extensions.json");
+    ShortcutExchange.Export(archive, db.Load());
+    Check(ShortcutExchange.Import(archive).Shortcuts.Single().PreferredMode == LaunchMode.GitExtensions,
+          "Git Extensions preference survives export and import");
+}
 
 static void CheckApplicationArguments(string root, string exe, string file)
 {
