@@ -1,0 +1,332 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using BadWolfLauncher.Core;
+using BadWolfLauncher.Services;
+
+namespace BadWolfLauncher.ViewModels;
+
+internal abstract class NotifyModel : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler? PropertyChanged;
+    protected void Changed([CallerMemberName] string? property = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+}
+
+internal sealed record ModeOption(LaunchMode Mode, string Name);
+
+internal sealed class TreeRowViewModel(TreeItem item, Shortcut? shortcut, ShortcutGroup? group, int depth, bool expanded)
+{
+    public TreeItem Item { get; } = item;
+    public Guid Id => Item.Id;
+    public Shortcut? Shortcut { get; } = shortcut;
+    public ShortcutGroup? Group { get; } = group;
+    public bool IsGroup => Group is not null;
+    public bool IsShortcut => Shortcut is not null;
+    public string Name => Group?.Name ?? Shortcut?.Name ?? "";
+    public string Description => Shortcut?.Description ?? "";
+    public string Target => Shortcut?.Target ?? "";
+    public string Chevron => Expanded ? "▾" : "▸";
+    public bool Expanded { get; } = expanded;
+    public int Depth { get; } = depth;
+}
+
+internal sealed class MainViewModel : NotifyModel
+{
+    private readonly ShortcutStore _store;
+    private readonly SettingsStore _settingsStore;
+    private readonly string _backupDirectory;
+    private LauncherState _state;
+    private int _selectedTab;
+    private string _filter = "";
+    private IReadOnlyList<TreeRowViewModel> _visibleRows = Array.Empty<TreeRowViewModel>();
+    private TreeRowViewModel? _selectedRow;
+    private readonly LaunchMode[] _modes = { LaunchMode.Explorer, LaunchMode.Default, LaunchMode.Default, LaunchMode.Default };
+
+    public MainViewModel(ShortcutStore store, SettingsStore settingsStore, string? backupDirectory = null)
+    {
+        _store = store;
+        _settingsStore = settingsStore;
+        _backupDirectory = backupDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BadWolfLauncher", "Backups");
+        _state = store.Load();
+        Settings = settingsStore.Load();
+        Refresh();
+    }
+
+    public event Action<string>? Error;
+    public LauncherSettings Settings { get; private set; }
+    public ShortcutKind Kind => (ShortcutKind)SelectedTab;
+    public int SelectedTab
+    {
+        get => _selectedTab;
+        set
+        {
+            if (value is < 0 or > 3 || _selectedTab == value) return;
+            SelectedRow = null;
+            _selectedTab = value;
+            _filter = "";
+            _modes[value] = LaunchModes.DefaultFor((ShortcutKind)value);
+            Changed();
+            Changed(nameof(Kind));
+            Changed(nameof(Filter));
+            Changed(nameof(Modes));
+            Changed(nameof(ShowModes));
+            Changed(nameof(CurrentMode));
+            Changed(nameof(LaunchHint));
+            Changed(nameof(IsFiltering));
+            Refresh();
+        }
+    }
+
+    public string Filter
+    {
+        get => _filter;
+        set
+        {
+            var next = value ?? "";
+            if (_filter == next) return;
+            _filter = next;
+            Changed();
+            Changed(nameof(IsFiltering));
+            Refresh();
+        }
+    }
+
+    public bool IsFiltering => !string.IsNullOrWhiteSpace(Filter);
+    public bool ShowModes => Kind is ShortcutKind.Folders or ShortcutKind.Files;
+    public IReadOnlyList<ModeOption> Modes => LaunchModes.Available(Kind)
+        .Select(x => new ModeOption(x, WindowsLauncher.DisplayName(x))).ToArray();
+
+    public LaunchMode CurrentMode
+    {
+        get => _modes[SelectedTab];
+        set
+        {
+            if (!LaunchModes.IsAllowed(Kind, value) || _modes[SelectedTab] == value) return;
+            _modes[SelectedTab] = value;
+            Changed();
+        }
+    }
+
+    // The toolbar is a temporary override, scoped to the currently selected shortcut.
+    public LaunchMode ModeForLaunch(Shortcut entry) =>
+        SelectedEntry?.Id == entry.Id && entry.Kind == Kind ? CurrentMode : entry.EffectiveMode;
+
+    public string LaunchHint => Kind == ShortcutKind.Websites
+        ? "Double left-click to open in your browser."
+        : "Double left-click to open normally  •  Double right-click to open as administrator";
+
+    public IReadOnlyList<TreeRowViewModel> VisibleRows
+    {
+        get => _visibleRows;
+        private set { _visibleRows = value; Changed(); Changed(nameof(IsEmpty)); Changed(nameof(LibrarySummary)); }
+    }
+
+    public bool IsEmpty => VisibleRows.Count == 0;
+    public string LibrarySummary
+    {
+        get
+        {
+            var shortcuts = VisibleRows.Count(x => x.IsShortcut);
+            var groups = VisibleRows.Count - shortcuts;
+            return $"{shortcuts} visible shortcut{(shortcuts == 1 ? "" : "s")}  ·  {groups} group{(groups == 1 ? "" : "s")}";
+        }
+    }
+    public TreeRowViewModel? SelectedRow
+    {
+        get => _selectedRow;
+        set
+        {
+            if (ReferenceEquals(_selectedRow, value)) return;
+            _selectedRow = value;
+            var mode = value?.Shortcut is Shortcut entry && entry.Kind == Kind
+                ? entry.EffectiveMode : LaunchModes.DefaultFor(Kind);
+            _modes[SelectedTab] = mode;
+            Changed(nameof(CurrentMode));
+            Changed();
+            Changed(nameof(SelectedEntry));
+            Changed(nameof(HasSelection));
+            Changed(nameof(HasShortcutSelection));
+            Changed(nameof(CanReorder));
+            Changed(nameof(AddGroupLabel));
+        }
+    }
+
+    public Shortcut? SelectedEntry => SelectedRow?.Shortcut;
+    public bool HasSelection => SelectedRow is not null;
+    public bool HasShortcutSelection => SelectedEntry is not null;
+    public bool CanReorder => HasSelection && !IsFiltering;
+    public string AddGroupLabel => SelectedRow?.IsGroup == true ? "+ Subgroup" : "+ Group";
+    public Guid? SelectedParent => SelectedRow is { } row ? row.IsGroup ? row.Id : row.Item.ParentId : null;
+    public IReadOnlyList<ShortcutGroup> Groups => _state.Groups.Where(x => x.Kind == Kind)
+        .OrderBy(x => _state.GroupPath(x.Id), StringComparer.CurrentCultureIgnoreCase).ToArray();
+
+    public void SaveShortcut(Shortcut shortcut) =>
+        Commit(ExpandAncestors(_state.SaveShortcut(shortcut), shortcut.GroupId), shortcut.Id);
+
+    public void RemoveShortcut(Shortcut shortcut) => Commit(_state.RemoveShortcut(shortcut.Id));
+    public void SaveGroup(ShortcutGroup group) =>
+        Commit(ExpandAncestors(_state.SaveGroup(group), group.ParentId), group.Id);
+
+    public void RemoveGroup(ShortcutGroup group) => Commit(_state.RemoveGroup(group.Id), group.ParentId);
+
+    public void ToggleGroup(Guid id)
+    {
+        if (IsFiltering) return;
+        try
+        {
+            var group = _state.Groups.Single(x => x.Id == id);
+            Commit(_state.SaveGroup(group with { IsExpanded = !group.IsExpanded }), id);
+        }
+        catch (Exception ex) { Error?.Invoke(ex.Message); }
+    }
+
+    public void MoveSelected(int direction)
+    {
+        if (!CanReorder || SelectedRow is not { } row) return;
+        var next = _state.MoveRelative(row.Id, direction);
+        if (!ReferenceEquals(next, _state)) Commit(next, row.Id);
+    }
+
+    public bool CanDrop(Guid id, Guid? targetId, DropPlacement placement)
+    {
+        if (IsFiltering) return false;
+        try
+        {
+            if (_state.Find(id).Kind != Kind) return false;
+            _ = _state.Drop(id, targetId, placement);
+            return true;
+        }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    public void Drop(Guid id, Guid? targetId, DropPlacement placement)
+    {
+        if (IsFiltering || _state.Find(id).Kind != Kind) return;
+        var next = _state.Drop(id, targetId, placement);
+        var destination = next.Find(id).ParentId;
+        Commit(ExpandAncestors(next, destination), id);
+    }
+
+    private static LauncherState ExpandAncestors(LauncherState state, Guid? parent)
+    {
+        // Validate first so invalid or circular parents cannot be traversed.
+        state.Validate();
+        while (parent is Guid id)
+        {
+            var group = state.Groups.Single(x => x.Id == id);
+            if (!group.IsExpanded) state = state.SaveGroup(group with { IsExpanded = true });
+            parent = group.ParentId;
+        }
+        return state;
+    }
+
+    public void Export(string path)
+    {
+        var dataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BadWolfLauncher");
+        var target = Path.GetFullPath(path);
+        if (new[] { "shortcuts.db", "settings.json" }.Any(x =>
+            string.Equals(target, Path.Combine(dataRoot, x), StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Choose an archive file outside the active database and settings files.");
+        ShortcutExchange.Export(target, _state, Settings);
+    }
+
+    public string Import(LauncherArchive imported, bool replace, Action<LauncherSettings, Action> applySettings)
+    {
+        var next = replace ? imported.Data : _state.Merge(imported.Data);
+        next.Validate();
+        var backup = Path.Combine(_backupDirectory, $"launcher-{DateTime.Now:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}.json");
+        ShortcutExchange.Export(backup, _state, Settings);
+
+        if (imported.Settings is LauncherSettings settings)
+        {
+            // Apply the Windows registrations using the same rollback logic as
+            // the settings editor. Its persistence callback writes settings and
+            // the library; a failed SQLite transaction restores the old JSON.
+            var previous = Settings;
+            applySettings(settings, () =>
+            {
+                SaveSettings(settings);
+                try { _store.Save(next); }
+                catch (Exception importError)
+                {
+                    try { SaveSettings(previous); }
+                    catch (Exception restoreError)
+                    {
+                        throw new InvalidOperationException("Import failed and previous settings could not be restored. " +
+                            "Backup: " + backup + "\n" + importError.Message + "\n" + restoreError.Message,
+                            new AggregateException(importError, restoreError));
+                    }
+                    throw;
+                }
+            });
+        }
+        else
+        {
+            _store.Save(next);
+        }
+
+        _state = next;
+        Refresh();
+        return backup;
+    }
+
+    public void SaveSettings(LauncherSettings settings)
+    {
+        _settingsStore.Save(settings);
+        Settings = settings;
+    }
+
+    private void Commit(LauncherState state, Guid? select = null)
+    {
+        _store.Save(state);
+        _state = state;
+        Refresh(select);
+    }
+
+    private void Refresh(Guid? select = null)
+    {
+        SelectedRow = null;
+        var filtering = IsFiltering;
+        var groups = _state.Groups.Where(x => x.Kind == Kind).ToDictionary(x => x.Id);
+        var shortcuts = _state.Shortcuts.Where(x => x.Kind == Kind).ToDictionary(x => x.Id);
+        var matches = _state.Filter(Kind, Filter).Select(x => x.Id).ToHashSet();
+        var visibleGroups = new HashSet<Guid>();
+        if (filtering)
+        {
+            foreach (var id in matches)
+            {
+                var parent = shortcuts[id].GroupId;
+                while (parent is Guid groupId && visibleGroups.Add(groupId))
+                    parent = groups[groupId].ParentId;
+            }
+        }
+        var rows = new List<TreeRowViewModel>();
+        AddRows(null, 0);
+        VisibleRows = rows;
+        SelectedRow = rows.FirstOrDefault(x => x.Id == select);
+        Changed(nameof(CanReorder));
+
+        void AddRows(Guid? parent, int depth)
+        {
+            foreach (var item in _state.Children(Kind, parent))
+            {
+                if (item.IsGroup)
+                {
+                    if (filtering && !visibleGroups.Contains(item.Id)) continue;
+                    var group = groups[item.Id];
+                    var expanded = filtering || group.IsExpanded;
+                    rows.Add(new(item, null, group, depth, expanded));
+                    if (expanded) AddRows(group.Id, depth + 1);
+                }
+                else if (matches.Contains(item.Id))
+                    rows.Add(new(item, shortcuts[item.Id], null, depth, false));
+            }
+        }
+    }
+}

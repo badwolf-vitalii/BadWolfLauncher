@@ -1,0 +1,1517 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Threading;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Windows.Input;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using BadWolfLauncher.Core;
+using BadWolfLauncher.Controls;
+using BadWolfLauncher.Dialogs;
+using BadWolfLauncher.Services;
+using BadWolfLauncher.ViewModels;
+
+namespace BadWolfLauncher.UiSmokeTests;
+
+internal static class Program
+{
+    [STAThread]
+    public static void Main()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "BadWolfLauncher-ui-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            // Initialize XAML resources without starting the real application:
+            // no global hotkey, tray icon or automatic-startup registration.
+            var app = new App(skipStartup: true);
+            app.InitializeComponent();
+            var text = new TextBox { Style = (Style)app.FindResource(typeof(TextBox)), Text = "Selected text" };
+            text.SelectAll();
+            var foreground = ColorOf(text.Foreground);
+            var background = ColorOf(text.Background);
+            var selection = ColorOf(text.SelectionBrush);
+            var selectionText = ColorOf(text.SelectionTextBrush);
+            var opacity = text.SelectionOpacity;
+            Check(text.SelectionLength == text.Text.Length, "Text selection is active");
+            Check(opacity > 0 && opacity < 1, "Selection overlay is translucent");
+            Check(Contrast(foreground, background) >= 4.5, "Input text contrast");
+            Check(Contrast(selectionText, Blend(background, selection, opacity)) >= 4.5, "Selected glyph contrast");
+            Check(Contrast(Blend(foreground, selection, opacity), Blend(background, selection, opacity)) >= 4.5,
+                "Selection overlay does not obscure existing glyphs");
+
+            var combo = new ComboBoxItem { Style = (Style)app.FindResource(typeof(ComboBoxItem)), Content = "Selected option", IsSelected = true };
+            Check(Contrast(ColorOf(combo.Foreground), ColorOf(combo.Background)) >= 4.5, "Selected dropdown item contrast");
+
+            Check(Contrast(ColorOf((Brush)app.FindResource("Accent")), Colors.White) >= 4.5,
+                  "Primary buttons and selected tabs have readable white text");
+            Check(Contrast(ColorOf((Brush)app.FindResource("Ink")), ColorOf((Brush)app.FindResource("SelectedSurface"))) >= 4.5,
+                  "Selected cards have readable names");
+            Check(Contrast(ColorOf((Brush)app.FindResource("Muted")), ColorOf((Brush)app.FindResource("GroupSurface"))) >= 4.5,
+                  "Group secondary text has sufficient contrast");
+            CheckAdaptiveLayout();
+            CheckThemes(app);
+
+            var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "library.db")),
+                new SettingsStore(Path.Combine(root, "settings.json")));
+            using var window = new MainWindow(model);
+            window.ShowActivated = false;
+            window.Left = -10000;
+            window.Top = -10000;
+            window.Show();
+            window.UpdateLayout();
+            PumpBindings();
+            var list = (ListBox)window.FindName("LibraryList");
+            var a = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Parent");
+            var b = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Child", ParentId: a.Id);
+            var entry = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Example folder", "Description", root, b.Id);
+            model.SaveGroup(a);
+            model.SaveGroup(b);
+            model.SaveShortcut(entry);
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
+            window.UpdateLayout();
+            PumpBindings();
+            Console.WriteLine($"Nested tree: tab={model.SelectedTab}, items={list.Items.Count}, rows={string.Join(", ", model.VisibleRows.Select(x => x.Name))}");
+            Check(list.Items.Count == 3 && model.VisibleRows.Select(x => x.Name).SequenceEqual(new[] { "Parent", "Child", "Example folder" }),
+                "Nested tree XAML and bindings load");
+            Check(model.SelectedEntry?.Id == entry.Id, "New shortcut is selected");
+            Check(model.LibrarySummary == "1 visible shortcut  ·  2 groups" && model.VisibleRows.Last().Depth == 2,
+                  "Library summary and nested card depth follow the visible tree");
+            list.ApplyTemplate();
+            list.Measure(new Size(1080, 550));
+            list.Arrange(new Rect(0, 0, 1080, 550));
+            list.UpdateLayout();
+            Check(VisualDescendants(list).OfType<AdaptiveLibraryPanel>().Any(),
+                  "Main window uses the adaptive card panel");
+            Check(list.ItemContainerGenerator.ContainerFromItem(model.VisibleRows.Last()) is ListBoxItem,
+                  "Card retains the existing selectable item container");
+            model.ToggleGroup(a.Id);
+            Check(model.VisibleRows.Count == 1, "Collapse hides descendants");
+            model.Filter = "example";
+            Check(model.VisibleRows.Count == 3 && model.VisibleRows[0].Expanded && model.IsFiltering,
+                "Filter reveals matching descendants and their ancestors");
+            PumpBindings();
+            var filterBox = (TextBox)window.FindName("FilterBox");
+            Check(window.TryFocusFilter(Key.F3, ModifierKeys.None) &&
+                  filterBox.SelectionLength == filterBox.Text.Length && filterBox.Text == "example",
+                  "F3 selects existing name filter text without clearing it");
+            Check(!window.TryFocusFilter(Key.F3, ModifierKeys.Control) && !window.TryFocusFilter(Key.F2, ModifierKeys.None),
+                  "Only unmodified F3 activates the filter");
+            model.Filter = "";
+            Check(model.VisibleRows.Count == 1 && !model.VisibleRows[0].Expanded, "Clearing filter restores saved collapse state");
+            model.ToggleGroup(a.Id);
+            model.Drop(entry.Id, null, DropPlacement.Root);
+            Check(model.VisibleRows.Last().Id == entry.Id && model.SelectedEntry?.GroupId is null, "Drop changes row order and preserves selection");
+            var tc = entry with { GroupId = null, PreferredMode = LaunchMode.TotalCommander };
+            model.SaveShortcut(tc);
+            PumpBindings();
+            Check(model.CurrentMode == LaunchMode.TotalCommander &&
+                  ((RadioButton)window.FindName("FolderCommanderRadio")).IsChecked == true,
+                  "Folder selection activates its saved toolbar radio");
+            var ps = tc with { Id = Guid.NewGuid(), Name = "Other folder", PreferredMode = LaunchMode.PowerShell };
+            model.SaveShortcut(ps);
+            PumpBindings();
+            Check(((RadioButton)window.FindName("FolderPowerShellRadio")).IsChecked == true,
+                  "Selecting another folder switches the toolbar radio");
+            list.SelectedItem = model.VisibleRows.Single(x => x.Id == tc.Id);
+            PumpBindings();
+            Check(model.CurrentMode == LaunchMode.TotalCommander &&
+                  ((RadioButton)window.FindName("FolderCommanderRadio")).IsChecked == true,
+                  "List selection restores the saved folder mode");
+            var cmd = (RadioButton)window.FindName("FolderCmdRadio");
+            cmd.SetCurrentValue(RadioButton.IsCheckedProperty, true);
+            PumpBindings();
+            Check(model.CurrentMode == LaunchMode.Cmd && model.ModeForLaunch(tc) == LaunchMode.Cmd &&
+                  model.SelectedEntry?.PreferredMode == LaunchMode.TotalCommander,
+                  "Toolbar override changes launch mode without editing the saved shortcut");
+            list.SelectedItem = model.VisibleRows.Single(x => x.Id == ps.Id);
+            list.SelectedItem = model.VisibleRows.Single(x => x.Id == tc.Id);
+            PumpBindings();
+            Check(model.CurrentMode == LaunchMode.TotalCommander, "Reselecting a shortcut restores its preference");
+            var folderModes = LaunchModes.Available(ShortcutKind.Folders);
+            var folderRadioNames = new[] { "FolderExplorerRadio", "FolderCommanderRadio", "FolderCmdRadio", "FolderPowerShellRadio", "FolderGitExtensionsRadio" };
+            for (var index = 0; index < folderModes.Count; index++)
+            {
+                Check(window.TrySelectMode((Key)((int)Key.D1 + index), ModifierKeys.Alt), "Alt+number selects a folder opening mode");
+                PumpBindings();
+                Check(model.CurrentMode == folderModes[index] &&
+                      ((RadioButton)window.FindName(folderRadioNames[index])).IsChecked == true,
+                      "Alt+number updates the corresponding folder radio");
+            }
+            Check(window.TrySelectMode(Key.NumPad2, ModifierKeys.Alt) && model.CurrentMode == LaunchMode.TotalCommander,
+                  "Alt+numpad selects the corresponding opening mode");
+            Check(!window.TrySelectMode(Key.D6, ModifierKeys.Alt) &&
+                  !window.TrySelectMode(Key.D1, ModifierKeys.None) &&
+                  !window.TrySelectMode(Key.D1, ModifierKeys.Control) &&
+                  !window.TrySelectMode(Key.D1, ModifierKeys.Alt | ModifierKeys.Shift) &&
+                  model.SelectedEntry?.PreferredMode == LaunchMode.TotalCommander,
+                  "Unavailable or modified mode shortcuts do not change the stored preference");
+            var folderEditor = new EntryEditor(ShortcutKind.Folders, tc, model.Groups, copy: true);
+            var editorRadios = LogicalDescendants(folderEditor).OfType<RadioButton>().ToArray();
+            Check(editorRadios.Length == 5 && editorRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.TotalCommander,
+                  "Copy editor preselects the original folder preference");
+            Check(editorRadios.Any(x => x.Tag is LaunchMode.GitExtensions), "Folder editor includes Git Extensions");
+            folderEditor.Close();
+            var gitEntry = tc with { PreferredMode = LaunchMode.GitExtensions };
+            model.SaveShortcut(gitEntry);
+            PumpBindings();
+            Check(((RadioButton)window.FindName("FolderGitExtensionsRadio")).IsChecked == true,
+                  "Git Extensions preference selects its toolbar radio");
+
+            model.SelectedTab = 1;
+            var filePath = Path.Combine(root, "source.txt");
+            File.WriteAllText(filePath, "test");
+            var file = new Shortcut(Guid.NewGuid(), ShortcutKind.Files, "Source", "", filePath, null,
+                PreferredMode: LaunchMode.NotepadPlusPlus);
+            model.SaveShortcut(file);
+            PumpBindings();
+            var fileModes = LaunchModes.Available(ShortcutKind.Files);
+            var fileRadioNames = new[] { "FileDefaultRadio", "FileNotepadRadio", "FileFirefoxRadio", "FileVisualStudioRadio" };
+            for (var index = 0; index < fileModes.Count; index++)
+            {
+                Check(window.TrySelectMode((Key)((int)Key.D1 + index), ModifierKeys.Alt), "Alt+number selects a file opening mode");
+                PumpBindings();
+                Check(model.CurrentMode == fileModes[index] &&
+                      ((RadioButton)window.FindName(fileRadioNames[index])).IsChecked == true,
+                      "Alt+number updates the corresponding file radio");
+            }
+            Check(!window.TrySelectMode(Key.D5, ModifierKeys.Alt), "Alt+5 is unused for files");
+            Check(window.TrySelectMode(Key.D2, ModifierKeys.Alt), "Restore file mode for existing tests");
+            Check(model.CurrentMode == LaunchMode.NotepadPlusPlus &&
+                  ((RadioButton)window.FindName("FileNotepadRadio")).IsChecked == true,
+                  "File selection activates its saved toolbar radio");
+            model.SaveShortcut(file with { PreferredMode = LaunchMode.VisualStudio });
+            PumpBindings();
+            Check(((RadioButton)window.FindName("FileVisualStudioRadio")).IsChecked == true,
+                  "Editing the saved file mode updates the toolbar");
+            var fileEditor = new EntryEditor(ShortcutKind.Files, file, model.Groups);
+            var fileRadios = LogicalDescendants(fileEditor).OfType<RadioButton>().ToArray();
+            Check(fileRadios.Length == 4 && fileRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.NotepadPlusPlus,
+                  "File editor shows all supported modes and its current preference");
+            var editTarget = LogicalDescendants(fileEditor).OfType<TextBox>().Single(x => x.Text == filePath);
+            editTarget.Text = Path.Combine(root, "page.html");
+            Check(fileRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.NotepadPlusPlus,
+                "Editing an existing file retains the saved mode when its target changes");
+            fileEditor.Close();
+
+            Check(WindowsLauncher.ClassifyAssociatedExecutable(@"C:\Program Files\Notepad++\NOTEPAD++.EXE") == LaunchMode.NotepadPlusPlus,
+                "Notepad++ executable association is recognized");
+            Check(WindowsLauncher.ClassifyAssociatedExecutable("\"C:\\Program Files\\Mozilla Firefox\\firefox.exe\"") == LaunchMode.Firefox,
+                "Quoted Firefox executable association is recognized");
+            Check(WindowsLauncher.ClassifyAssociatedExecutable(@"C:\VS\Common7\IDE\devenv.exe") == LaunchMode.VisualStudio &&
+                  WindowsLauncher.ClassifyAssociatedExecutable(@"C:\VS\VSLauncher.exe") == LaunchMode.VisualStudio,
+                "Visual Studio and its version selector are recognized");
+            Check(WindowsLauncher.ClassifyAssociatedExecutable("WINWORD.EXE") == LaunchMode.Default &&
+                  WindowsLauncher.ClassifyAssociatedExecutable(null) == LaunchMode.Default,
+                "Unsupported or missing association keeps Default");
+            Check(WindowsLauncher.DetectFileLaunchMode(Path.Combine(root, "unknown.bw" + Guid.NewGuid().ToString("N"))) == LaunchMode.Default,
+                "Windows association query handles unregistered extensions");
+
+            var queried = new List<string>();
+            var newEditor = new EntryEditor(ShortcutKind.Files, null, model.Groups, detectFileMode: path =>
+            {
+                queried.Add(path);
+                return Path.GetExtension(path).ToLowerInvariant() switch
+                {
+                    ".txt" => LaunchMode.NotepadPlusPlus,
+                    ".html" => LaunchMode.Firefox,
+                    ".sln" => LaunchMode.VisualStudio,
+                    _ => LaunchMode.Default
+                };
+            });
+            var newRadios = LogicalDescendants(newEditor).OfType<RadioButton>().ToArray();
+            var editorTextBoxes = LogicalDescendants(newEditor).OfType<TextBox>().ToArray();
+            var targetBox = editorTextBoxes.Single(x => x.Name == "TargetBox");
+            var nameBox = editorTextBoxes.Single(x => x.Name == "NameBox");
+            Check(Array.IndexOf(editorTextBoxes, targetBox) < Array.IndexOf(editorTextBoxes, nameBox),
+                  "Target path precedes the name field");
+            Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.Default, "New file editor starts with Default");
+            targetBox.Text = filePath;
+            Check(nameBox.Text == "source", "New file editor suggests the filename without extension");
+            targetBox.Text = Path.Combine(root, "example.report.txt");
+            Check(nameBox.Text == "example.report", "Changing a target refreshes the automatically suggested name");
+            targetBox.Text = filePath;
+            Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.NotepadPlusPlus &&
+                  queried.Last() == filePath, "Setting a new file target automatically selects its associated editor");
+            newRadios.Single(x => x.Tag is LaunchMode mode && mode == LaunchMode.Default).IsChecked = true;
+            nameBox.Text = "Manual choice";
+            Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.Default,
+                "Manual mode choice survives unrelated field edits");
+            targetBox.Text = Path.Combine(root, "page.html");
+            Check(nameBox.Text == "Manual choice", "Changing the target preserves a manually chosen name");
+            Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.Firefox, "A new target refreshes the automatic selection");
+            targetBox.Text = Path.Combine(root, "project.sln");
+            Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.VisualStudio, "Visual Studio association updates radio");
+            targetBox.Text = Path.Combine(root, "document.docx");
+            Check(newRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.Default, "An unsupported associated app selects Default");
+            newEditor.Close();
+
+            var copyEditor = new EntryEditor(ShortcutKind.Files, file, model.Groups, copy: true,
+                detectFileMode: _ => throw new Exception("Copy must not query associations"));
+            var copyRadios = LogicalDescendants(copyEditor).OfType<RadioButton>().ToArray();
+            LogicalDescendants(copyEditor).OfType<TextBox>().Single(x => x.Text == filePath).Text = Path.Combine(root, "other.html");
+            Check(copyRadios.Single(x => x.IsChecked == true).Tag is LaunchMode.NotepadPlusPlus,
+                "Copy editor preserves the source preference");
+            copyEditor.Close();
+
+            var linkPath = Path.Combine(root, "Test application.lnk");
+            var linkPlan = new LaunchPlan(linkPath, Array.Empty<string>(), null, true);
+            var startInfo = WindowsLauncher.CreateStartInfo(linkPlan);
+            Check(startInfo.UseShellExecute && startInfo.Verb == "runas" && startInfo.FileName == linkPath &&
+                  string.IsNullOrEmpty(startInfo.WorkingDirectory), "Administrator request uses standard shell verb and original link");
+            var policy = WindowsLauncher.DescribeLaunchError(linkPlan, new Win32Exception(1260));
+            Check(policy.Contains("1260") && policy.Contains("AppLocker/CodeIntegrity") &&
+                  policy.Contains("Administrator (runas)") && policy.Contains(linkPath),
+                  "Policy denial identifies target, requested elevation and error code");
+            var userPrograms = Path.Combine(root, "User programs");
+            var commonPrograms = Path.Combine(root, "Common programs");
+            var toolsFolder = Path.Combine(userPrograms, "Tools");
+            Directory.CreateDirectory(toolsFolder);
+            Directory.CreateDirectory(commonPrograms);
+            var userShortcut = Path.Combine(toolsFolder, "Example.lnk");
+            var commonShortcut = Path.Combine(commonPrograms, "Example.lnk");
+            File.WriteAllText(userShortcut, "");
+            File.WriteAllText(commonShortcut, "");
+            File.WriteAllText(Path.Combine(toolsFolder, "Ignore.txt"), "");
+            var catalog = StartMenuCatalog.Read(new[]
+            {
+                (userPrograms, "Current user"), (commonPrograms, "All users"),
+                (userPrograms, "Duplicate root"), (Path.Combine(root, "Missing"), "Missing")
+            });
+            Check(catalog.Count == 2, "Start menu catalog discovers only distinct classic shortcuts");
+            Check(catalog.Any(x => x.FilePath == userShortcut && x.Name == "Example" &&
+                  x.DisplayName.Contains("Tools") && x.DisplayName.Contains("Current user")),
+                  "Catalog preserves nested paths and current-user scope");
+            Check(catalog.Any(x => x.FilePath == commonShortcut && x.DisplayName.Contains("All users")),
+                  "Catalog includes all-users shortcuts");
+            var picker = new StartMenuPicker(catalog);
+            var catalogFilter = LogicalDescendants(picker).OfType<TextBox>().Single();
+            var catalogChoices = LogicalDescendants(picker).OfType<ComboBox>().Single();
+            catalogFilter.Text = "Tools";
+            Check(catalogChoices.Items.Count == 1 &&
+                  catalogChoices.SelectedItem is StartMenuShortcut chosen && chosen.FilePath == userShortcut,
+                  "Start menu picker filters original shortcuts");
+            catalogFilter.Text = "No matching item";
+            Check(catalogChoices.Items.Count == 0 && picker.Result is null, "Catalog does not create or launch a shortcut while browsing");
+            picker.Close();
+            var applicationEditor = new EntryEditor(ShortcutKind.Applications, null, Array.Empty<ShortcutGroup>());
+            Check(LogicalDescendants(applicationEditor).OfType<Button>().Any(x => Equals(x.Content, "Choose from Start menu…")),
+                  "Application editor exposes the Start menu shortcut picker");
+            var appTarget = LogicalDescendants(applicationEditor).OfType<TextBox>().Single(x => x.Name == "TargetBox");
+            var appName = LogicalDescendants(applicationEditor).OfType<TextBox>().Single(x => x.Name == "NameBox");
+            var appArguments = LogicalDescendants(applicationEditor).OfType<TextBox>().Single(x => x.Name == "ArgumentsBox");
+            appTarget.Text = userShortcut;
+            Check(appName.Text == "Example", "Start menu target suggests the name without .lnk");
+            var exe = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+            appTarget.Text = exe;
+            Check(appName.Text == "notepad" && appArguments.Text == "", "Application editor suggests an extensionless name and has an empty arguments field");
+            applicationEditor.Close();
+
+            const string arguments = "--profile \"Work profile\" --mode test";
+            var appEntry = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "My application", "", exe, null, LaunchArguments: arguments);
+            var appCopy = new EntryEditor(ShortcutKind.Applications, appEntry, Array.Empty<ShortcutGroup>(), copy: true);
+            Check(LogicalDescendants(appCopy).OfType<TextBox>().Single(x => x.Name == "ArgumentsBox").Text == arguments,
+                  "Copy editor retains application arguments");
+            appCopy.Close();
+            var appStart = WindowsLauncher.CreateStartInfo(new LaunchPlan(exe, Array.Empty<string>(), Path.GetDirectoryName(exe), true, arguments));
+            Check(appStart.UseShellExecute && appStart.Verb == "runas" && appStart.Arguments == arguments &&
+                  appStart.ArgumentList.Count == 0, "Application arguments pass verbatim to the unchanged Windows Shell launch");
+            Check(EntryEditor.SuggestName(ShortcutKind.Folders, Path.Combine(root, "folder.v1")) == "folder.v1",
+                  "Folder names keep their dots");
+
+            // Create a trusted temporary shortcut for icon extraction only. Do not execute it.
+            var realLink = Path.Combine(root, "Icon test.lnk");
+            var customIcon = Path.Combine(root, "Custom application icon.ico");
+            using (var stream = File.Create(customIcon))
+                System.Drawing.SystemIcons.Information.Save(stream);
+            var shellType = Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!;
+            object shell = Activator.CreateInstance(shellType)!;
+            object? linkObject = null;
+            try
+            {
+                linkObject = ((dynamic)shell).CreateShortcut(realLink);
+                ((dynamic)linkObject).TargetPath = exe;
+                ((dynamic)linkObject).IconLocation = customIcon + ",0";
+                ((dynamic)linkObject).Save();
+            }
+            finally
+            {
+                if (linkObject is not null) Marshal.FinalReleaseComObject(linkObject);
+                Marshal.FinalReleaseComObject(shell);
+            }
+            var iconEntry = appEntry with { Target = realLink, LaunchArguments = null };
+            Check(ShortcutIconConverter.GetIconLookup(iconEntry) == (realLink, true) &&
+                  ShortcutIconConverter.GetIconLookup(appEntry) == (exe, true),
+                  "Real local application shortcuts and executables use their distinct paths for icon lookup");
+            Check(ShortcutIconConverter.ReadIcon(realLink, false, true) is ImageSource,
+                  "Windows Shell extracts an icon from the real .lnk");
+            var converter = new ShortcutIconConverter();
+            var displayedIcon = converter.Convert(iconEntry, typeof(ImageSource), null!, CultureInfo.InvariantCulture)
+                as System.Windows.Media.Imaging.BitmapSource;
+            var expectedIcon = ShortcutIconConverter.ReadBaseIcon(customIcon) as System.Windows.Media.Imaging.BitmapSource;
+            Check(displayedIcon is not null && expectedIcon is not null,
+                  "Application shortcut converter displays a real icon");
+            Check(SameIconPixels(displayedIcon!, expectedIcon!),
+                  "Shortcut displays its custom base icon without the arrow overlay");
+            Check(File.Exists(realLink), "Icon extraction retains the original Windows shortcut");
+            Check(converter.Convert(iconEntry with { Target = Path.Combine(root, "Missing shortcut.lnk") },
+                  typeof(ImageSource), null!, CultureInfo.InvariantCulture) is ImageSource,
+                  "Missing shortcut has a fallback icon");
+            const int ctrl = 0xA2, alt = 0xA4, win = 0x5B, f9 = 0x78, o = 0x4F, shift = 0xA0;
+            var chord = new ModifierChord();
+            bool Press(int key) => chord.Update(key, true);
+            bool Release(int key) => chord.Update(key, false);
+
+            Check(!Press(ctrl) && !Press(alt) && !Press(win) && !Press(win),
+                  "Holding Ctrl+Alt+Win does not activate or repeat");
+            Check(!Release(win) && !Release(alt) && Release(ctrl),
+                  "Pure Ctrl+Alt+Win activates only on the last modifier release");
+            Check(!Release(ctrl), "Duplicate key-up does not reopen the launcher");
+
+            Check(!Press(win) && !Press(ctrl) && !Press(alt) &&
+                  !Release(ctrl) && !Release(win) && Release(alt),
+                  "Any modifier press and release order works");
+            Check(!Press(ctrl) && !Press(alt) && !Release(alt) && !Release(ctrl),
+                  "Incomplete chord does not activate");
+
+            foreach (var extra in new[] { f9, o, shift })
+            {
+                Check(!Press(ctrl) && !Press(alt) && !Press(win) &&
+                      !Press(extra) && !Release(extra) &&
+                      !Release(ctrl) && !Release(alt) && !Release(win),
+                      $"Extra key 0x{extra:X} cancels the chord even when released first");
+            }
+            Check(!Press(ctrl) && !Press(f9) && !Release(f9) && !Press(alt) && !Press(win) &&
+                  !Release(win) && !Release(alt) && !Release(ctrl),
+                  "An extra key pressed before completing the chord cancels it");
+            Check(!Press(o) && !Press(ctrl) && !Press(alt) && !Press(win) &&
+                  !Release(win) && !Release(alt) && !Release(ctrl) && !Release(o),
+                  "An already-held extra key cancels the chord");
+            Check(!Press(ctrl) && !Press(alt) && !Press(win) && !Release(win) &&
+                  !Press(o) && !Release(o) && !Release(alt) && !Release(ctrl),
+                  "An extra key after partial modifier release still cancels");
+            Check(!Press(ctrl) && !Press(alt) && !Press(win) && !Press(f9) && !Press(f9) &&
+                  !Release(win) && !Release(alt) && !Release(ctrl) && !Release(f9),
+                  "Extra-key repeats and release order do not trigger the launcher");
+            Check(!Press(ctrl) && !Press(alt) && !Press(win) &&
+                  !Release(ctrl) && !Release(alt) && Release(win),
+                  "A clean gesture works immediately after a cancelled gesture");
+            Check(!Press(0xA3) && !Press(0xA5) && !Press(0x5C) &&
+                  !Release(0x5C) && !Release(0xA5) && Release(0xA3),
+                  "Right-hand modifiers support the pure chord");
+            Check(!Press(ctrl) && !Press(0xA3) && !Press(alt) && !Press(win) &&
+                  !Release(ctrl) && !Release(win) && !Release(alt) && Release(0xA3),
+                  "Both physical Ctrl keys must be released before activation");
+            chord.Reset(new[] { ctrl, alt, win });
+            Check(!Release(win) && !Release(ctrl) && !Release(alt),
+                  "Enabling during a held chord does not activate on release");
+            Check(!Press(ctrl) && !Press(alt) && !Press(win), "A new gesture can be tracked");
+            chord.Cancel();
+            Check(!Release(ctrl) && !Release(alt) && !Release(win),
+                  "Uncertain keyboard input cancels a pending gesture");
+            Check(!Press(ctrl) && !Press(alt) && !Press(win) &&
+                  !Release(ctrl) && !Release(alt) && Release(win),
+                  "A cancellation without a key-up does not poison future gestures");
+
+            Check(ModifierHotkey.NormalizeKey(0x11, 0x1D, 0) == ctrl &&
+                  ModifierHotkey.NormalizeKey(0x11, 0x1D, 2) == 0xA3 &&
+                  ModifierHotkey.NormalizeKey(0x12, 0x38, 0) == alt &&
+                  ModifierHotkey.NormalizeKey(0x12, 0x38, 2) == 0xA5,
+                  "Raw Input normalizes left and right Ctrl/Alt independently");
+            Check(ModifierHotkey.NormalizeKey(0x10, 0x36, 0) == 0xA1 &&
+                  ModifierHotkey.NormalizeKey(0x11, 0x1D, 4) == 0x13 &&
+                  ModifierHotkey.NormalizeKey(f9, 0x43, 0) == f9,
+                  "Raw Input preserves cancellation keys and does not mistake Pause for Ctrl");
+
+            // Register only against a temporary HWND; never inject or send
+            // real keyboard events during automated tests.
+            using (var inputWindow = new System.Windows.Interop.HwndSource(
+                new System.Windows.Interop.HwndSourceParameters("BadWolfLauncher raw input smoke test")
+                { Width = 1, Height = 1, WindowStyle = 0 }))
+            using (var modifierMonitor = new ModifierHotkey(inputWindow, () => { }))
+            {
+                modifierMonitor.SetEnabled(true);
+                Check(modifierMonitor.Enabled, "Raw Input registration succeeds");
+                modifierMonitor.SetEnabled(false);
+                Check(!modifierMonitor.Enabled, "Raw Input registration can be removed");
+                modifierMonitor.SetEnabled(true);
+                Check(modifierMonitor.Enabled, "Raw Input can be re-enabled");
+            }
+
+            CheckHotkeyPunctuation(root);
+            CheckBranding(window);
+            CheckShortcutLabels(window);
+            CheckLibraryShortcuts(window, model, root);
+            CheckZoom(window, model, root);
+            CheckFilterAndKeyboardLaunch(root);
+            CheckArrowNavigation(root);
+            CheckRecentFiles(root);
+            CheckLibraryAndSettingsImport(root);
+            var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false, ZoomPercent = 130 }, _ => { });
+            Check(LogicalDescendants(settingsEditor).OfType<CheckBox>().Any(x =>
+                Equals(x.Content, "Also open with Ctrl+Alt+Win") && x.IsChecked == false),
+                "Settings editor exposes the additional modifier hotkey toggle");
+            var zoomChoice = LogicalDescendants(settingsEditor).OfType<ComboBox>().Single(x => x.Name == "ZoomChoice");
+            Check(zoomChoice.Items.Count == 11 && Equals(zoomChoice.SelectedValue, 130), "Settings shows the stored interface scale and all supported values");
+            settingsEditor.ApplyZoom(140);
+            Check(Equals(zoomChoice.SelectedValue, 140), "An open settings editor stays synchronized with wheel zoom");
+            Check(Math.Abs(((FrameworkElement)settingsEditor.Content).LayoutTransform.Value.M11 - 1.4) < 0.0001,
+                  "Settings dialog contents scale together");
+            settingsEditor.Close();
+            CheckRenderedLibrary(root);
+            Check(WindowsLauncher.DisplayName(LaunchMode.GitExtensions) == "Git Extensions", "Git Extensions has a readable label");
+            var configuredGitExtensions = new LauncherSettings();
+            configuredGitExtensions.ProgramPaths[LaunchMode.GitExtensions] = exe;
+            Check(new WindowsLauncher(() => configuredGitExtensions).Resolve(LaunchMode.GitExtensions) == exe,
+                  "Configured Git Extensions executable is resolved");
+            Console.WriteLine("All BadWolfLauncher WPF smoke tests passed.");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            yield return child;
+            foreach (var descendant in VisualDescendants(child)) yield return descendant;
+        }
+    }
+
+    private static void CheckThemes(App app)
+    {
+        ThemeManager.Apply(LauncherTheme.Light);
+        var text = new TextBox { Style = (Style)app.FindResource(typeof(TextBox)), Text = "Theme test" };
+        var combo = new ComboBoxItem { Style = (Style)app.FindResource(typeof(ComboBoxItem)), Content = "Selected", IsSelected = true };
+        var button = new Button { Style = (Style)app.FindResource("PrimaryButton"), Content = "Save" };
+        var panel = new StackPanel();
+        panel.Children.Add(text);
+        panel.Children.Add(combo);
+        panel.Children.Add(button);
+        var host = new Window
+        {
+            Width = 320, Height = 210, Left = -10000, Top = -10000,
+            WindowStyle = WindowStyle.None, ShowActivated = false,
+            ShowInTaskbar = false, Content = panel
+        };
+        host.Show();
+        host.UpdateLayout();
+        PumpBindings();
+        var lightBackground = ColorOf(text.Background);
+        Check(lightBackground == Colors.White, "Light theme starts with the expected input surface");
+
+        try
+        {
+            foreach (var theme in new[] { LauncherTheme.Dark, LauncherTheme.Light })
+            {
+                ThemeManager.Apply(theme);
+                PumpBindings();
+                host.UpdateLayout();
+                var bg = ColorOf(text.Background);
+                var fg = ColorOf(text.Foreground);
+                var expected = theme == LauncherTheme.Dark ? Color.FromRgb(28, 39, 57) : Colors.White;
+                Console.WriteLine($"Theme {theme}: control={bg}, application={ColorOf((Brush)app.FindResource("InputSurface"))}, window={ColorOf((Brush)host.FindResource("InputSurface"))}, light={lightBackground}");
+                Check(bg == expected && (theme == LauncherTheme.Dark) == (bg != lightBackground), "Existing controls update when switching " + theme);
+                Check(Contrast(fg, bg) >= 4.5 && Contrast(ColorOf(text.CaretBrush), bg) >= 4.5, theme + " input and caret contrast");
+                Check(Contrast(fg, Blend(bg, ColorOf(text.SelectionBrush), text.SelectionOpacity)) >= 4.5 &&
+                      Contrast(Blend(fg, ColorOf(text.SelectionBrush), text.SelectionOpacity),
+                          Blend(bg, ColorOf(text.SelectionBrush), text.SelectionOpacity)) >= 4.5, theme + " selection contrast");
+                Check(Contrast(ColorOf(combo.Foreground), ColorOf(combo.Background)) >= 4.5, theme + " dropdown selection contrast");
+                Check(Contrast(ColorOf(button.Foreground), ColorOf(button.Background)) >= 4.5, theme + " primary action contrast");
+                Check(Contrast(ColorOf((Brush)app.FindResource("Muted")), ColorOf((Brush)app.FindResource("GroupSurface"))) >= 4.5,
+                      theme + " secondary text contrast");
+                text.IsEnabled = false;
+                Check(Contrast(ColorOf(text.Foreground), ColorOf(text.Background)) >= 4.5, theme + " disabled input contrast");
+                text.IsEnabled = true;
+            }
+        }
+        finally { host.Close(); }
+    }
+
+    private static void CheckLibraryAndSettingsImport(string root)
+    {
+        var directory = Path.Combine(root, "import-settings");
+        Directory.CreateDirectory(directory);
+        var store = new ShortcutStore(Path.Combine(directory, "library.db"));
+        var settingsStore = new SettingsStore(Path.Combine(directory, "settings.json"));
+        var backupDirectory = Path.Combine(directory, "backups");
+        var original = new LauncherSettings { Theme = LauncherTheme.Dark, ZoomPercent = 100, StartWithWindows = false };
+        original.ProgramPaths[LaunchMode.Firefox] = Path.Combine(directory, "local.exe");
+        File.WriteAllText(original.ProgramPaths[LaunchMode.Firefox], "");
+        settingsStore.Save(original);
+        var model = new MainViewModel(store, settingsStore, backupDirectory);
+        var existing = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Local folder", "", directory, null);
+        model.SaveShortcut(existing);
+        var exportPath = Path.Combine(directory, "export.json");
+        model.Export(exportPath);
+        Check(ShortcutExchange.Import(exportPath).Settings?.ProgramPaths[LaunchMode.Firefox] ==
+              original.ProgramPaths[LaunchMode.Firefox], "The launcher exports its actual current settings");
+
+        var importedSettings = new LauncherSettings
+        {
+            Theme = LauncherTheme.Light, ZoomPercent = 130, StartWithWindows = false,
+            EnableModifierHotkey = false, Hotkey = new HotkeySettings { Key = "F8" }
+        };
+        importedSettings.ProgramPaths[LaunchMode.Firefox] = Path.Combine(directory, "missing.exe");
+        importedSettings.ProgramPaths[LaunchMode.GitExtensions] = original.ProgramPaths[LaunchMode.Firefox];
+        var remote = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Imported folder", "", root, null);
+        var incomingPath = Path.Combine(directory, "incoming.json");
+        ShortcutExchange.Export(incomingPath, LauncherState.Empty.SaveShortcut(remote), importedSettings);
+        var incoming = ShortcutExchange.Import(incomingPath);
+
+        var applied = 0;
+        // Exercise the real persistence callback without touching the actual
+        // Windows global hotkeys or startup registration during UI smoke tests.
+        void Apply(LauncherSettings selected, Action persist)
+        {
+            Check(selected.Theme == importedSettings.Theme, "Imported settings are passed to the live registration path");
+            applied++;
+            persist();
+        }
+
+        var backup = model.Import(incoming, false, Apply);
+        var before = ShortcutExchange.Import(backup);
+        Check(before.Data.Shortcuts.Single().Id == existing.Id &&
+              before.Settings is { ZoomPercent: 100 } previousSettings &&
+              previousSettings.ProgramPaths[LaunchMode.Firefox] == original.ProgramPaths[LaunchMode.Firefox],
+              "The pre-import backup includes the previous library and settings");
+        Check(store.Load().Shortcuts.Count == 2 && applied == 1 &&
+              model.Settings.Theme == LauncherTheme.Light && settingsStore.Load().ZoomPercent == 130 &&
+              !model.Settings.ProgramPaths.ContainsKey(LaunchMode.Firefox) &&
+              settingsStore.Load().ProgramPaths[LaunchMode.GitExtensions] == original.ProgramPaths[LaunchMode.Firefox],
+              "Merge keeps existing shortcuts and applies sanitized archived settings");
+
+        var editor = new SettingsEditor(model.Settings, _ => { });
+        try
+        {
+            var boxes = LogicalDescendants(editor).OfType<TextBox>().Select(x => x.Text).ToArray();
+            Check(boxes.Length == 5 && boxes.Count(x => x == "") == 4 &&
+                  boxes.Contains(original.ProgramPaths[LaunchMode.Firefox]),
+                  "Missing external applications are blank in the actual Settings editor");
+        }
+        finally { editor.Close(); }
+
+        model.Import(incoming, true, Apply);
+        Check(store.Load().Shortcuts.Single().Id == remote.Id && applied == 2 &&
+              settingsStore.Load().Hotkey == importedSettings.Hotkey,
+              "Replace restores the library and settings");
+
+        var legacy = incoming with { Version = 2, Settings = null };
+        model.Import(legacy, true, (_, _) => throw new InvalidOperationException("Legacy settings must not be applied"));
+        Check(applied == 2 && model.Settings.ZoomPercent == 130 && settingsStore.Load().Theme == LauncherTheme.Light,
+              "Legacy archives keep the current settings");
+
+        var rejected = incoming with { Data = LauncherState.Empty };
+        try
+        {
+            model.Import(rejected, true, (_, _) => throw new InvalidOperationException("Hotkey conflict"));
+            throw new Exception("Expected import registration failure");
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "Hotkey conflict") { }
+        Check(store.Load().Shortcuts.Single().Id == remote.Id && settingsStore.Load().ZoomPercent == 130,
+              "A failed settings registration leaves the existing library and settings untouched");
+
+        // Simulate a database write failure after settings have been saved:
+        // temporarily hold a directory in place of the database file.
+        var databasePath = Path.Combine(directory, "library.db");
+        var savedDatabasePath = databasePath + ".saved";
+        File.Move(databasePath, savedDatabasePath);
+        Directory.CreateDirectory(databasePath);
+        try
+        {
+            var replacement = incoming with { Settings = original, Data = LauncherState.Empty };
+            var failed = false;
+            try { model.Import(replacement, true, (_, persist) => persist()); }
+            catch (Microsoft.Data.Sqlite.SqliteException) { failed = true; }
+            Check(failed && settingsStore.Load().ZoomPercent == 130 &&
+                  model.Settings.Theme == LauncherTheme.Light,
+                  "A failed library write restores the previous settings");
+        }
+        finally
+        {
+            Directory.Delete(databasePath);
+            File.Move(savedDatabasePath, databasePath);
+        }
+        Check(store.Load().Shortcuts.Single().Id == remote.Id,
+              "The original database survives a failed import");
+    }
+
+    private static void CheckRecentFiles(string root)
+    {
+        var executable = Path.Combine(root, "recent example.exe");
+        var firstPath = Path.Combine(root, "Recent first.txt");
+        var secondPath = Path.Combine(root, "Recent second.txt");
+        File.WriteAllText(executable, "Fixture; never executed.");
+        File.WriteAllText(firstPath, "");
+        File.WriteAllText(secondPath, "");
+        var documents = RecentDocuments.BuildDocuments(executable, "--profile \"Work profile\"", root,
+            new[] { firstPath, firstPath, secondPath, executable, root, "relative.txt" });
+        Check(documents.Select(x => x.Path).SequenceEqual(new[] { firstPath, secondPath }),
+              "Recent files preserve order, deduplicate paths, and exclude applications and folders");
+        var normal = documents[0].CreatePlan(false);
+        var elevated = documents[1].CreatePlan(true);
+        Check(normal.FileName == executable && normal.Arguments.SequenceEqual(new[] { "--profile", "Work profile", firstPath }) &&
+              normal.WorkingDirectory == root && !normal.Elevated && normal.RawArguments is null,
+              "Recent file launches in the selected executable with separately quoted arguments");
+        Check(elevated.Elevated && elevated.Arguments.Last() == secondPath &&
+              WindowsLauncher.CreateStartInfo(elevated).Verb == "runas",
+              "Recent administrator launch uses the existing Windows Shell runas verb");
+        Check(RecentDocuments.ReadRecentPaths("BadWolfLauncher.Test." + Guid.NewGuid().ToString("N"), executable).Count == 0,
+              "Native Recent API returns no documents for a nonexistent application ID");
+        Check(RecentDocuments.Read(new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Folder", "", root, null)).Count == 0,
+              "Recent provider is limited to applications");
+
+        var launches = new List<LaunchPlan>();
+        var reads = 0;
+        var available = false;
+        var uiThread = Environment.CurrentManagedThreadId;
+        var workerThread = 0;
+        var apartment = ApartmentState.Unknown;
+        string? queriedTarget = null;
+        using var releaseRead = new ManualResetEventSlim(true);
+        using var readStarted = new ManualResetEventSlim(false);
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "recent-files.db")),
+            new SettingsStore(Path.Combine(root, "recent-files-settings.json")));
+        using var window = new MainWindow(model, plan => { launches.Add(plan); return true; }, entry =>
+        {
+            Interlocked.Increment(ref reads);
+            workerThread = Environment.CurrentManagedThreadId;
+            apartment = Thread.CurrentThread.GetApartmentState();
+            queriedTarget = entry.Target;
+            readStarted.Set();
+            if (!releaseRead.Wait(TimeSpan.FromSeconds(15))) return Array.Empty<RecentDocument>();
+            return available ? documents : Array.Empty<RecentDocument>();
+        });
+        window.ShowActivated = false;
+        window.Left = -10000;
+        window.Top = -10000;
+        window.Show();
+        Check(!window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) && reads == 0,
+              "Alt+Enter is inactive outside Applications");
+        model.SelectedTab = 3;
+        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) && reads == 0,
+              "Alt+Enter without a selected application does nothing");
+        var entry = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Recent example", "", executable, null);
+        model.SaveShortcut(entry);
+        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, true) && reads == 0,
+              "Held Alt+Enter does not query or open another dialog");
+        var overlay = (Grid)window.FindName("RecentBusyOverlay");
+        var progress = (ProgressBar)window.FindName("RecentBusyProgress");
+        Check(overlay.Visibility == Visibility.Collapsed && !progress.IsIndeterminate,
+              "The busy indicator starts hidden");
+
+        // A deliberately slow lookup must leave the dispatcher responsive.
+        releaseRead.Reset();
+        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false) &&
+              window.IsLoadingRecentFiles && overlay.Visibility == Visibility.Visible && progress.IsIndeterminate,
+              "Alt+Enter shows the animated busy indicator immediately");
+        PumpUntil(() => readStarted.IsSet);
+        Check(queriedTarget == executable && workerThread != uiThread && apartment == ApartmentState.STA,
+              "The selected application is queried on a separate STA thread");
+        Check(window.IsLoadingRecentFiles && overlay.IsVisible && progress.IsIndeterminate,
+              "The indicator stays visible while the dispatcher processes events");
+        window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false);
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt);
+        window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false);
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.None);
+        Check(Volatile.Read(ref reads) == 1 && launches.Count == 0,
+              "Additional Recent and launch requests are ignored while busy");
+        releaseRead.Set();
+        PumpUntil(() => !window.IsLoadingRecentFiles);
+        Check(reads == 1 && launches.Count == 0 && window.OwnedWindows.Count == 0 && window.IsVisible &&
+              overlay.Visibility == Visibility.Collapsed && !progress.IsIndeterminate,
+              "An empty Recent list hides the indicator without opening a dialog or launching anything");
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt);
+        PumpUntil(() => !window.IsLoadingRecentFiles);
+        Check(reads == 2 && launches.Count == 0 && window.OwnedWindows.Count == 0 && window.IsVisible &&
+              overlay.Visibility == Visibility.Collapsed,
+              "Alt+double left-click with no recent files does not fall back to launching the application");
+
+        var attempts = new List<(RecentDocument Document, bool Elevated)>();
+        var dialog = new RecentFilesDialog("Example", documents, (file, runAs) => { attempts.Add((file, runAs)); return false; });
+        var list = LogicalDescendants(dialog).OfType<ListBox>().Single(x => x.Name == "RecentFiles");
+        Check(list.Items.Count == 2 && ReferenceEquals(list.SelectedItem, documents[0]), "Recent dialog selects its first document");
+        Check(dialog.TryHandleKey(Key.Enter, ModifierKeys.None, false) &&
+              attempts.Count == 1 && attempts[0] == (documents[0], false), "Enter opens the selected recent file normally");
+        list.SelectedIndex = 1;
+        Check(dialog.TryHandleKey(Key.Enter, ModifierKeys.Shift, false) &&
+              attempts.Count == 2 && attempts[1] == (documents[1], true), "Shift+Enter requests elevation for the selected recent file");
+        Check(dialog.TryHandleKey(Key.Enter, ModifierKeys.Shift, true) &&
+              !dialog.TryHandleKey(Key.Enter, ModifierKeys.Alt, false) && attempts.Count == 2,
+              "Recent dialog ignores repeated Enter and other modifier combinations");
+        list.SelectedIndex = -1;
+        Check(dialog.TryHandleKey(Key.Enter, ModifierKeys.None, false) && attempts.Count == 2,
+              "No document selection means no launch");
+        Check(RecentFilesDialog.IsDoubleClick(documents[0], MouseButton.Left, documents[0], MouseButton.Left, 2) &&
+              RecentFilesDialog.IsDoubleClick(documents[0], MouseButton.Right, documents[0], MouseButton.Right, 2) &&
+              !RecentFilesDialog.IsDoubleClick(documents[0], MouseButton.Left, documents[1], MouseButton.Left, 2) &&
+              !RecentFilesDialog.IsDoubleClick(documents[0], MouseButton.Left, documents[0], MouseButton.Right, 2) &&
+              !RecentFilesDialog.IsDoubleClick(documents[0], MouseButton.Left, documents[0], MouseButton.Left, 1),
+              "Recent double clicks require the same file and the same mouse button");
+        dialog.Close();
+
+        available = true;
+        // Interact with the actual modal dialog after the async lookup.
+        // No physical input or executable launch is injected.
+        void OpenRecentDocument(Action request, ModifierKeys modifiers)
+        {
+            var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(10) };
+            timer.Tick += (_, _) =>
+            {
+                var recent = window.OwnedWindows.Cast<Window>().OfType<RecentFilesDialog>().FirstOrDefault(x => x.IsVisible);
+                if (recent is null) return;
+                timer.Stop();
+                Check(!window.IsLoadingRecentFiles && overlay.Visibility == Visibility.Collapsed && !progress.IsIndeterminate,
+                      "The indicator is hidden before the modal dialog is shown");
+                recent.TryHandleKey(Key.Enter, modifiers, false);
+            };
+            timer.Start();
+            try
+            {
+                request();
+                Check(window.IsLoadingRecentFiles && overlay.Visibility == Visibility.Visible,
+                      "Both Recent gestures start with the busy indicator");
+                PumpUntil(() => !window.IsVisible);
+            }
+            finally { timer.Stop(); }
+        }
+
+        OpenRecentDocument(() => window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false), ModifierKeys.Shift);
+        Check(reads == 3 && launches.Count == 1 && launches[0].Elevated && launches[0].Arguments.Last() == firstPath &&
+              !window.IsVisible, "Alt+Enter opens the modal Recent dialog and successful launch hides the launcher");
+
+        window.Show();
+        OpenRecentDocument(() => window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt), ModifierKeys.None);
+        Check(reads == 4 && launches.Count == 2 && !launches[1].Elevated &&
+              launches[1].Arguments.Last() == firstPath && !window.IsVisible,
+              "Alt+double left-click opens the same modal Recent dialog as Alt+Enter");
+
+        window.Show();
+        readStarted.Reset();
+        releaseRead.Reset();
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt);
+        PumpUntil(() => readStarted.IsSet);
+        window.Hide();
+        window.Show();
+        releaseRead.Set();
+        PumpUntil(() => !window.IsLoadingRecentFiles);
+        Check(reads == 5 && launches.Count == 2 && window.OwnedWindows.Count == 0 && window.IsVisible &&
+              overlay.Visibility == Visibility.Collapsed,
+              "Hiding and reopening during a lookup discards the stale dialog");
+
+        window.Show();
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.None);
+        Check(reads == 5 && launches.Count == 3 && !launches[2].Elevated &&
+              launches[2].FileName == executable && !launches[2].Arguments.Contains(firstPath),
+              "Unmodified double left-click still launches the application itself");
+
+        window.Show();
+        window.ActivateClickedShortcut(entry, MouseButton.Right, ModifierKeys.Alt);
+        Check(reads == 5 && launches.Count == 4 && launches[3].Elevated &&
+              launches[3].FileName == executable, "Alt+double right-click retains the existing elevated launch");
+
+        window.Show();
+        window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt | ModifierKeys.Shift);
+        Check(reads == 5 && launches.Count == 5 && !launches[4].Elevated,
+              "Only the exact Alt modifier opens Recent files");
+
+        window.Show();
+        model.SelectedTab = 0;
+        var folder = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Mouse folder", "", root, null);
+        model.SaveShortcut(folder);
+        window.ActivateClickedShortcut(folder, MouseButton.Left, ModifierKeys.Alt);
+        Check(reads == 5 && launches.Count == 6 && !launches[5].Elevated &&
+              launches[5].Arguments.SequenceEqual(new[] { root }),
+              "Alt+double left-click outside Applications preserves normal launching");
+    }
+
+    private static void CheckArrowNavigation(string root)
+    {
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "arrow-navigation.db")),
+            new SettingsStore(Path.Combine(root, "arrow-navigation-settings.json")));
+        var launched = new List<LaunchPlan>();
+        using var window = new MainWindow(model, plan => { launched.Add(plan); return false; });
+        window.ShowActivated = false;
+        window.Left = -10000;
+        window.Top = -10000;
+        window.Width = 1100;
+        window.Height = 700;
+        window.Show();
+        var filter = (TextBox)window.FindName("FilterBox");
+        var list = (ListBox)window.FindName("LibraryList");
+
+        void PumpLayout()
+        {
+            window.UpdateLayout();
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            window.UpdateLayout();
+        }
+
+        DependencyObject? Focused() => FocusManager.GetFocusedElement(window) as DependencyObject;
+        bool Arrow(Key key, ModifierKeys modifiers = ModifierKeys.None) =>
+            window.TryNavigateShortcuts(key, modifiers, Focused());
+        void CheckSelection(Guid id, string message)
+        {
+            Check(model.SelectedEntry?.Id == id &&
+                  list.SelectedItem is TreeRowViewModel selected && selected.Id == id &&
+                  Focused() is ListBoxItem item && item.DataContext is TreeRowViewModel focused && focused.Id == id,
+                  message);
+        }
+
+        PumpLayout();
+        Check(Arrow(Key.Down) && ReferenceEquals(Focused(), filter) && !model.HasSelection,
+              "Down on an empty library retains the filter focus");
+        var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Keyboard navigation group");
+        model.SaveGroup(group);
+        var cards = Enumerable.Range(1, 9).Select(number =>
+            new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, $"Match {number}", "", root, group.Id)).ToArray();
+        foreach (var card in cards) model.SaveShortcut(card);
+        var hiddenGroup = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Collapsed group");
+        model.SaveGroup(hiddenGroup);
+        model.SaveShortcut(new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Hidden shortcut", "", root, hiddenGroup.Id));
+        model.ToggleGroup(hiddenGroup.Id);
+        PumpLayout();
+        Check(window.TryFocusFilter(Key.F3, ModifierKeys.None) && !Arrow(Key.Left) &&
+              !Arrow(Key.Right) && !Arrow(Key.Up) && !Arrow(Key.Down, ModifierKeys.Control),
+              "Other arrows and modified Down retain normal filter behavior");
+        Check(Arrow(Key.Down), "Down transfers focus into the library");
+        CheckSelection(cards[0].Id, "Down skips group headers and selects the first visible shortcut");
+
+        Rect Slot(Shortcut card) =>
+            System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(
+                (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(model.VisibleRows.Single(x => x.Id == card.Id)));
+        var firstRow = Slot(cards[0]).Top;
+        var nextRow = Array.FindIndex(cards, card => Slot(card).Top > firstRow + 0.5);
+        Check(nextRow >= 2, "Navigation test renders multiple columns and rows");
+        Check(Arrow(Key.Right), "Right navigates within a row");
+        CheckSelection(cards[1].Id, "Right selects the adjacent card");
+        Check(Arrow(Key.Left), "Left navigates within a row");
+        CheckSelection(cards[0].Id, "Left selects the previous card");
+        Check(Arrow(Key.Down), "Down navigates between rows");
+        CheckSelection(cards[nextRow].Id, "Down selects the card in the next row");
+        Check(Arrow(Key.Up), "Up navigates between rows");
+        CheckSelection(cards[0].Id, "Up selects the card above");
+        Check(Arrow(Key.Left) && model.SelectedEntry?.Id == cards[0].Id,
+              "Horizontal navigation stops at the row boundary");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) && launched.Count == 1,
+              "Enter launches the keyboard-selected card");
+
+        model.Filter = "Match 8";
+        PumpLayout();
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        Check(Arrow(Key.Down), "Down uses filtered results");
+        CheckSelection(cards[7].Id, "Only the matching shortcut is selected");
+        Check(Arrow(Key.Down) && model.SelectedEntry?.Id == cards[7].Id,
+              "Arrows do not navigate into hidden or filtered-out shortcuts");
+        Check(window.TryFocusFilter(Key.F3, ModifierKeys.None) && filter.Text == "Match 8" &&
+              ReferenceEquals(Focused(), filter), "F3 returns focus to the unchanged filter");
+        model.Filter = "no matching entries";
+        PumpLayout();
+        Check(Arrow(Key.Down) && ReferenceEquals(Focused(), filter) && !model.HasSelection,
+              "Down with no matches leaves the filter focused");
+
+        var slots = new[] { new Rect(0, 0, 240, 84), new Rect(250, 0, 240, 84),
+            new Rect(500, 0, 240, 84), new Rect(22, 152, 238, 84), new Rect(270, 152, 238, 84),
+            new Rect(0, 246, 232, 84) };
+        Check(AdaptiveLibraryPanel.FindAdjacentCard(slots, 2, Key.Down) == 4 &&
+              AdaptiveLibraryPanel.FindAdjacentCard(slots, 4, Key.Down) == 5,
+              "Vertical movement chooses the closest card in a shorter or differently indented row");
+        Check(AdaptiveLibraryPanel.FindAdjacentCard(slots, 2, Key.Right) == -1 &&
+              AdaptiveLibraryPanel.FindAdjacentCard(slots, 0, Key.Up) == -1,
+              "Directional navigation never wraps beyond a grid boundary");
+        window.Hide();
+    }
+
+    private static void CheckFilterAndKeyboardLaunch(string root)
+    {
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "keyboard-launch.db")),
+            new SettingsStore(Path.Combine(root, "keyboard-launch-settings.json")));
+        var launched = new List<LaunchPlan>();
+        var launchSucceeds = false;
+        using var window = new MainWindow(model, launch: plan =>
+        {
+            launched.Add(plan);
+            return launchSucceeds;
+        });
+        window.ShowActivated = false;
+        window.Left = -10000;
+        window.Top = -10000;
+        var filter = (TextBox)window.FindName("FilterBox");
+        var tabs = (TabControl)window.FindName("Tabs");
+
+        void PumpFocus()
+        {
+            window.UpdateLayout();
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+        }
+
+        bool FilterFocused() => ReferenceEquals(FocusManager.GetFocusedElement(window), filter);
+        model.Filter = "previous session";
+        window.Show();
+        PumpFocus();
+        Check(model.Filter == "" && filter.Text == "" && FilterFocused(),
+              "Showing the launcher clears and focuses the filter");
+
+        model.Filter = "folders";
+        tabs.SetCurrentValue(TabControl.SelectedIndexProperty, 1);
+        PumpFocus();
+        Check(model.SelectedTab == 1 && model.Filter == "" && filter.Text == "" && FilterFocused(),
+              "Selecting a different tab clears and focuses the filter");
+        model.Filter = "files";
+        model.SelectedTab = 0;
+        PumpFocus();
+        Check(model.Filter == "" && filter.Text == "" && FilterFocused(),
+              "Returning to a tab does not restore its previous filter");
+        model.Filter = "keep for F3";
+        PumpBindings();
+        Check(window.TryFocusFilter(Key.F3, ModifierKeys.None) && filter.Text == "keep for F3" &&
+              filter.SelectionLength == filter.Text.Length, "F3 still selects existing filter text");
+        window.Hide();
+        window.Show();
+        PumpFocus();
+        Check(model.Filter == "" && filter.Text == "" && FilterFocused(),
+              "Reopening a hidden launcher clears and focuses the filter again");
+
+        var folder = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Keyboard folder", "", root, null);
+        model.SaveShortcut(folder);
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) &&
+              launched.Count == 1 && !launched[^1].Elevated &&
+              launched[^1].Arguments.SequenceEqual(new[] { root }),
+              "Shift+Enter retains Explorer's non-elevated behavior");
+
+        model.SelectedTab = 3;
+        PumpFocus();
+        var exe = Path.Combine(root, "keyboard-launch.exe");
+        File.WriteAllText(exe, "Test fixture; never executed.");
+        const string args = "--profile \"Work profile\"";
+        var entry = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Keyboard application", "", exe, null,
+            LaunchArguments: args);
+        model.SaveShortcut(entry);
+        PumpBindings();
+        Check(FilterFocused(), "The filter can retain focus with a selected shortcut");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
+              launched.Count == 2 && launched[^1].FileName == exe && !launched[^1].Elevated &&
+              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root,
+              "Enter uses the normal application launch plan even from the filter");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) &&
+              launched.Count == 3 && launched[^1].FileName == exe && launched[^1].Elevated &&
+              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root,
+              "Shift+Enter uses the same elevated plan as a double right-click");
+        Check(window.IsVisible, "A cancelled launch leaves the launcher open");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, true) &&
+              window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, true) &&
+              launched.Count == 3, "Held Enter does not repeat either launch");
+        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Control, false) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Alt, false) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift | ModifierKeys.Control, false) &&
+              launched.Count == 3, "Other Enter modifier combinations do not launch");
+
+        var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Keyboard group");
+        model.SaveGroup(group);
+        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) && launched.Count == 3,
+              "Enter does not launch a selected group");
+        model.SelectedRow = null;
+        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) && launched.Count == 3,
+              "Enter does not launch without a selected shortcut");
+
+        model.SelectedTab = 2;
+        PumpFocus();
+        const string url = "https://example.com/";
+        model.SaveShortcut(new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Keyboard website", "", url, null));
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) && launched.Count == 3,
+              "Shift+Enter on websites is a no-op, matching the mouse");
+        launchSucceeds = true;
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
+              launched.Count == 4 && launched[^1].FileName == url && !launched[^1].Elevated &&
+              !window.IsVisible, "Successful keyboard launch hides the launcher just like a double click");
+    }
+
+    private static void CheckHotkeyPunctuation(string root)
+    {
+        Check(KeyInterop.VirtualKeyFromKey(Key.Oem3) == 0xC0 &&
+              KeyInterop.VirtualKeyFromKey(Key.Oem7) == 0xDE,
+              "Grave/tilde and apostrophe/quote map to VK_OEM_3 and VK_OEM_7");
+
+        var store = new SettingsStore(Path.Combine(root, "punctuation-hotkey.json"));
+        var settings = new LauncherSettings { Hotkey = new HotkeySettings { Key = nameof(Key.OemTilde), Shift = true } };
+        store.Save(settings);
+        var editor = new SettingsEditor(store.Load(), store.Save) { ShowActivated = false, Left = -10000, Top = -10000 };
+        var choice = LogicalDescendants(editor).OfType<ComboBox>().Single(x => x.Name == "HotkeyChoice");
+        var options = choice.Items.Cast<SettingsEditor.HotkeyOption>().ToArray();
+        Check(options.Count(x => x.Value == nameof(Key.Oem3)) == 1 &&
+              options.Single(x => x.Value == nameof(Key.Oem3)).Label.Contains("~") &&
+              options.Single(x => x.Value == nameof(Key.Oem7)).Label.Contains("'") &&
+              Equals(choice.SelectedValue, nameof(Key.Oem3)),
+              "Settings shows both punctuation keys and recognizes the saved tilde alias");
+        choice.SelectedValue = nameof(Key.Oem7);
+        var save = LogicalDescendants(editor).OfType<Button>().Single(x => Equals(x.Content, "Save"));
+        editor.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
+        Check(editor.ShowDialog() == true && store.Load().Hotkey.Key == nameof(Key.Oem7) &&
+              store.Load().Hotkey.Shift, "Selecting a punctuation key saves the WPF key name and preserves modifiers");
+
+        var reopened = new SettingsEditor(store.Load(), _ => { });
+        try
+        {
+            var selected = LogicalDescendants(reopened).OfType<ComboBox>().Single(x => x.Name == "HotkeyChoice");
+            Check(Equals(selected.SelectedValue, nameof(Key.Oem7)), "Saved punctuation key is selected after reopening");
+        }
+        finally { reopened.Close(); }
+
+        // Register with a temporary HWND on the CI desktop. No keyboard
+        // events are injected and Dispose releases the temporary hotkey.
+        using var source = new System.Windows.Interop.HwndSource(
+            new System.Windows.Interop.HwndSourceParameters("BadWolfLauncher punctuation hotkey test")
+            { Width = 1, Height = 1, WindowStyle = 0 });
+        using var hotkey = new GlobalHotkey(source, () => { });
+        hotkey.Register(settings.Hotkey);
+        var canonical = settings.Hotkey with { Key = nameof(Key.Oem3) };
+        hotkey.Register(canonical);
+        Check(hotkey.Active == canonical, "Changing an OEM alias does not re-register the same hotkey");
+        var quote = canonical with { Key = nameof(Key.Oem7) };
+        hotkey.Register(quote);
+        Check(hotkey.Active == quote, "Windows registers the apostrophe key with the configured modifiers");
+    }
+
+    private static void CheckBranding(MainWindow window)
+    {
+        var assembly = typeof(MainWindow).Assembly;
+        var informational = (System.Reflection.AssemblyInformationalVersionAttribute?)Attribute.GetCustomAttribute(
+            assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute));
+        var expectedVersion = "v" + (informational?.InformationalVersion.Split('+')[0]
+            ?? assembly.GetName().Version!.ToString(3));
+        var version = (TextBlock)window.FindName("HeaderVersion");
+        var headerIcon = (Image)window.FindName("HeaderIcon");
+        Check(version.Text == expectedVersion && MainWindow.VersionLabel == expectedVersion &&
+              !version.Text.Contains('+'), "Header displays the assembly version without build metadata");
+        Check(headerIcon.Source is System.Windows.Media.Imaging.BitmapSource bitmap &&
+              bitmap.PixelWidth >= 64 && bitmap.PixelHeight == bitmap.PixelWidth &&
+              window.Icon is System.Windows.Media.Imaging.BitmapSource,
+              "Header and window load the packaged wolf icon");
+
+        var uri = new Uri("pack://application:,,,/BadWolfLauncher;component/Assets/BadWolfLauncher.ico");
+        using var stream = System.Windows.Application.GetResourceStream(uri)?.Stream
+            ?? throw new InvalidOperationException("Missing launcher ICO resource");
+        using var reader = new BinaryReader(stream);
+        Check(reader.ReadUInt16() == 0 && reader.ReadUInt16() == 1, "The packaged resource is an ICO");
+        var count = reader.ReadUInt16();
+        var sizes = new HashSet<int>();
+        for (var i = 0; i < count; i++)
+        {
+            var width = (int)reader.ReadByte();
+            var height = (int)reader.ReadByte();
+            sizes.Add(width == 0 ? 256 : width);
+            Check(width == height, "Each ICO frame is square");
+            reader.ReadBytes(6);
+            var length = reader.ReadUInt32();
+            var offset = reader.ReadUInt32();
+            Check(length > 0 && (long)offset + length <= stream.Length, "ICO frame data is present");
+        }
+        Check(new[] { 16, 24, 32, 48, 64, 128, 256 }.All(sizes.Contains),
+              "ICO contains small tray and high-resolution Explorer sizes");
+        using var trayIcon = MainWindow.LoadTrayIcon();
+        Check(trayIcon.Handle != IntPtr.Zero && trayIcon.Width > 0, "Tray icon loads as a native Windows icon");
+    }
+
+    private static void CheckShortcutLabels(MainWindow window)
+    {
+        static void CheckLabel(FrameworkElement element, string label, string key, object? content)
+        {
+            Check(Equals(content, label) && element.ToolTip is string hint && hint.Contains(key, StringComparison.Ordinal),
+                  $"{label} has a clean label and advertises {key} only in its tooltip");
+        }
+
+        var tabs = (TabControl)window.FindName("Tabs");
+        var tabLabels = new[] { "Folders", "Files", "Websites", "Applications" };
+        for (var i = 0; i < tabLabels.Length; i++)
+        {
+            var tab = (TabItem)tabs.Items[i];
+            CheckLabel(tab, tabLabels[i], $"Ctrl+{i + 1}", tab.Header);
+        }
+        var radios = new (string Name, string Label, string Key)[]
+        {
+            ("FolderExplorerRadio", "Explorer", "Alt+1"),
+            ("FolderCommanderRadio", "Total Commander", "Alt+2"),
+            ("FolderCmdRadio", "CMD", "Alt+3"),
+            ("FolderPowerShellRadio", "PowerShell", "Alt+4"),
+            ("FolderGitExtensionsRadio", "Git Extensions", "Alt+5"),
+            ("FileDefaultRadio", "Default", "Alt+1"),
+            ("FileNotepadRadio", "Notepad++", "Alt+2"),
+            ("FileFirefoxRadio", "Firefox", "Alt+3"),
+            ("FileVisualStudioRadio", "Visual Studio", "Alt+4")
+        };
+        foreach (var (name, label, key) in radios)
+        {
+            var radio = (RadioButton)window.FindName(name);
+            CheckLabel(radio, label, key, radio.Content);
+        }
+        var controls = LogicalDescendants(window).OfType<FrameworkElement>().ToArray();
+        foreach (var (label, key) in new[]
+        {
+            ("Settings", "F10"), ("Hide", "Esc"), ("+ Shortcut", "Ctrl+N"),
+            ("Edit", "F2"), ("Delete", "Del"), ("Copy", "Ctrl+C"),
+            ("← Earlier", "Ctrl+Left"), ("Later →", "Ctrl+Right")
+        })
+        {
+            var button = controls.OfType<Button>().Single(x => Equals(x.Content, label));
+            CheckLabel(button, label, key, button.Content);
+        }
+        var groupButton = controls.OfType<Button>().Single(x =>
+            x.ToolTip is string tip && tip.Contains("Ctrl+Shift+N", StringComparison.Ordinal));
+        Check(groupButton.Content is string groupLabel && groupLabel is "+ Group" or "+ Subgroup",
+              "Group button displays only its action name");
+        var filter = controls.OfType<TextBlock>().Single(x => x.Text == "Filter by name");
+        CheckLabel(filter, "Filter by name", "F3", filter.Text);
+        var filterBox = (TextBox)window.FindName("FilterBox");
+        Check(filterBox.ToolTip is string filterHint && filterHint.Contains("F3"),
+              "Filter input exposes its keyboard shortcut");
+        var footer = (TextBlock)window.FindName("FooterKeyboardHint");
+        Check(footer.Text == $"Zoom: {window.ZoomPercent}%" && footer.ToolTip is string shortcuts &&
+              shortcuts.Contains("Ctrl+mouse wheel") && shortcuts.Contains("F10"),
+              "Footer shows the scale without a visible keyboard shortcut legend");
+    }
+
+    private static void CheckLibraryShortcuts(MainWindow window, MainViewModel model, string root)
+    {
+        var bindings = new (Key Key, ModifierKeys Modifiers, MainWindow.LibraryAction Action)[]
+        {
+            (Key.F10, ModifierKeys.None, MainWindow.LibraryAction.Settings),
+            (Key.N, ModifierKeys.Control, MainWindow.LibraryAction.AddShortcut),
+            (Key.N, ModifierKeys.Control | ModifierKeys.Shift, MainWindow.LibraryAction.AddGroup),
+            (Key.Delete, ModifierKeys.None, MainWindow.LibraryAction.Delete),
+            (Key.C, ModifierKeys.Control, MainWindow.LibraryAction.Copy),
+            (Key.Left, ModifierKeys.Control, MainWindow.LibraryAction.Earlier),
+            (Key.Right, ModifierKeys.Control, MainWindow.LibraryAction.Later)
+        };
+        foreach (var binding in bindings)
+            Check(MainWindow.ResolveLibraryShortcut(binding.Key, binding.Modifiers, false) == binding.Action,
+                  $"Keyboard action {binding.Action} resolves to the same action as its button");
+        Check(bindings.Take(3).All(x => MainWindow.ResolveLibraryShortcut(x.Key, x.Modifiers, true) == x.Action),
+              "Settings and add actions remain available while editing the filter");
+        Check(bindings.Skip(3).All(x => MainWindow.ResolveLibraryShortcut(x.Key, x.Modifiers, true) is null),
+              "Text editing keeps native copy, delete and word navigation");
+        Check(MainWindow.ResolveLibraryShortcut(Key.N, ModifierKeys.None, false) is null &&
+              MainWindow.ResolveLibraryShortcut(Key.C, ModifierKeys.Control | ModifierKeys.Shift, false) is null &&
+              MainWindow.ResolveLibraryShortcut(Key.Delete, ModifierKeys.Control, false) is null &&
+              MainWindow.ResolveLibraryShortcut(Key.Left, ModifierKeys.None, false) is null &&
+              MainWindow.ResolveLibraryShortcut(Key.F10, ModifierKeys.Shift, false) is null,
+              "Unrelated or modified keystrokes are not consumed");
+
+        model.SelectedTab = 3;
+        model.Filter = "";
+        var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Keyboard ordering");
+        model.SaveGroup(group);
+        var exe = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+        var first = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Keyboard first", "", exe, group.Id);
+        var second = first with { Id = Guid.NewGuid(), Name = "Keyboard second" };
+        model.SaveShortcut(first);
+        model.SaveShortcut(second);
+        PumpBindings();
+        Guid[] Order() => model.VisibleRows.Where(x => x.Item.ParentId == group.Id).Select(x => x.Id).ToArray();
+        Check(model.SelectedEntry?.Id == second.Id && Order().SequenceEqual(new[] { first.Id, second.Id }),
+              "Keyboard reorder test starts with the second sibling selected");
+        Check(window.TryHandleLibraryShortcut(Key.Left, ModifierKeys.Control, false, false) &&
+              Order().SequenceEqual(new[] { second.Id, first.Id }) && model.SelectedEntry?.Id == second.Id,
+              "Ctrl+Left moves the selected shortcut earlier and retains selection");
+        Check(window.TryHandleLibraryShortcut(Key.Right, ModifierKeys.Control, true, false) &&
+              Order().SequenceEqual(new[] { second.Id, first.Id }), "Held shortcut keys do not repeat actions");
+        Check(!window.TryHandleLibraryShortcut(Key.Right, ModifierKeys.Control, false, true) &&
+              Order().SequenceEqual(new[] { second.Id, first.Id }), "Ctrl+Right in the filter does not reorder");
+        Check(window.TryHandleLibraryShortcut(Key.Right, ModifierKeys.Control, false, false) &&
+              Order().SequenceEqual(new[] { first.Id, second.Id }), "Ctrl+Right moves the selected shortcut later");
+        Check(new ShortcutStore(Path.Combine(root, "library.db")).Load().Shortcuts
+                  .Where(x => x.GroupId == group.Id).OrderBy(x => x.SortOrder).Select(x => x.Id)
+                  .SequenceEqual(new[] { first.Id, second.Id }), "Keyboard reorder persists the sibling order");
+
+        model.Filter = "Keyboard";
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == second.Id);
+        Check(!window.CanExecuteLibraryAction(MainWindow.LibraryAction.Earlier) &&
+              window.TryHandleLibraryShortcut(Key.Left, ModifierKeys.Control, false, false) &&
+              Order().SequenceEqual(new[] { first.Id, second.Id }), "Filtering prevents keyboard reordering");
+        model.Filter = "";
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == group.Id);
+        Check(!window.CanExecuteLibraryAction(MainWindow.LibraryAction.Copy) &&
+              window.CanExecuteLibraryAction(MainWindow.LibraryAction.Delete),
+              "Copy requires a shortcut but Delete also supports groups");
+        model.SelectedRow = null;
+        Check(bindings.Take(3).All(x => window.CanExecuteLibraryAction(x.Action)) &&
+              bindings.Skip(3).All(x => !window.CanExecuteLibraryAction(x.Action)),
+              "Selection-dependent keyboard actions match button enablement");
+        Check(window.TryHandleLibraryShortcut(Key.Delete, ModifierKeys.None, false, false) &&
+              window.TryHandleLibraryShortcut(Key.C, ModifierKeys.Control, false, false),
+              "Delete and Copy without selection are safe no-ops");
+        // Modal actions use the same dispatch as buttons, but never open
+        // a real confirmation or editor during automated input tests.
+        Check(window.TryHandleLibraryShortcut(Key.N, ModifierKeys.Control, true, false) &&
+              window.TryHandleLibraryShortcut(Key.N, ModifierKeys.Control | ModifierKeys.Shift, true, false) &&
+              window.TryHandleLibraryShortcut(Key.F10, ModifierKeys.None, true, false),
+              "Repeat suppression applies to settings and both add dialogs");
+    }
+
+    private static void CheckZoom(MainWindow window, MainViewModel model, string root)
+    {
+        model.SelectedTab = 2;
+        Check(!window.TrySelectMode(Key.D1, ModifierKeys.Alt), "Websites have no opening-mode hotkeys");
+        model.SelectedTab = 3;
+        Check(!window.TrySelectMode(Key.D1, ModifierKeys.Alt), "Applications have no opening-mode hotkeys");
+        var layout = (FrameworkElement)window.Content;
+        Check(window.ZoomPercent == 100 && layout.LayoutTransform.Value.M11 == 1, "Main window starts at normal scale");
+        Check(!window.TryZoomWheel(120, ModifierKeys.None) &&
+              !window.TryZoomWheel(120, ModifierKeys.Control | ModifierKeys.Shift) &&
+              window.ZoomPercent == 100, "Normal scrolling and other modifier chords do not zoom");
+        Check(window.TryZoomWheel(60, ModifierKeys.Control) && window.ZoomPercent == 100 &&
+              window.TryZoomWheel(60, ModifierKeys.Control) && window.ZoomPercent == 110,
+              "High-resolution wheel deltas accumulate to one zoom step");
+        Check(Math.Abs(layout.LayoutTransform.Value.M11 - 1.1) < 0.0001 &&
+              new SettingsStore(Path.Combine(root, "settings.json")).Load().ZoomPercent == 110,
+              "Wheel zoom updates layout and persists the setting immediately");
+        Check(window.TryZoomWheel(240, ModifierKeys.Control) && window.ZoomPercent == 130,
+              "Multiple wheel detents apply multiple steps");
+        Check(window.TryZoomWheel(-120, ModifierKeys.Control) && window.ZoomPercent == 120,
+              "Wheel down reduces the scale");
+        Check(window.TryZoomWheel(12000, ModifierKeys.Control) && window.ZoomPercent == LauncherZoom.Maximum,
+              "Zoom stops at the upper bound");
+        Check(window.TryZoomWheel(-12000, ModifierKeys.Control) && window.ZoomPercent == LauncherZoom.Minimum,
+              "Zoom stops at the lower bound");
+        window.ResetZoom();
+        Check(window.ZoomPercent == LauncherZoom.Default && model.Settings.ZoomPercent == 100 &&
+              layout.LayoutTransform.Value.M11 == 1,
+              "Reset restores and saves the original interface scale");
+    }
+
+    private static void CheckRenderedLibrary(string root)
+    {
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "preview.db")),
+            new SettingsStore(Path.Combine(root, "preview-settings.json")));
+        model.SelectedTab = 3;
+        var development = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Development");
+        var utilities = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Utilities");
+        var nested = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Diagnostics", ParentId: utilities.Id);
+        model.SaveGroup(development);
+        var sys = Environment.SystemDirectory;
+        string Add(string name, string file, string description, Guid? parent)
+        {
+            var id = Guid.NewGuid();
+            model.SaveShortcut(new Shortcut(id, ShortcutKind.Applications, name, description, Path.Combine(sys, file), parent));
+            return id.ToString();
+        }
+        var first = Guid.Parse(Add("Command Prompt", "cmd.exe", "Command-line tools", development.Id));
+        var second = Guid.Parse(Add("Notepad", "notepad.exe", "Quick notes and source files", development.Id));
+        Add("PowerShell", @"WindowsPowerShell\v1.0\powershell.exe", "Scripts and automation", development.Id);
+        Add("Registry Editor", "regedit.exe", "", development.Id);
+        Add("Task Manager", "Taskmgr.exe", "Processes and performance", development.Id);
+        Add("File Explorer", "explorer.exe", "Browse folders", development.Id);
+        model.SaveGroup(utilities);
+        Add("Calculator", "calc.exe", "Quick calculations", utilities.Id);
+        Add("Paint", "mspaint.exe", "Edit screenshots", utilities.Id);
+        model.SaveGroup(nested);
+        Add("Event Viewer", "eventvwr.exe", "Inspect Windows events", nested.Id);
+        Add("System Information", "msinfo32.exe", "Hardware and system details", nested.Id);
+        Add("Resource Monitor", "resmon.exe", "Live resource usage", nested.Id);
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == second);
+
+        using var preview = new MainWindow(model);
+        var rootVisual = (FrameworkElement)preview.Content;
+        var library = (ListBox)preview.FindName("LibraryList");
+        var output = Environment.GetEnvironmentVariable("BADWOLF_UI_PREVIEW_DIR");
+
+        void LayoutAndRender(int width, int height, string filename)
+        {
+            rootVisual.Measure(new Size(width, height));
+            rootVisual.Arrange(new Rect(0, 0, width, height));
+            rootVisual.UpdateLayout();
+            PumpBindings();
+            rootVisual.UpdateLayout();
+            var a = library.ItemContainerGenerator.ContainerFromItem(model.VisibleRows.Single(x => x.Id == first)) as ListBoxItem;
+            var b = library.ItemContainerGenerator.ContainerFromItem(model.VisibleRows.Single(x => x.Id == second)) as ListBoxItem;
+            Check(a is not null && b is not null, "Rendered library realizes its shortcut cards");
+            var pa = a!.TranslatePoint(new Point(), rootVisual);
+            var pb = b!.TranslatePoint(new Point(), rootVisual);
+            Check(pb.X > pa.X && Math.Abs(pb.Y - pa.Y) < 1,
+                  $"Rendered {width}px library places sibling shortcuts side by side");
+            Check(b.IsSelected, "Rendered library retains selected card");
+            var launchHint = (TextBlock)preview.FindName("FooterLaunchHint");
+            var keyboardHint = (TextBlock)preview.FindName("FooterKeyboardHint");
+            var leftEdge = launchHint.TranslatePoint(new Point(), rootVisual).X;
+            var rightEdge = keyboardHint.TranslatePoint(new Point(), rootVisual).X;
+            Check(leftEdge + launchHint.ActualWidth + 16 <= rightEdge &&
+                  launchHint.ActualHeight >= 16 && keyboardHint.ActualHeight >= 16,
+                  $"Rendered {width}px footer keeps launch and keyboard hints separate");
+
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(rootVisual);
+            Check(bitmap.PixelWidth == width && bitmap.PixelHeight == height, "WPF library renders to a bitmap at the requested size");
+            if (!string.IsNullOrWhiteSpace(output))
+            {
+                Directory.CreateDirectory(output);
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                using var stream = File.Create(Path.Combine(output, filename));
+                encoder.Save(stream);
+            }
+        }
+
+        ThemeManager.Apply(LauncherTheme.Light);
+        LayoutAndRender(1440, 900, "launcher-light-wide.png");
+        LayoutAndRender(900, 700, "launcher-light-compact.png");
+        ThemeManager.Apply(LauncherTheme.Dark);
+        LayoutAndRender(1440, 900, "launcher-dark-wide.png");
+        LayoutAndRender(900, 700, "launcher-dark-compact.png");
+
+        preview.TryZoomWheel(-240, ModifierKeys.Control);
+        rootVisual.Measure(new Size(900, 700));
+        rootVisual.Arrange(new Rect(0, 0, 900, 700));
+        rootVisual.UpdateLayout();
+        Check(Math.Abs(rootVisual.LayoutTransform.Value.M11 - 0.8) < 0.0001 &&
+              library.ActualHeight > 0, "Rendered compact library uses 80 percent layout scaling");
+        preview.TryZoomWheel(720, ModifierKeys.Control);
+        rootVisual.Measure(new Size(1440, 900));
+        rootVisual.Arrange(new Rect(0, 0, 1440, 900));
+        rootVisual.UpdateLayout();
+        PumpBindings();
+        rootVisual.UpdateLayout();
+        Check(Math.Abs(rootVisual.LayoutTransform.Value.M11 - 1.4) < 0.0001 &&
+              library.ActualHeight > 0, "Zoomed-in library reflows and preserves a visible card viewport");
+        preview.ResetZoom();
+
+        model.SelectedTab = 0;
+        rootVisual.Measure(new Size(1440, 900));
+        rootVisual.Arrange(new Rect(0, 0, 1440, 900));
+        PumpBindings();
+        rootVisual.UpdateLayout();
+        var header = (FrameworkElement)preview.FindName("HeaderBand");
+        var toolbar = (FrameworkElement)preview.FindName("ActionToolbar");
+        var topControls = (FrameworkElement)preview.FindName("TopControls");
+        var add = (Button)preview.FindName("AddShortcutButton");
+        Console.WriteLine($"Compact chrome (1440x900): header={header.ActualHeight}, toolbar={toolbar.ActualHeight}, total={topControls.ActualHeight}");
+        Check(header.ActualHeight > 0 && header.ActualHeight <= 48, "Wide header fits within 48 DIPs at 100 percent");
+        Check(toolbar.ActualHeight > 0 && toolbar.ActualHeight <= 75 && topControls.ActualHeight <= 165,
+              "Folder toolbar and navigation preserve vertical library space");
+        Check(add.ActualHeight > 0 && add.ActualHeight <= 31 && library.ActualHeight > 600,
+              "Compact action buttons leave a large library viewport");
+    }
+
+    private static void CheckAdaptiveLayout()
+    {
+        var group = Guid.NewGuid();
+        var nested = Guid.NewGuid();
+        var items = new[]
+        {
+            new AdaptiveLibraryPanel.ItemLayout(true, 0, null),
+            new AdaptiveLibraryPanel.ItemLayout(false, 1, group),
+            new AdaptiveLibraryPanel.ItemLayout(false, 1, group),
+            new AdaptiveLibraryPanel.ItemLayout(false, 1, group),
+            new AdaptiveLibraryPanel.ItemLayout(true, 1, group),
+            new AdaptiveLibraryPanel.ItemLayout(false, 2, nested),
+            new AdaptiveLibraryPanel.ItemLayout(false, 1, group),
+            new AdaptiveLibraryPanel.ItemLayout(false, 0, null)
+        };
+        var wide = AdaptiveLibraryPanel.CalculateSlots(1200, items);
+        Check(wide[0].Width == 1200 && wide[0].Height == AdaptiveLibraryPanel.GroupHeight,
+              "Group heading spans the available width");
+        Check(wide[1].Y == wide[2].Y && wide[2].Y == wide[3].Y &&
+              wide[1].X < wide[2].X && wide[2].X < wide[3].X,
+              "Wide screen fits several shortcut cards on one row");
+        Check(wide[4].Y > wide[3].Y && wide[4].Width > wide[3].Width,
+              "Nested group starts a full-width header below cards");
+        Check(wide[5].X > wide[1].X && wide[6].Y > wide[5].Y && wide[7].Y > wide[6].Y && wide[7].X == 0,
+              "Nested and parent shortcut sections remain visually separated");
+        var narrow = AdaptiveLibraryPanel.CalculateSlots(360, items);
+        Check(narrow[2].Y > narrow[1].Y && narrow[1].Width >= AdaptiveLibraryPanel.MinimumCardWidth,
+              "Narrow viewport reflows to one column");
+        var deep = AdaptiveLibraryPanel.CalculateSlots(300, new[] { new AdaptiveLibraryPanel.ItemLayout(false, 64, group) });
+        Check(deep[0].Width >= AdaptiveLibraryPanel.MinimumCardWidth && deep[0].Right <= 300,
+              "Deep nesting does not squeeze cards beyond the viewport");
+        Check(wide.All(x => x.Right <= 1200.001) && narrow.All(x => x.Right <= 360.001),
+              "Responsive cards stay within the available width");
+
+        Check(MainWindow.GetDropPlacement(false, new Point(15, 70), 240, 84) == DropPlacement.Before &&
+              MainWindow.GetDropPlacement(false, new Point(200, 5), 240, 84) == DropPlacement.After,
+              "Card reorder uses left and right drop regions");
+        Check(MainWindow.GetDropPlacement(true, new Point(200, 5), 800, 48) == DropPlacement.Before &&
+              MainWindow.GetDropPlacement(true, new Point(200, 24), 800, 48) == DropPlacement.Inside &&
+              MainWindow.GetDropPlacement(true, new Point(200, 43), 800, 48) == DropPlacement.After,
+              "Group drop retains upper, middle and lower regions");
+    }
+
+    private static bool SameIconPixels(System.Windows.Media.Imaging.BitmapSource a,
+        System.Windows.Media.Imaging.BitmapSource b)
+    {
+        if (a.PixelWidth != b.PixelWidth || a.PixelHeight != b.PixelHeight) return false;
+        static byte[] Pixels(System.Windows.Media.Imaging.BitmapSource source)
+        {
+            var bitmap = new System.Windows.Media.Imaging.FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
+            var stride = bitmap.PixelWidth * 4;
+            var bytes = new byte[stride * bitmap.PixelHeight];
+            bitmap.CopyPixels(bytes, stride, 0);
+            return bytes;
+        }
+        return Pixels(a).SequenceEqual(Pixels(b));
+    }
+
+    private static void PumpUntil(Func<bool> condition)
+    {
+        if (condition()) return;
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(10) };
+        timer.Tick += (_, _) =>
+        {
+            if (condition() || deadline.Elapsed >= TimeSpan.FromSeconds(20)) frame.Continue = false;
+        };
+        timer.Start();
+        try { Dispatcher.PushFrame(frame); }
+        finally { timer.Stop(); }
+        Check(condition(), "The asynchronous WPF operation completed within the test deadline");
+    }
+
+    private static void PumpBindings() =>
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
+
+    private static IEnumerable<DependencyObject> LogicalDescendants(DependencyObject parent)
+    {
+        foreach (var item in LogicalTreeHelper.GetChildren(parent))
+        {
+            if (item is not DependencyObject child) continue;
+            yield return child;
+            foreach (var descendant in LogicalDescendants(child))
+                yield return descendant;
+        }
+    }
+
+    private static Color ColorOf(Brush brush) => ((SolidColorBrush)brush).Color;
+
+    private static Color Blend(Color under, Color over, double opacity) => Color.FromRgb(
+        (byte)Math.Round(under.R * (1 - opacity) + over.R * opacity),
+        (byte)Math.Round(under.G * (1 - opacity) + over.G * opacity),
+        (byte)Math.Round(under.B * (1 - opacity) + over.B * opacity));
+
+    private static double Contrast(Color a, Color b)
+    {
+        var x = Luminance(a);
+        var y = Luminance(b);
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
+
+    private static double Luminance(Color color) => 0.2126 * Channel(color.R) + 0.7152 * Channel(color.G) + 0.0722 * Channel(color.B);
+    private static double Channel(byte component)
+    {
+        var value = component / 255.0;
+        return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+    }
+
+    private static void Check(bool condition, string name)
+    {
+        if (!condition) throw new Exception("Test failed: " + name);
+        Console.WriteLine("PASS: " + name);
+    }
+}

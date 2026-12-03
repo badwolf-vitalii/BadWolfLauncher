@@ -1,0 +1,484 @@
+<Window x:Class="BadWolfLauncher.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:core="clr-namespace:BadWolfLauncher.Core;assembly=BadWolfLauncher.Core"
+        xmlns:local="clr-namespace:BadWolfLauncher"
+        xmlns:controls="clr-namespace:BadWolfLauncher.Controls"
+        Title="BadWolfLauncher" WindowStyle="None" ResizeMode="NoResize"
+        Icon="/BadWolfLauncher;component/Assets/BadWolfLauncher.ico"
+        ShowInTaskbar="False" WindowStartupLocation="Manual" Width="1100" Height="700"
+        Style="{StaticResource {x:Type Window}}" PreviewKeyDown="Window_PreviewKeyDown"
+        PreviewMouseWheel="Window_PreviewMouseWheel"
+        PreviewMouseMove="Window_PreviewMouseMove" PreviewMouseLeftButtonUp="Window_PreviewMouseLeftButtonUp">
+    <Window.Resources>
+        <local:ModeConverter x:Key="ModeConverter"/>
+        <local:ShortcutIconConverter x:Key="ShortcutIconConverter"/>
+        <DataTemplate x:Key="ShortcutCard">
+            <Grid Margin="13,9" ClipToBounds="True">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Border Width="46" Height="46" CornerRadius="10" VerticalAlignment="Center"
+                        Background="{DynamicResource IconSurface}">
+                    <Image Width="32" Height="32" Stretch="Uniform"
+                           Source="{Binding Shortcut, Converter={StaticResource ShortcutIconConverter}}"/>
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Foreground="{DynamicResource Muted}" FontSize="12"
+                               TextTrimming="CharacterEllipsis" Margin="0,4,0,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Text" Value="{Binding Description}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Description}" Value="">
+                                        <Setter Property="Text" Value="{Binding Target}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="GroupHeader">
+            <Grid Margin="10,4">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Button Content="{Binding Chevron}" Click="ToggleGroup_Click" Width="28" Height="28" Padding="0" Margin="0"
+                        MinHeight="0" FontSize="18" VerticalAlignment="Center" ToolTip="Expand or collapse group"/>
+                <Viewbox Grid.Column="1" Width="22" Height="22" VerticalAlignment="Center">
+                    <Path Data="M 0,4 L 0,20 L 24,20 L 24,6 L 11,6 L 9,3 L 1,3 Z" Fill="{DynamicResource FolderInk}" Stretch="Uniform"/>
+                </Viewbox>
+                <TextBlock Grid.Column="2" Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="7,0,0,0"/>
+            </Grid>
+        </DataTemplate>
+        <Style x:Key="EntryContainer" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="AllowDrop" Value="True"/>
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="Background" Value="{DynamicResource InputSurface}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource CardBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10"
+                                Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True" ClipToBounds="True">
+                            <Border.ToolTip>
+                                <ToolTip MaxWidth="520" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding Description}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding Target}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </ToolTip>
+                            </Border.ToolTip>
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <EventSetter Event="PreviewMouseLeftButtonDown" Handler="Entry_MouseDown"/>
+            <EventSetter Event="PreviewMouseRightButtonDown" Handler="Entry_MouseDown"/>
+            <EventSetter Event="DragOver" Handler="Row_DragOver"/>
+            <EventSetter Event="DragLeave" Handler="Row_DragLeave"/>
+            <EventSetter Event="Drop" Handler="Row_Drop"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsGroup}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource GroupSurface}"/>
+                </DataTrigger>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource HoverSurface}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource SelectedBorder}"/>
+                </Trigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource SelectedSurface}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource SelectedBorder}"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                    <Setter Property="BorderThickness" Value="2"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="Before">
+                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                    <Setter Property="BorderThickness" Value="3,0,0,0"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="After">
+                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                    <Setter Property="BorderThickness" Value="0,0,3,0"/>
+                </Trigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsGroup}" Value="True"/>
+                        <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="Before"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="BorderThickness" Value="0,3,0,0"/>
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsGroup}" Value="True"/>
+                        <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="After"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="BorderThickness" Value="0,0,0,3"/>
+                </MultiDataTrigger>
+                <Trigger Property="Tag" Value="Inside">
+                    <Setter Property="Background" Value="{DynamicResource SelectedSurface}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                    <Setter Property="BorderThickness" Value="2"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <!-- Compact chrome is scoped to the main window; editors retain
+             their existing, more spacious input and button sizes. -->
+        <Style x:Key="CompactButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="Padding" Value="9,3"/>
+            <Setter Property="Margin" Value="0,0,5,3"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style x:Key="CompactPrimaryButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="Padding" Value="9,3"/>
+            <Setter Property="Margin" Value="0,0,5,3"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style x:Key="CompactFilter" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style x:Key="CompactRadio" TargetType="RadioButton" BasedOn="{StaticResource {x:Type RadioButton}}">
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Margin" Value="0,0,12,2"/>
+        </Style>
+        <Style x:Key="NavigationTab" TargetType="TabItem">
+            <Setter Property="Padding" Value="13,4"/>
+            <Setter Property="Margin" Value="0,0,5,0"/>
+            <Setter Property="MinWidth" Value="100"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border CornerRadius="8" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource HoverSurface}"/>
+                    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+                </Trigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Accent}"/>
+                    <Setter Property="Foreground" Value="White"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource SelectedBorder}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <Grid x:Name="RootLayout" Background="{DynamicResource Surface}" SizeChanged="RootLayout_SizeChanged">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <ScrollViewer x:Name="TopControls" Grid.Row="0" Focusable="False"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <Border x:Name="HeaderBand" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,0,0,1" Padding="18,5">
+                    <Grid x:Name="HeaderLayout" SizeChanged="HeaderLayout_SizeChanged">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <WrapPanel x:Name="HeaderActions" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                            <Button Style="{StaticResource CompactButton}" Content="Import" Click="Import_Click"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Export" Click="Export_Click"/>
+                            <Button Style="{StaticResource CompactButton}" x:Name="ThemeButton" Content="Theme" Click="Theme_Click" ToolTip="Switch light/dark appearance"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Settings" Click="Settings_Click" ToolTip="Open settings (F10)" AutomationProperties.AcceleratorKey="F10"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Hide" Click="Hide_Click" ToolTip="Hide launcher (Esc)" AutomationProperties.AcceleratorKey="Esc" Margin="0,0,0,3"/>
+                        </WrapPanel>
+                        <StackPanel x:Name="HeaderBrand" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Image x:Name="HeaderIcon" Width="30" Height="30" Margin="0,0,8,0"
+                                   Source="/BadWolfLauncher;component/Assets/BadWolfLauncher.png"
+                                   RenderOptions.BitmapScalingMode="HighQuality" Stretch="Uniform"/>
+                            <TextBlock Text="BadWolfLauncher" FontSize="19" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Ink}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="HeaderVersion" FontSize="12" Margin="9,0,0,0"
+                                       Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <TabControl x:Name="Tabs" Margin="18,5,18,0" MinHeight="30"
+                            SelectedIndex="{Binding SelectedTab, Mode=TwoWay}" Background="Transparent"
+                            ItemContainerStyle="{StaticResource NavigationTab}">
+                    <TabControl.Template>
+                        <ControlTemplate TargetType="TabControl">
+                            <Grid>
+                                <TabPanel IsItemsHost="True" KeyboardNavigation.TabIndex="1" VerticalAlignment="Center"/>
+                                <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" Visibility="Collapsed"/>
+                            </Grid>
+                        </ControlTemplate>
+                    </TabControl.Template>
+                    <TabItem Header="Folders" ToolTip="Switch to Folders (Ctrl+1)" AutomationProperties.AcceleratorKey="Ctrl+1"/>
+                    <TabItem Header="Files" ToolTip="Switch to Files (Ctrl+2)" AutomationProperties.AcceleratorKey="Ctrl+2"/>
+                    <TabItem Header="Websites" ToolTip="Switch to Websites (Ctrl+3)" AutomationProperties.AcceleratorKey="Ctrl+3"/>
+                    <TabItem Header="Applications" ToolTip="Switch to Applications (Ctrl+4)" AutomationProperties.AcceleratorKey="Ctrl+4"/>
+                </TabControl>
+                <Border x:Name="ActionToolbar" Margin="18,5,18,6" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}"
+                        BorderThickness="1" CornerRadius="8" Padding="7,5">
+                    <StackPanel>
+                        <WrapPanel VerticalAlignment="Center">
+                            <TextBlock Text="Filter by name" ToolTip="Focus name filter (F3). Down selects the first visible shortcut." FontSize="12" VerticalAlignment="Center" Margin="0,0,7,3" Foreground="{DynamicResource Muted}"/>
+                            <TextBox x:Name="FilterBox" Width="210" Margin="0,0,5,3" Style="{StaticResource CompactFilter}" AutomationProperties.Name="Filter by name" AutomationProperties.AcceleratorKey="F3" ToolTip="Focus name filter (F3). Down selects the first visible shortcut."
+                                     Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Clear" Click="ClearFilter_Click"/>
+                            <Button x:Name="AddShortcutButton" Content="+ Shortcut" Click="Add_Click" Style="{StaticResource CompactPrimaryButton}"
+                                    ToolTip="Add shortcut (Ctrl+N)" AutomationProperties.AcceleratorKey="Ctrl+N"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Edit" Click="Edit_Click" ToolTip="Edit selected shortcut or group (F2)" AutomationProperties.AcceleratorKey="F2" IsEnabled="{Binding HasSelection}"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Delete" Click="Delete_Click" IsEnabled="{Binding HasSelection}"
+                                    ToolTip="Remove selected shortcut or group (Del)" AutomationProperties.AcceleratorKey="Del"/>
+                            <Button Style="{StaticResource CompactButton}" Content="{Binding AddGroupLabel}" Click="AddGroup_Click"
+                                    ToolTip="Add group or subgroup (Ctrl+Shift+N)" AutomationProperties.AcceleratorKey="Ctrl+Shift+N"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Copy" Click="Copy_Click" IsEnabled="{Binding HasShortcutSelection}"
+                                    ToolTip="Copy selected shortcut (Ctrl+C)" AutomationProperties.AcceleratorKey="Ctrl+C"/>
+                            <Button Style="{StaticResource CompactButton}" Content="← Earlier" Click="MoveUp_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position earlier among its siblings (Ctrl+Left)" AutomationProperties.AcceleratorKey="Ctrl+Left"/>
+                            <Button Style="{StaticResource CompactButton}" Content="Later →" Click="MoveDown_Click" IsEnabled="{Binding CanReorder}" ToolTip="Move the selected item one position later among its siblings (Ctrl+Right)" AutomationProperties.AcceleratorKey="Ctrl+Right"/>
+                        </WrapPanel>
+                        <WrapPanel Margin="0,3,0,0">
+                            <WrapPanel.Style>
+                                <Style TargetType="WrapPanel">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ShortcutKind.Folders}">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </WrapPanel.Style>
+                            <TextBlock Text="Open with:" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,2"/>
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FolderExplorerRadio" Content="Explorer" AutomationProperties.AcceleratorKey="Alt+1" ToolTip="Open folder in Explorer (Alt+1)" GroupName="Folders"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Explorer}"/>
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FolderCommanderRadio" Content="Total Commander" AutomationProperties.AcceleratorKey="Alt+2" ToolTip="Open folder in Total Commander (Alt+2)" GroupName="Folders"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=TotalCommander}"/>
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FolderCmdRadio" Content="CMD" AutomationProperties.AcceleratorKey="Alt+3" ToolTip="Open Command Prompt in folder (Alt+3)" GroupName="Folders"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Cmd}"/>
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FolderPowerShellRadio" Content="PowerShell" AutomationProperties.AcceleratorKey="Alt+4" ToolTip="Open PowerShell in folder (Alt+4)" GroupName="Folders"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=PowerShell}"/>
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FolderGitExtensionsRadio" Content="Git Extensions" AutomationProperties.AcceleratorKey="Alt+5" GroupName="Folders"
+                                ToolTip="Browse the Git repository; otherwise open the folder in Explorer. (Alt+5)"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=GitExtensions}"/>
+                        </WrapPanel>
+                        <WrapPanel Margin="0,3,0,0">
+                            <WrapPanel.Style>
+                                <Style TargetType="WrapPanel">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:ShortcutKind.Files}">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </WrapPanel.Style>
+                            <TextBlock Text="Open with:" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,2"/>
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FileDefaultRadio" Content="Default" AutomationProperties.AcceleratorKey="Alt+1" ToolTip="Open file with its default application (Alt+1)" GroupName="Files"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Default}"/>
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FileNotepadRadio" Content="Notepad++" AutomationProperties.AcceleratorKey="Alt+2" ToolTip="Open file in Notepad++ (Alt+2)" GroupName="Files"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=NotepadPlusPlus}"/>
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FileFirefoxRadio" Content="Firefox" AutomationProperties.AcceleratorKey="Alt+3" ToolTip="Open file in Firefox (Alt+3)" GroupName="Files"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=Firefox}"/>
+                            <RadioButton Style="{StaticResource CompactRadio}" x:Name="FileVisualStudioRadio" Content="Visual Studio" AutomationProperties.AcceleratorKey="Alt+4" ToolTip="Open file in Visual Studio (Alt+4)" GroupName="Files"
+                                IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=VisualStudio}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+        <Grid Grid.Row="1" Margin="28,0,28,13">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <DockPanel Grid.Row="0" Margin="0,0,0,11" LastChildFill="True">
+                <Border x:Name="RootDropArea" DockPanel.Dock="Right" CornerRadius="8" Padding="12,8"
+                        BorderThickness="1" AllowDrop="True"
+                        DragOver="Root_DragOver" DragLeave="Root_DragLeave" Drop="Root_Drop"
+                        ToolTip="Drop an item here to move it outside all groups.">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="{DynamicResource InputSurface}"/>
+                            <Setter Property="BorderBrush" Value="{DynamicResource InputBorder}"/>
+                            <Style.Triggers>
+                                <Trigger Property="Tag" Value="Inside">
+                                    <Setter Property="Background" Value="{DynamicResource SelectedSurface}"/>
+                                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                                </Trigger>
+                                <DataTrigger Binding="{Binding IsFiltering}" Value="True">
+                                    <Setter Property="Opacity" Value="0.65"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="↖  Drop here to move to root" FontWeight="SemiBold"/>
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{Binding LibrarySummary}" FontWeight="SemiBold" FontSize="14"/>
+                    <TextBlock Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Text" Value="Drag to either side of a card to reorder; drop in the middle of a group to move inside it."/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsFiltering}" Value="True">
+                                        <Setter Property="Text" Value="Clear the name filter to reorder or drag items."/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </DockPanel>
+            <Grid Grid.Row="1">
+                <ListBox x:Name="LibraryList" ItemsSource="{Binding VisibleRows}"
+                         SelectedItem="{Binding SelectedRow, Mode=TwoWay}" ItemContainerStyle="{StaticResource EntryContainer}"
+                         Background="Transparent" BorderThickness="0" Padding="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="False"
+                         VirtualizingPanel.IsVirtualizing="False" FocusVisualStyle="{x:Null}">
+                    <ListBox.Template>
+                        <ControlTemplate TargetType="ListBox">
+                            <ScrollViewer x:Name="LibraryScrollViewer" Focusable="False" CanContentScroll="False"
+                                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                <ScrollViewer.Resources>
+                                    <Style TargetType="ScrollBar">
+                                        <Setter Property="Width" Value="10"/>
+                                        <Setter Property="MinWidth" Value="10"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ScrollBar">
+                                                    <Grid Background="Transparent">
+                                                        <Track x:Name="PART_Track" IsDirectionReversed="True"
+                                                               Orientation="{TemplateBinding Orientation}" Minimum="{TemplateBinding Minimum}"
+                                                               Maximum="{TemplateBinding Maximum}" ViewportSize="{TemplateBinding ViewportSize}"
+                                                               Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                                            <Track.DecreaseRepeatButton>
+                                                                <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False">
+                                                                    <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template>
+                                                                </RepeatButton>
+                                                            </Track.DecreaseRepeatButton>
+                                                            <Track.Thumb>
+                                                                <Thumb MinHeight="26">
+                                                                    <Thumb.Template>
+                                                                        <ControlTemplate TargetType="Thumb">
+                                                                            <Border x:Name="Grip" Background="{DynamicResource ScrollGrip}" CornerRadius="4" Margin="2,0"/>
+                                                                            <ControlTemplate.Triggers>
+                                                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource ScrollHover}"/></Trigger>
+                                                                                <Trigger Property="IsDragging" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource Accent}"/></Trigger>
+                                                                            </ControlTemplate.Triggers>
+                                                                        </ControlTemplate>
+                                                                    </Thumb.Template>
+                                                                </Thumb>
+                                                            </Track.Thumb>
+                                                            <Track.IncreaseRepeatButton>
+                                                                <RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False">
+                                                                    <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template>
+                                                                </RepeatButton>
+                                                            </Track.IncreaseRepeatButton>
+                                                        </Track>
+                                                    </Grid>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ScrollViewer.Resources>
+                                <ItemsPresenter Margin="0,0,6,0"/>
+                            </ScrollViewer>
+                        </ControlTemplate>
+                    </ListBox.Template>
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><controls:AdaptiveLibraryPanel KeyboardNavigation.DirectionalNavigation="Contained"/></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <ContentControl Content="{Binding}" Focusable="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                                <ContentControl.Style>
+                                    <Style TargetType="ContentControl">
+                                        <Setter Property="ContentTemplate" Value="{StaticResource ShortcutCard}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsGroup}" Value="True">
+                                                <Setter Property="ContentTemplate" Value="{StaticResource GroupHeader}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ContentControl.Style>
+                            </ContentControl>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"
+                            Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}">
+                    <Border Width="62" Height="62" Background="{DynamicResource GroupSurface}" CornerRadius="16" HorizontalAlignment="Center" Margin="0,0,0,14">
+                        <TextBlock Text="+" FontSize="34" Foreground="{DynamicResource AccentInk}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="No shortcuts to display" FontSize="21" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                    <TextBlock Text="Add a shortcut or group, or change the name filter." Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
+                </StackPanel>
+            </Grid>
+        </Grid>
+        <Border Grid.Row="2" Padding="18,6" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,1,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.2*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="FooterLaunchHint" Text="{Binding LaunchHint}" Foreground="{DynamicResource Ink}"
+                           TextWrapping="Wrap" Margin="0,0,18,0" VerticalAlignment="Center"/>
+                <TextBlock x:Name="FooterKeyboardHint" Grid.Column="1"
+                           Text="Zoom: 100%"
+                           ToolTip="Down from filter: select first shortcut; arrow keys: navigate cards; Enter: open selected shortcut; Shift+Enter: open as administrator; Alt+Enter or Alt+double left-click: recent files (Applications); Ctrl+1–4: switch tabs; F2: edit; F3: filter; F10: settings; Ctrl+N: add shortcut; Ctrl+Shift+N: add group; Del: delete; Ctrl+C: copy shortcut; Ctrl+Left/Right: reorder; Alt+number: Open with; Ctrl+mouse wheel: zoom; Ctrl+0: reset zoom; Esc: hide."
+                           Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Right"
+                           VerticalAlignment="Center"/>
+            </Grid>
+        </Border>
+        <Grid x:Name="RecentBusyOverlay" Grid.RowSpan="3" Panel.ZIndex="10"
+              Background="Transparent" Visibility="Collapsed" Cursor="Wait">
+            <Border Background="{DynamicResource Surface}" Opacity="0.76"/>
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}"
+                    BorderThickness="1" CornerRadius="12" Padding="30,24" Margin="12">
+                <StackPanel Width="260">
+                    <TextBlock Text="Loading recent files…" FontSize="18" FontWeight="SemiBold"
+                               Foreground="{DynamicResource Ink}" HorizontalAlignment="Center" TextWrapping="Wrap"/>
+                    <ProgressBar x:Name="RecentBusyProgress" Height="6" Margin="0,18,0,0"
+                                 Foreground="{DynamicResource Accent}" Background="{DynamicResource GroupSurface}"
+                                 AutomationProperties.Name="Loading recent files" Focusable="False"/>
+                    <TextBlock Text="Esc to hide" Foreground="{DynamicResource Muted}" FontSize="12"
+                               HorizontalAlignment="Center" Margin="0,12,0,0"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

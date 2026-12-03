@@ -4,40 +4,65 @@ BadWolfLauncher is a customizable Windows desktop launcher that provides quick a
 
 It is designed to run in the background in the Windows system tray and to be accessible at any time using a configurable global keyboard shortcut.
 
-> **Project status:** Planning and requirements definition. The features described below are planned for the initial implementation and are not yet available.
+> **Project status:** Initial release candidate (v0.1.0). The Windows Release build and automated smoke tests have passed. Manual Windows acceptance checks remain before the first release.
 
 ## General behavior
 
-- Automatically enable startup with Windows and launch directly into the system tray without showing the main window.
-- Open the main window in full-screen mode using the system tray icon or a configurable global keyboard shortcut.
+- Enable startup with Windows by default, with an option to disable or re-enable it in Settings. Launch directly into the system tray without showing the main window.
+- Open the main window in full-screen mode using the system tray icon, the configurable global keyboard shortcut, or Ctrl+Alt+Win (enabled by default).
 - Press `Esc` in the main window to hide it and return to the system tray without terminating the application.
+- Hide the main window after Windows accepts a launch request; keep it visible when a launch fails or an elevation request is cancelled.
+- Open full-screen on the monitor containing the mouse pointer. Only one launcher instance runs per Windows session.
 - Provide an explicit Exit command in the tray menu to terminate the application.
 - Provide a settings interface for changing the global shortcut and configuring paths to supported external programs when needed.
 - Keep the launcher running with normal user privileges. Request elevation only for individual launch operations that require it.
 
 ## Main window
 
-The main window contains four tabs. Each tab is accessible by clicking its header or pressing the corresponding number key.
+The header displays the application version from the assembly's informational version (without build metadata). The executable, window, system tray and header use the same wolf icon; the multi-resolution ICO and editable SVG source are in `src/BadWolfLauncher/Assets`.
+
+The main window contains four tabs. Each tab is accessible by clicking its header or pressing the corresponding Ctrl+number shortcut.
 
 | Key | Tab | Purpose |
 | --- | --- | --- |
-| `1` | Folders | Open frequently used directories. |
-| `2` | Files | Open frequently used files. |
-| `3` | Websites | Open saved website URLs. |
-| `4` | Applications | Launch installed or portable applications. |
+| `Ctrl+1` | Folders | Open frequently used directories. |
+| `Ctrl+2` | Files | Open frequently used files. |
+| `Ctrl+3` | Websites | Open saved website URLs. |
+| `Ctrl+4` | Applications | Launch installed or portable applications. |
 
-Number-key navigation must not interfere with typing in filters, settings, or entry-editing fields.
+Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Alt+1 through Alt+5 select the corresponding Open with radio button on Folders (Explorer, Total Commander, CMD, PowerShell, Git Extensions); Alt+1 through Alt+4 select Default, Notepad++, Firefox and Visual Studio on Files. The shortcut is a temporary toolbar override, not a change to the stored shortcut preference. It does nothing for unavailable modes or other tabs. Unmodified number keys remain available for normal typing. Press F2 to edit the selected shortcut (name, description, target, and group) or group (name and parent). F2 does nothing when no item is selected. Press F3 to focus the name filter and select its current text without clearing it. Opening the launcher from its hidden state or switching to a different tab automatically clears and focuses the filter; previous tab searches are not restored. With the filter focused, press Down to select and focus the first visible shortcut, skipping group headers. Use unmodified Left/Right to move within a visual row and Up/Down to move to the closest card in the neighboring row. Navigation follows the adaptive grid and automatically scrolls the focused card into view. It skips collapsed descendants and filtered-out shortcuts, stops at grid boundaries, and leaves focus in the filter when no shortcuts are visible. F3 returns to the filter without clearing it.
+
+| Keyboard shortcut | Library action |
+| --- | --- |
+| Enter | Open the selected shortcut normally (same as double left click) |
+| Shift+Enter | Open the selected shortcut as administrator where applicable (same as double right click) |
+| Alt+Enter | Show recent files for the selected application (Applications only) |
+| F10 | Open Settings |
+| Ctrl+N | Add shortcut |
+| Ctrl+Shift+N | Add group or subgroup |
+| Del | Remove the selected shortcut or group (confirmation required) |
+| Ctrl+C | Open the copy editor for the selected shortcut |
+| Ctrl+Left | Move the selected item earlier among siblings |
+| Ctrl+Right | Move the selected item later among siblings |
+
+These commands use the same action and selection rules as the toolbar buttons. Reordering remains unavailable while filtering. When the filter has keyboard focus, Del, Ctrl+C and Ctrl+Left/Right keep their standard text-editing behavior; press Tab or select a card to return to library commands. Settings and add commands are available even from the filter. Repeated key-down events do not repeat actions. Enter and Shift+Enter also work when the name filter has focus and a shortcut is selected. They do not launch groups or choose an unselected shortcut. Websites ignore Shift+Enter, and Explorer retains its ordinary non-elevated behavior. Both keyboard and mouse launches share the same validation, Windows Shell launch, error handling and hide-on-success behavior.
+
+On Applications, Alt+Enter or Alt+double left-click reads the current user's Windows Jump List Recent category using IApplicationDocumentLists. It opens a themed dialog only if the selected application's ID can be identified and the list contains filesystem documents. Select a file with the arrow keys, double left-click or Enter to open it in the selected application, or double right-click or Shift+Enter to request administrator elevation. Escape closes the dialog; cancellation of elevation leaves it open. Successful launch closes the dialog and hides the launcher. No selected application or no recent files means no action. During the lookup, an animated busy overlay appears while Windows Shell queries run on a separate STA thread. Duplicate requests and other launcher actions are suppressed until the lookup completes. Escape still hides the launcher and discards the pending dialog; reopening does not start a second concurrent lookup.
+
+Application identity is matched by an explicit AppUserModelID on a .lnk or by exact executable/shortcut matching against the Windows AppsFolder and installed Start-menu links. Ambiguous or unidentified applications are not guessed by name. Windows exposes only its automatically maintained Recent category through this API, not arbitrary application-internal history, custom Jump List categories, or the user's complete pinned list. Windows history settings and application support determine availability. The launcher does not scan other applications' history, parse private Jump List databases, or store recent filenames. Only filesystem documents are displayed (up to 100 destinations); unsupported virtual destinations and ambiguous commands are skipped. Missing files are reported at launch. For recent documents, the selected application's executable, existing arguments and working directory are used; a document path is appended as a separate argument. For classic .lnk application shortcuts, these properties are read without resolving or changing the shortcut. Regular shortcut launching is unchanged. Applications using custom document-opening protocols may not support this file-argument method. Elevation remains a standard Windows Shell request and is not guaranteed; no alternate retry is performed.
 
 ### Common features
 
 All four tabs support the following functionality:
 
-- Add, edit, and remove saved shortcuts.
-- Display shortcuts as selectable icons with their names and optional short descriptions.
+- Add, edit, and remove saved shortcuts. Edit a selected shortcut using the Edit button or F2.
+- Display shortcuts in responsive, selectable cards with larger icons, names and short descriptions (or a target-path preview). Full names, descriptions and targets remain available in tooltips. Group headings span the available width; cards wrap to fit each monitor.
 - Filter shortcuts by name using a search field at the top of the tab.
-- Organize shortcuts into named, expandable and collapsible groups.
-- Create, rename, and remove groups, and move shortcuts between groups.
-- Preserve saved shortcuts, descriptions, groups, and configuration between application restarts.
+- Organize shortcuts into named, expandable and collapsible groups, including nested groups (up to 64 levels).
+- Create, rename, move, and remove groups. Select a group and use **+ Subgroup**, or select a parent in the group editor.
+- Preserve a single custom order of shortcuts and groups among siblings. Use **Earlier** and **Later** or drag and drop; the order persists across restarts.
+- Select a shortcut and click **Copy** to open a prefilled editor for a new shortcut. Saving creates a new ID; cancelling creates nothing and the original stays unchanged.
+- Preserve saved shortcuts, descriptions, nested groups, ordering, collapse state, and configuration between application restarts.
 
 ### Mouse interaction
 
@@ -47,6 +72,7 @@ All four tabs support the following functionality:
 | Single right click | Select the shortcut without opening or launching it. |
 | Double left click | Open or launch the selected shortcut normally. |
 | Double right click | Open or launch the selected shortcut as administrator, where applicable (see tab-specific behavior below). |
+| Alt+double left click | Show recent files for the clicked application (Applications only); do nothing if there are no recent files. On other tabs, retain normal double left-click behavior. |
 
 A double click must be recognized on the same shortcut using the system double-click settings and must trigger at most one launch operation. Single clicks must never start a launch or display a UAC prompt.
 
@@ -56,23 +82,47 @@ Each shortcut contains:
 | --- | --- | --- |
 | Name | User-defined display name. | Yes |
 | Description | Short, user-defined text displayed with the shortcut. | No |
-| Target | Folder path, file path, website URL, or executable path, depending on the tab. | Yes |
+| Target | Folder path, file path, website URL, executable (.exe), or Windows shortcut (.lnk), depending on the tab. | Yes |
 | Group | The group containing the shortcut, if assigned. | No |
+| Open with | Saved application preference for folder and file shortcuts. | No (Explorer / Default) |
+| Launch arguments | Optional Windows command-line arguments for .exe application shortcuts. | No |
 
-Removing a saved shortcut must never delete the original folder, file, or application. Removing a group must not silently delete its saved shortcuts.
+The Add/Edit/Copy editor places the target first. In a new file or application editor, typing, pasting or browsing a path suggests the filename without its final extension. Changing the path refreshes an automatic name but preserves a manually chosen name. Folder names retain dots.
+
+Removing a saved shortcut must never delete the original folder, file, or application. Removing a group promotes its immediate children to its parent (or root) at the removed group's position after confirmation. Nested subtrees and shortcuts are retained.
+
+### Organizing the library
+
+- Drag an item to the left or right half of another shortcut card to insert it before or after that shortcut. Group headers retain upper/lower drop regions for before/after.
+- Drop an item in the center of a full-width group header to move it inside that group.
+- Drop an item on the **Drop here to move to root** area to move it outside all groups in the current tab.
+- The drop indicator shows the insertion edge or destination group. A group cannot be moved into itself or any descendant, and items cannot be moved across tabs.
+- Reordering and drag-and-drop are disabled while a name filter is active. Filtering reveals matching shortcuts and their ancestor groups without changing saved expansion states.
+- The original flat SQLite schema is migrated transactionally on startup. Existing shortcuts, IDs, descriptions, and groups are preserved. The initial display order is migrated from alphabetical order; subsequent ordering is manual. Schema version 2 adds nullable per-shortcut opening preferences to either existing schema version, without changing hierarchy or order. Schema version 3 adds nullable application launch arguments. Old databases and JSON archives without these fields retain their original launch behavior.
+
+### Import and export
+
+Use **Export** to save all four tabs' groups and shortcuts together with all launcher settings as a versioned JSON archive. Format version 3 includes names, descriptions, targets, preferred opening applications, application launch arguments, nesting, ordering, expansion state, appearance, interface scale, startup preferences, both global hotkeys, and configured external application paths. The target files and executables themselves are not included. Versions 1 and 2 remain supported and leave the receiving computer's settings unchanged.
+
+Use **Import** to load an archive. Choose **Merge** to retain your current library and add imported copies (new IDs), or **Replace** to replace the entire library after an additional confirmation. Both modes restore settings from version 3 archives and apply the theme, scale, global hotkeys and Windows startup preference immediately. Each external application override is retained only if it resolves (including environment variables) to an existing absolute .exe file on this computer. Missing or invalid overrides are cleared, not replaced with the old local value or a guessed path. Blank fields retain the normal automatic detection behavior. Imported shortcuts themselves are not removed or launched.
+
+Archives are validated before database changes; before either import mode, the current library and settings are automatically backed up in `%LOCALAPPDATA%\BadWolfLauncher\Backups`. A conflicting global hotkey or other settings registration failure prevents the library import. The SQLite library write is transactional; if it fails after the settings file was written, the previous settings and Windows registrations are restored where possible, and the backup is retained. The archive size limit is 32 MiB.
 
 ## 1. Folders
 
 The Folders tab provides quick access to saved directory paths.
 
-A radio-button selector at the top of the tab determines how the selected folder is opened.
+Each folder shortcut has its own **Open with** setting in the Add/Edit/Copy editor. Selecting the shortcut activates the matching radio button in the main window. The default for existing and new folder shortcuts is Explorer. A temporary toolbar change applies to the selected shortcut until it is deselected; only saving the editor changes the stored preference.
 
 | Open with | Double left click | Double right click |
 | --- | --- | --- |
 | Explorer | Open the folder in Windows File Explorer. | Open normally; elevation is not supported. |
 | Total Commander | Open the folder in Total Commander. | Launch Total Commander as administrator and open the folder. |
+| Git Extensions | Browse the nearest Git repository; otherwise open the original folder in Explorer. | Request elevation for Git Extensions; non-repositories open normally in Explorer. |
 | CMD | Open Command Prompt in the folder. | Open an elevated Command Prompt in the folder. |
 | PowerShell | Open PowerShell in the folder. | Open an elevated PowerShell session in the folder. |
+
+Git Extensions mode detects standard repositories, linked worktrees, submodules and bare repository layouts using read-only Git metadata. Selecting a nested folder opens the nearest repository root. Non-repositories and invalid metadata fall back to Explorer without resolving Git Extensions. For confirmed repositories, an unavailable Git Extensions installation or rejected launch is reported rather than silently retried. Configure its executable path in Settings if automatic discovery (App Paths, common installation directories, or absolute PATH entries) fails.
 
 The selected program must open the target directory or use it as its working directory, as appropriate.
 
@@ -80,7 +130,7 @@ The selected program must open the target directory or use it as its working dir
 
 The Files tab provides quick access to saved file paths.
 
-A radio-button selector at the top of the tab determines which application opens the selected file.
+Each file shortcut has its own **Open with** setting in the Add/Edit/Copy editor. Selecting the shortcut activates its matching radio button. When adding a new file shortcut, browsing for a file or typing/pasting an absolute file path queries its current Windows open association. If the associated executable is Notepad++, Firefox, or Visual Studio (including the Visual Studio version selector), the matching radio button is selected automatically; all other or unknown associations select Default. The user can override this choice before saving. Changing the target in a new editor refreshes detection; editing or copying an existing shortcut retains its saved preference. The Default mode continues to use the current Windows file association. A toolbar change is temporary and does not change the stored preference.
 
 | Open with | Double left click | Double right click |
 | --- | --- | --- |
@@ -108,53 +158,111 @@ The Applications tab provides quick access to executable programs.
 | --- | --- |
 | Double left click | Launch the application normally. |
 | Double right click | Request an administrator-mode launch using Windows UAC. |
+| Alt+double left click / Alt+Enter | Open the Recent Files selector for the application; do nothing if there are no supported recent documents. |
 
-Application shortcuts support installed and portable programs. Each shortcut refers to the executable to be launched.
+Application shortcuts support installed and portable programs, as well as existing Windows shortcut (.lnk) files. Use **Choose from Start menu** in the application editor to browse and filter classic shortcuts from the current user's and all-users Start menu Programs folders. This read-only picker stores the selected original shortcut path and suggests its name; it does not launch anything, resolve the executable, change Windows policies, or introduce a different launch mechanism. Packaged applications without .lnk shortcuts are not included. The application row displays the actual local .lnk's base icon without the Windows shortcut arrow, with a generic fallback if no icon is available. This is a display-only change; the original shortcut and Windows icon settings are not modified. A .lnk target is passed intact to the Windows Shell so Windows handles its target, arguments, working directory, and supported verbs. For .exe targets, enter optional **Launch arguments** (for example, `--profile "Work profile" --mode test`). The command-line string is preserved in SQLite, copies and JSON archives and passed to the existing normal/elevated shell launch. Extra arguments are not supported for .lnk targets, which keep their original arguments. Do not store passwords or secrets in launch arguments; they are not encrypted. Only select trusted shortcuts. Policy restrictions still apply; elevation is requested with the standard runas verb and is not guaranteed for every shortcut.
 
 ## Settings and persistence
 
-- Configurable global keyboard shortcut for opening the main window.
-- Automatic registration for startup with Windows under the current user account.
-- Configurable executable paths for external applications, such as Total Commander, Notepad++, Firefox, and Visual Studio, when automatic detection is unavailable.
+- Configurable global keyboard shortcut for opening the main window, plus an independently enabled Ctrl+Alt+Win modifier chord.
+- A persistent **Start BadWolfLauncher automatically with Windows** setting, enabled by default. Saving the setting adds or removes only the launcher's current-user registry Run value; no administrator privileges or application restart are required.
+- Configurable executable paths for external applications, including Total Commander, Git Extensions, Notepad++, Firefox, and Visual Studio, when automatic detection is unavailable.
+- Interface scale from 60% to 160% in 10% steps. Ctrl+mouse wheel adjusts the whole launcher and its owned editors, Ctrl+0 resets to 100%, and Settings → Interface scale allows choosing the saved percentage. Scaling uses WPF layout transforms and reflows the card grid rather than magnifying a fixed image. At high zoom or on smaller monitors, the header and toolbar can scroll independently so the library remains accessible. Windows-native dialogs and title bars keep their Windows scaling.
+- Light and Dark appearance, switchable immediately using the header button or Settings → Appearance. The preference is stored in settings.json; Dark is the default when no theme is saved. Windows-native dialogs and title bars follow Windows appearance settings.
 - Local persistence of shortcuts, descriptions, groups, and application settings.
 - A conflicting or unavailable global shortcut must be reported without preventing access through the system tray.
 
 ## Launching and error handling
 
 - Use standard Windows launching mechanisms and the `runas` verb for administrator-mode operations.
+- When Windows refuses a launch, report the target, requested elevation mode, working directory and Win32 error code. Error 1260 (ERROR_ACCESS_DISABLED_BY_POLICY) indicates a policy restriction: compare the original shortcut's target and settings, review Windows AppLocker / CodeIntegrity event logs, and consult the administrator. Never retry a policy-denied launch through alternate processes or disable security policies.
 - Respect Windows UAC prompts and handle cancelled elevation requests without crashing.
 - Report missing folders, files, executables, invalid URLs, and failed launch attempts clearly.
 - Handle paths containing spaces and non-ASCII characters correctly.
 - External programs are optional dependencies and must be installed separately to use their corresponding launch modes.
 - Failure to open a target must not terminate the launcher or silently change the selected launch mode.
 
-## Planned technology stack
+## Technology stack
 
 | Component | Technology |
 | --- | --- |
 | Language | C# |
-| Framework | .NET 10 LTS |
+| Framework | .NET 8 |
 | Desktop UI | WPF |
 | Architecture | MVVM |
 | Shortcut and group storage | SQLite |
 | Application settings | JSON |
 | System tray | Windows NotifyIcon |
-| Global keyboard shortcut | Win32 RegisterHotKey |
+| Global keyboard shortcut | Win32 RegisterHotKey; modifier-only chord observed with keyboard Raw Input |
 | Windows startup | Current-user registry Run entry |
 | Administrator-mode launching | Windows Shell / UAC |
 
-The technology stack is proposed for the initial implementation and may be refined during development.
+## Getting started
+
+Requirements: Windows 10/11, Visual Studio 2022 (17.8 or later; the latest servicing release is recommended) with the .NET desktop development workload, a compatible .NET SDK (for example, .NET 8 or .NET 9), and the .NET 8 Desktop Runtime to run the application. The repository does not pin the SDK version; a newer compatible SDK can build the .NET 8 target framework. The project targets .NET 8 for Visual Studio 2022 compatibility. .NET 8 reached end of support on November 10, 2026; use the final available security patches and plan a future migration to a supported framework.
+
+Open `BadWolfLauncher.sln` in Visual Studio and set `BadWolfLauncher` as the startup project, or use:
+
+```powershell
+dotnet build BadWolfLauncher.sln -c Release
+dotnet run --project src/BadWolfLauncher -c Release
+```
+
+By default, the first run registers the executable for current-user Windows startup. Use Settings to disable or re-enable automatic startup. Open the tray icon or press **Ctrl+Alt+Space** (the configurable default) or **Ctrl+Alt+Win** to show the launcher. The latter is enabled by default, including for existing settings files, and can be disabled independently in Settings. Press Ctrl, Alt and either Windows key in any order, then release all chord modifiers to open the launcher once. Any other keyboard key held or pressed during that gesture (including Shift, F9 or O) cancels activation until all chord modifiers have been released. The additional shortcut uses Raw Input events on the normal interactive desktop, retains only temporary pressed-key state, does not record keyboard input, and does not intercept or suppress Windows shortcuts. Windows or another program may retain focus for its own shortcuts. If Raw Input registration fails, the tray icon and existing configurable hotkey remain available. Change the hotkey and external application paths in Settings. The **Global hotkey key** list includes the grave/tilde (`` ` / ~ ``) and apostrophe/quote (`' / "`) OEM keys, using their Windows virtual-key codes. The printed characters depend on the active keyboard layout; configure Shift and the other modifiers separately. Exit using the tray menu.
+
+Data is stored locally in `%LOCALAPPDATA%\BadWolfLauncher\shortcuts.db` and `settings.json`. Back up both files while the launcher is closed. Before uninstalling, disable startup in Settings and exit the launcher. If the launcher is unavailable, remove the `BadWolfLauncher` value from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` before uninstalling or deleting the executable.
+
+Run the automated core and WPF smoke tests on Windows with:
+
+```powershell
+dotnet run --project tests/BadWolfLauncher.SmokeTests -c Release
+dotnet run --project tests/BadWolfLauncher.UiSmokeTests -c Release
+```
+
+The smoke tests cover persistence, filtering, group removal, target validation, launch plans, elevation exceptions, nested group moves, ordering, copy identity, versioned library and settings archives, safe merging, missing external application paths, import rollback, per-shortcut launch preferences, and migration from the original flat and nested SQLite schemas. WPF smoke tests verify XAML loading, tree bindings, adaptive card layouts, keyboard navigation, the Recent Files dialog and asynchronous busy state, version display, bundled icon loading, settings editor persistence, and input contrast. Windows tests verify startup registration and removal using an isolated temporary registry key, never the real Run key, and register punctuation hotkeys against a temporary HWND without injecting keyboard input. Actual application launching, UAC, physical global hotkey activation on the user's keyboard layout, native nonempty Jump Lists, tray interactions and multi-monitor behavior require manual Windows testing. External applications that reuse an existing process (especially Firefox with an active profile) may not open a new elevated window; packaged or broker-only file associations are rejected rather than silently falling back to normal mode.
+
+## UI readability
+
+The interface uses custom Light and Dark WPF palettes, indigo navigation and primary actions, rounded controls, a compact header that wraps its actions on narrow layouts, a dense filter/action toolbar, and responsive shortcut cards with full-width group headers. Buttons, tab headers, radio buttons and the filter label show only their names; keyboard shortcuts appear in tooltips instead. The footer displays the current zoom percentage and provides a shortcut reference in its tooltip. Editor control sizes remain unchanged. Dynamic palette resources update existing windows and editors without restarting. The layout preserves the existing flattened list and selection model; it realizes all currently visible items rather than using the previous virtualized vertical panel. Collapsed groups and filtering reduce the number of rendered items. Text inputs, drop-down items, cards and group headers use explicit foreground/background pairs. Keep names, descriptions, editable text, caret, and selection text readable in normal, hover, selected, focused, and disabled states. Any future UI library or theme changes must be checked in both light and dark themes, including open drop-down lists and selected items; do not inherit incompatible foreground and background colors.
+
+## Windows acceptance checklist
+
+- [ ] On Applications, Alt+Enter and Alt+double left-click on an application with a Windows Recent list display its documents in most-recent order. Verify keyboard and mouse opening in the correct application, elevation cancellation, successful hide, empty/no-selection behavior, and unchanged normal double-click behavior on other tabs. During a slow lookup, verify the busy indicator animates, repeated gestures do not start extra lookups, and Escape hides the launcher without a delayed dialog. Check both direct executables and classic Start-menu shortcuts. Windows/app-specific custom history is outside this feature.
+
+- [ ] Startup registration and hidden launch after signing in. Disable startup in Settings, restart the launcher and verify that it remains disabled; re-enable startup and confirm the registry registration is restored.
+- [ ] Confirm the header shows the current assembly version and the wolf icon appears in the header, Explorer and Windows system tray at normal and high DPI.
+- [ ] Tray show/hide/exit, single-instance protection and configurable global hotkeys (including conflicts). Verify Ctrl+Alt+Win with either Windows key, in different press/release orders, while held, after release, and after disabling/re-enabling it. The launcher must open only after all three modifiers are released. Verify that Ctrl+Alt+Win+F9, Ctrl+Alt+Win+O, additional Shift, and quick extra-key taps never open the launcher; ensure other shortcuts and the existing configurable hotkey remain usable.
+- [ ] Select the grave/tilde or apostrophe/quote key in Settings, configure modifiers, save, reopen Settings, and verify the corresponding global hotkey on the active keyboard layout.
+- [ ] Full-screen display on monitors with different DPI settings; ESC hides the window.
+- [ ] Verify the compact header and toolbar leave room for cards at 100% zoom, and wrap or scroll at high zoom. Test F10, Ctrl+N, Ctrl+Shift+N, Del, Ctrl+C and Ctrl+Left/Right, including disabled actions, delete confirmation and native text editing in the filter. Confirm keyboard combinations appear in tooltips, not next to visible labels.
+- [ ] Alt+1–5 select folder opening modes, Alt+1–4 select file opening modes, including from the filter. Other tabs and unavailable mode numbers are unaffected.
+- [ ] Ctrl+mouse wheel zooms in/out without ordinary scrolling, Ctrl+0 resets, Settings offers the saved scale, and main and owned editor layouts remain usable on compact and high-DPI displays.
+- [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. F3 focuses and selects the name filter. Down enters the visible shortcut grid; arrows move between cards, preserve filter text, respect collapsed groups and scroll off-screen selections into view. Opening the launcher and switching tabs clear and focus the filter. Shortcut CRUD, descriptions and groups survive restart.
+- [ ] Single clicks select; double clicks launch once; clicking two different rows does not launch. With a shortcut selected, Enter and Shift+Enter match the corresponding double-click behavior (including websites, Explorer, elevation and cancellation); verify a held Enter does not repeat the launch, and opening from the tray/hotkey or switching tabs clears and focuses the filter.
+- [ ] Create nested groups, reorder with Up/Down and drag-and-drop, move groups and shortcuts between groups and root, reject cyclic moves, preserve the order after restart.
+- [ ] Verify several cards fit on wide displays, the grid reflows on narrower displays, group headers and nesting remain distinct, and card left/right drop indicators agree with the resulting order.
+- [ ] Copy a shortcut, edit its copy, save or cancel without modifying the original.
+- [ ] Export all tabs and settings, then import using both Merge and Replace; confirm hierarchy, backup, immediate theme/scale/hotkey/startup changes, and blank external application fields for missing paths. Import a version 1 or 2 archive and confirm current settings are retained. Verify a conflicting hotkey prevents library changes.
+- [ ] Text fields and open drop-down lists remain readable, including selected text, highlighted items, and disabled controls; selected shortcut names and descriptions remain visible. In particular, select part of a name with the mouse or Shift+arrow and verify all selected characters are still readable.
+- [ ] Normal and elevated launches for each supported program, including missing targets, invalid associations, Windows shortcut (.lnk) targets, policy-denied launches, and cancelled UAC.
+- [ ] Browse Start menu shortcuts for current user and all users; filter by name, select a trusted shortcut for a permitted application, save and verify that the original .lnk path is retained and its application icon is displayed without the shortcut arrow.
+- [ ] Verify target-first editors, automatic names without file extensions, manual name preservation, and quoted .exe launch arguments in normal/elevated launches, after editing, copying, restarting and importing an archive.
+- [ ] Switch Light/Dark from the header and Settings, reopen editors and dropdowns, restart, and verify appearance persistence.
+- [ ] Open a Git repository, nested directory, worktree and ordinary folder using Git Extensions mode in normal and elevated modes; verify non-repositories use Explorer.
+- [ ] Save different Open with preferences for files and folders; verify the selected toolbar radio, temporary override, copy, persistence after restart, and import/export.
+- [ ] Add file shortcuts using Browse and pasted paths with different Windows default associations; verify automatic radio selection, manual override before saving, fallback to Default, and preservation of existing and copied preferences.
 
 ## Development roadmap
 
 - [x] Create the GitHub repository.
 - [x] Document the initial functional requirements.
-- [ ] Create the solution and WPF application.
-- [ ] Implement system tray integration, automatic startup, and global keyboard shortcut handling.
-- [ ] Implement the full-screen interface and four-tab keyboard navigation.
-- [ ] Implement shortcut management, optional descriptions, and filtering.
-- [ ] Implement expandable and collapsible groups.
-- [ ] Implement folder, file, website, and application launching.
-- [ ] Implement administrator-mode launching and external application configuration.
-- [ ] Implement persistent storage and settings.
-- [ ] Test the application on Windows and prepare the initial release.
+- [x] Create the solution and WPF application.
+- [x] Implement system tray integration, automatic startup, and global keyboard shortcut handling.
+- [x] Implement the full-screen interface and four-tab keyboard navigation.
+- [x] Implement shortcut management, optional descriptions, and filtering.
+- [x] Implement expandable and collapsible groups.
+- [x] Implement folder, file, website, and application launching.
+- [x] Implement administrator-mode launching and external application configuration.
+- [x] Implement persistent storage and settings.
+- [x] Pass the automated Windows Release build, NuGet audit and core/WPF smoke tests.
+- [ ] Complete manual Windows acceptance checks and publish the initial release.

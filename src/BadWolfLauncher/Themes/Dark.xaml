@@ -1,0 +1,24 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="Surface" Color="#111827"/>
+    <SolidColorBrush x:Key="Ink" Color="#ECF1FA"/>
+    <SolidColorBrush x:Key="Muted" Color="#A6B4C9"/>
+    <SolidColorBrush x:Key="Accent" Color="#4C63C6"/>
+    <SolidColorBrush x:Key="AccentHover" Color="#4058B8"/>
+    <SolidColorBrush x:Key="AccentPressed" Color="#3549A0"/>
+    <SolidColorBrush x:Key="InputSurface" Color="#1C2739"/>
+    <SolidColorBrush x:Key="InputBorder" Color="#52647F"/>
+    <SolidColorBrush x:Key="CardBorder" Color="#354259"/>
+    <SolidColorBrush x:Key="HoverSurface" Color="#26354D"/>
+    <SolidColorBrush x:Key="SelectedSurface" Color="#31466E"/>
+    <SolidColorBrush x:Key="SelectedBorder" Color="#829BF5"/>
+    <SolidColorBrush x:Key="TextSelectionSurface" Color="#5276C1"/>
+    <SolidColorBrush x:Key="DisabledSurface" Color="#242E40"/>
+    <SolidColorBrush x:Key="GroupSurface" Color="#25334A"/>
+    <SolidColorBrush x:Key="IconSurface" Color="#2A384E"/>
+    <SolidColorBrush x:Key="DangerInk" Color="#FF9BAB"/>
+    <SolidColorBrush x:Key="ScrollGrip" Color="#64748B"/>
+    <SolidColorBrush x:Key="ScrollHover" Color="#879AB5"/>
+    <SolidColorBrush x:Key="FolderInk" Color="#E6B75E"/>
+    <SolidColorBrush x:Key="AccentInk" Color="#A9BAFF"/>
+</ResourceDictionary>
