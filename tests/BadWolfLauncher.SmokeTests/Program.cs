@@ -49,6 +49,9 @@ try
     store.Save(store.Load().RemoveShortcut(entry.Id));
     Check(Directory.Exists(folder) && store.Load().Shortcuts.Count == 3, "Delete shortcut only");
 
+    CheckHierarchy(root, folder, file);
+    CheckLegacyMigration(root, folder);
+
     var settingsPath = Path.Combine(root, "settings.json");
     var settingsStore = new SettingsStore(settingsPath);
     Check(settingsStore.Load().Hotkey.Key == "Space", "Default hotkey");
@@ -86,6 +89,151 @@ try
     Console.WriteLine("All BadWolfLauncher smoke tests passed.");
 }
 finally { Directory.Delete(root, true); }
+
+static void CheckHierarchy(string root, string folder, string file)
+{
+    var kind = ShortcutKind.Folders;
+    var a = new ShortcutGroup(Guid.NewGuid(), kind, "A");
+    var b = new ShortcutGroup(Guid.NewGuid(), kind, "B", ParentId: a.Id);
+    var c = new ShortcutGroup(Guid.NewGuid(), kind, "C");
+    var d = new ShortcutGroup(Guid.NewGuid(), kind, "D", ParentId: b.Id, IsExpanded: false);
+    var x = new Shortcut(Guid.NewGuid(), kind, "Z shortcut", "Description", folder, a.Id);
+    var y = new Shortcut(Guid.NewGuid(), kind, "A shortcut", "", folder, b.Id);
+    var z = new Shortcut(Guid.NewGuid(), kind, "Root shortcut", "", folder, null);
+    var fileEntry = new Shortcut(Guid.NewGuid(), ShortcutKind.Files, "File", "", file, null);
+    var tree = LauncherState.Empty.SaveGroup(a).SaveGroup(b).SaveGroup(c).SaveGroup(d)
+        .SaveShortcut(x).SaveShortcut(y).SaveShortcut(z).SaveShortcut(fileEntry);
+    tree.Validate();
+    Check(tree.Children(kind, null).Select(n => n.Id).SequenceEqual(new[] { a.Id, c.Id, z.Id }), "Mixed root group and shortcut order");
+    Check(tree.Children(kind, a.Id).Select(n => n.Id).SequenceEqual(new[] { b.Id, x.Id }), "Mixed child group and shortcut order");
+    Check(tree.GroupPath(d.Id) == "A / B / D", "Nested group path");
+    var db = new ShortcutStore(Path.Combine(root, "hierarchy.db"));
+    db.Save(tree);
+    var loaded = new ShortcutStore(Path.Combine(root, "hierarchy.db")).Load();
+    Check(loaded.Groups.Single(g => g.Id == d.Id).ParentId == b.Id &&
+          !loaded.Groups.Single(g => g.Id == d.Id).IsExpanded, "Nested parent and collapsed state persist");
+    Check(loaded.Children(kind, null).Select(n => n.Id).SequenceEqual(tree.Children(kind, null).Select(n => n.Id)), "Mixed order persists");
+    var renamed = loaded.SaveShortcut(x with { Name = "Renamed", Description = "Edited" });
+    Check(renamed.Find(x.Id).SortOrder == loaded.Find(x.Id).SortOrder, "Editing a shortcut does not reorder it");
+    var renamedGroup = loaded.SaveGroup(b with { Name = "Renamed group" });
+    Check(renamedGroup.Find(b.Id).SortOrder == loaded.Find(b.Id).SortOrder, "Renaming a group does not reorder it");
+    var reordered = loaded.MoveRelative(z.Id, -1);
+    Check(reordered.Children(kind, null).Select(n => n.Id).SequenceEqual(new[] { a.Id, z.Id, c.Id }), "Move up across a sibling group");
+    reordered = reordered.MoveRelative(z.Id, 1);
+    Check(reordered.Children(kind, null).Select(n => n.Id).SequenceEqual(new[] { a.Id, c.Id, z.Id }), "Move down across a sibling group");
+    var moved = loaded.Drop(x.Id, b.Id, DropPlacement.Inside);
+    Check(moved.Find(x.Id).ParentId == b.Id && moved.Children(kind, b.Id).Last().Id == x.Id, "Drop shortcut inside group");
+    moved = moved.Drop(x.Id, y.Id, DropPlacement.Before);
+    Check(moved.Children(kind, b.Id).Select(n => n.Id).SequenceEqual(new[] { d.Id, x.Id, y.Id }), "Drop before sibling");
+    moved = moved.Drop(d.Id, y.Id, DropPlacement.After);
+    Check(moved.Children(kind, b.Id).Select(n => n.Id).SequenceEqual(new[] { x.Id, y.Id, d.Id }), "Drop group after shortcut");
+    moved = moved.Drop(b.Id, c.Id, DropPlacement.Inside);
+    Check(moved.GroupPath(d.Id) == "C / B / D" && moved.Find(x.Id).ParentId == b.Id, "Moving a group preserves its entire subtree");
+    moved = moved.Drop(b.Id, null, DropPlacement.Root);
+    Check(moved.Find(b.Id).ParentId is null && moved.GroupPath(d.Id) == "B / D", "Drop group at root");
+    moved = moved.Drop(x.Id, null, DropPlacement.Root);
+    Check(moved.Find(x.Id).ParentId is null, "Drop shortcut at root");
+    Throws<InvalidOperationException>(() => moved.Drop(b.Id, d.Id, DropPlacement.Inside));
+    Throws<InvalidOperationException>(() => moved.Drop(b.Id, d.Id, DropPlacement.Before));
+    Throws<InvalidOperationException>(() => moved.Drop(b.Id, b.Id, DropPlacement.Inside));
+    Throws<InvalidOperationException>(() => moved.Drop(b.Id, fileEntry.Id, DropPlacement.Before));
+    Throws<InvalidOperationException>(() => moved.Drop(b.Id, x.Id, DropPlacement.Inside));
+    Throws<InvalidOperationException>(() => moved.Move(fileEntry.Id, a.Id));
+    Throws<InvalidOperationException>(() => (moved with { Groups = moved.Groups.Select(g =>
+        g.Id == b.Id ? g with { ParentId = d.Id } : g).ToArray() }).Validate());
+    Check(moved.Find(b.Id).ParentId is null, "Rejected moves leave the original state unchanged");
+    db.Save(moved);
+    Check(db.Load().GroupPath(d.Id) == "B / D" && db.Load().Find(x.Id).ParentId is null, "Moves persist in SQLite");
+    var promoted = loaded.RemoveGroup(b.Id);
+    Check(promoted.Find(d.Id).ParentId == a.Id && promoted.Find(y.Id).ParentId == a.Id &&
+          promoted.Children(kind, a.Id).Select(n => n.Id).SequenceEqual(new[] { d.Id, y.Id, x.Id }), "Delete group promotes its children in place");
+    db.Save(promoted);
+    Check(db.Load().Shortcuts.Count == loaded.Shortcuts.Count && db.Load().Groups.Count == loaded.Groups.Count - 1, "Group deletion keeps descendants in database");
+    var copy = x with { Id = Guid.NewGuid(), Name = "Copy" };
+    var copied = loaded.SaveShortcut(copy);
+    Check(copied.Shortcuts.Count == loaded.Shortcuts.Count + 1 &&
+          copied.Shortcuts.Single(s => s.Id == copy.Id).Target == x.Target &&
+          copied.Shortcuts.Single(s => s.Id == x.Id).Name == x.Name, "Copy uses a new ID and preserves original");
+    Check(copied.Children(kind, a.Id).Last().Id == copy.Id, "Copy is appended to its group");
+
+    var archive = Path.Combine(root, "library.json");
+    ShortcutExchange.Export(archive, loaded);
+    var imported = ShortcutExchange.Import(archive);
+    Check(imported.Groups.OrderBy(g => g.Id).SequenceEqual(loaded.Groups.OrderBy(g => g.Id)) &&
+          imported.Shortcuts.OrderBy(s => s.Id).SequenceEqual(loaded.Shortcuts.OrderBy(s => s.Id)), "JSON archive round-trips all records");
+    var merged = loaded.Merge(imported);
+    Check(merged.Groups.Count == loaded.Groups.Count * 2 && merged.Shortcuts.Count == loaded.Shortcuts.Count * 2, "Merge retains original and adds copies");
+    var importedIds = merged.Groups.Where(g => !loaded.Groups.Any(old => old.Id == g.Id)).Select(g => g.Id).ToHashSet();
+    Check(merged.Groups.Where(g => importedIds.Contains(g.Id)).All(g => g.ParentId is null || importedIds.Contains(g.ParentId.Value)), "Merge remaps nested group IDs");
+    Check(merged.Shortcuts.Where(s => !loaded.Shortcuts.Any(old => old.Id == s.Id))
+        .All(s => s.GroupId is null || importedIds.Contains(s.GroupId.Value)), "Merge remaps shortcut parent IDs");
+    db.Save(merged);
+    Check(db.Load().Groups.Count == merged.Groups.Count, "Merged library persists");
+    var invalid = Path.Combine(root, "invalid.json");
+    File.WriteAllText(invalid, "{\"Version\":2,\"Data\":{\"Groups\":[],\"Shortcuts\":[]}}");
+    Throws<InvalidDataException>(() => ShortcutExchange.Import(invalid));
+    File.WriteAllText(invalid, "{\"Version\":1,\"Data\":{\"Groups\":null,\"Shortcuts\":[]}}");
+    Throws<InvalidOperationException>(() => ShortcutExchange.Import(invalid));
+    Check(db.Load().Groups.Count == merged.Groups.Count, "Invalid archive does not modify existing library");
+
+    var deep = LauncherState.Empty;
+    Guid? parent = null;
+    for (var i = 0; i < LauncherState.MaxGroupDepth; i++)
+    {
+        var g = new ShortcutGroup(Guid.NewGuid(), kind, "Level " + i, ParentId: parent);
+        deep = deep.SaveGroup(g);
+        parent = g.Id;
+    }
+    deep.Validate();
+    Throws<InvalidOperationException>(() => deep.SaveGroup(new(Guid.NewGuid(), kind, "Too deep", ParentId: parent)).Validate());
+}
+
+static void CheckLegacyMigration(string root, string folder)
+{
+    var path = Path.Combine(root, "legacy.db");
+    var groupId = Guid.NewGuid();
+    var rootFirst = Guid.NewGuid();
+    var rootLast = Guid.NewGuid();
+    var childId = Guid.NewGuid();
+    using (var connection = new SqliteConnection("Data Source=" + path + ";Pooling=False"))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE shortcut_groups (
+              id TEXT PRIMARY KEY NOT NULL, kind INTEGER NOT NULL, name TEXT NOT NULL,
+              expanded INTEGER NOT NULL, UNIQUE (id,kind)
+            );
+            CREATE TABLE shortcuts (
+              id TEXT PRIMARY KEY NOT NULL, kind INTEGER NOT NULL, name TEXT NOT NULL,
+              description TEXT NOT NULL, target TEXT NOT NULL, group_id TEXT NULL,
+              FOREIGN KEY (group_id,kind) REFERENCES shortcut_groups(id,kind)
+            );
+            INSERT INTO shortcut_groups VALUES ($group,0,'Old group',0);
+            INSERT INTO shortcuts VALUES ($last,0,'Z root','Existing description',$folder,NULL);
+            INSERT INTO shortcuts VALUES ($first,0,'A root','',$folder,NULL);
+            INSERT INTO shortcuts VALUES ($child,0,'Child','Child description',$folder,$group);
+            """;
+        command.Parameters.AddWithValue("$group", groupId.ToString());
+        command.Parameters.AddWithValue("$last", rootLast.ToString());
+        command.Parameters.AddWithValue("$first", rootFirst.ToString());
+        command.Parameters.AddWithValue("$child", childId.ToString());
+        command.Parameters.AddWithValue("$folder", folder);
+        command.ExecuteNonQuery();
+    }
+    var store = new ShortcutStore(path);
+    var migrated = store.Load();
+    Check(migrated.Groups.Count == 1 && migrated.Shortcuts.Count == 3, "Legacy database migration retains all records");
+    Check(migrated.Children(ShortcutKind.Folders, null).Select(x => x.Id).SequenceEqual(new[] { rootFirst, rootLast, groupId }), "Legacy display order is preserved");
+    Check(migrated.Groups.Single().Id == groupId && !migrated.Groups.Single().IsExpanded &&
+          migrated.Groups.Single().ParentId is null, "Legacy group metadata preserved");
+    Check(migrated.Shortcuts.Single(x => x.Id == childId).GroupId == groupId &&
+          migrated.Shortcuts.Single(x => x.Id == childId).Description == "Child description" &&
+          migrated.Shortcuts.Single(x => x.Id == rootLast).Target == folder, "Legacy shortcut metadata preserved");
+    var nested = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "New nested group", ParentId: groupId);
+    store.Save(migrated.SaveGroup(nested).Move(childId, nested.Id));
+    Check(new ShortcutStore(path).Load().Find(childId).ParentId == nested.Id, "Migrated database supports nested groups and reopening");
+}
 
 [SupportedOSPlatform("windows")]
 static void CheckWindowsStartup(string executable)

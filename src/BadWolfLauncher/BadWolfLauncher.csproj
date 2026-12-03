@@ -17,5 +17,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../BadWolfLauncher.Core/BadWolfLauncher.Core.csproj" />
+    <InternalsVisibleTo Include="BadWolfLauncher.UiSmokeTests" />
   </ItemGroup>
 </Project>

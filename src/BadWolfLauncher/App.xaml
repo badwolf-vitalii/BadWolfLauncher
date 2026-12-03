@@ -39,7 +39,7 @@
                  WPF renders selection as an overlay rather than repainting text. -->
             <Setter Property="SelectionBrush" Value="{StaticResource TextSelectionSurface}"/>
             <Setter Property="SelectionTextBrush" Value="{StaticResource Ink}"/>
-            <Setter Property="SelectionOpacity" Value="0.45"/>
+            <Setter Property="SelectionOpacity" Value="0.35"/>
             <Style.Triggers>
                 <Trigger Property="IsEnabled" Value="False">
                     <Setter Property="Background" Value="{StaticResource DisabledSurface}"/>

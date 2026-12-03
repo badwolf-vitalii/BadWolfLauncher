@@ -28,7 +28,7 @@ The main window contains four tabs. Each tab is accessible by clicking its heade
 | `Ctrl+3` | Websites | Open saved website URLs. |
 | `Ctrl+4` | Applications | Launch installed or portable applications. |
 
-Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Unmodified number keys remain available for normal typing. Press F2 when a shortcut is selected to open its full edit dialog (name, description, target, and group). F2 does nothing when no shortcut is selected.
+Ctrl+1 through Ctrl+4 switch tabs even when the name filter has focus. Unmodified number keys remain available for normal typing. Press F2 to edit the selected shortcut (name, description, target, and group) or group (name and parent). F2 does nothing when no item is selected.
 
 ### Common features
 
@@ -37,9 +37,11 @@ All four tabs support the following functionality:
 - Add, edit, and remove saved shortcuts. Edit a selected shortcut using the Edit button or F2.
 - Display shortcuts as selectable icons with their names and optional short descriptions.
 - Filter shortcuts by name using a search field at the top of the tab.
-- Organize shortcuts into named, expandable and collapsible groups.
-- Create, rename, and remove groups, and move shortcuts between groups.
-- Preserve saved shortcuts, descriptions, groups, and configuration between application restarts.
+- Organize shortcuts into named, expandable and collapsible groups, including nested groups (up to 64 levels).
+- Create, rename, move, and remove groups. Select a group and use **+ Subgroup**, or select a parent in the group editor.
+- Preserve a single custom order of shortcuts and groups among siblings. Use **Up** and **Down** or drag and drop; the order persists across restarts.
+- Select a shortcut and click **Copy** to open a prefilled editor for a new shortcut. Saving creates a new ID; cancelling creates nothing and the original stays unchanged.
+- Preserve saved shortcuts, descriptions, nested groups, ordering, collapse state, and configuration between application restarts.
 
 ### Mouse interaction
 
@@ -61,7 +63,22 @@ Each shortcut contains:
 | Target | Folder path, file path, website URL, or executable path, depending on the tab. | Yes |
 | Group | The group containing the shortcut, if assigned. | No |
 
-Removing a saved shortcut must never delete the original folder, file, or application. Removing a group moves its saved shortcuts to Ungrouped after confirmation.
+Removing a saved shortcut must never delete the original folder, file, or application. Removing a group promotes its immediate children to its parent (or root) at the removed group's position after confirmation. Nested subtrees and shortcuts are retained.
+
+### Organizing the library
+
+- Drag an item to the upper or lower edge of another row to insert it before or after that row.
+- Drop an item in the center of a group row to move it inside that group.
+- Drop an item on the **Root** area to move it outside all groups in the current tab.
+- The drop indicator shows the insertion edge or destination group. A group cannot be moved into itself or any descendant, and items cannot be moved across tabs.
+- Reordering and drag-and-drop are disabled while a name filter is active. Filtering reveals matching shortcuts and their ancestor groups without changing saved expansion states.
+- The original flat SQLite schema is migrated transactionally on startup. Existing shortcuts, IDs, descriptions, and groups are preserved. The initial display order is migrated from alphabetical order; subsequent ordering is manual.
+
+### Import and export
+
+Use **Export** to save all four tabs' groups and shortcuts as a versioned JSON archive. It includes names, descriptions, targets, nesting, ordering, and expansion state; it does not contain application settings or the target files themselves.
+
+Use **Import** to load an archive. Choose **Merge** to retain your current library and add imported copies (new IDs), or **Replace** to replace the entire library after an additional confirmation. Imported targets are not launched. Archives are validated before database changes; before either import mode, the current library is automatically backed up in `%LOCALAPPDATA%\BadWolfLauncher\Backups`. Import changes are committed atomically. The archive size limit is 32 MiB.
 
 ## 1. Folders
 
@@ -164,9 +181,10 @@ Run the automated core smoke tests with:
 
 ```powershell
 dotnet run --project tests/BadWolfLauncher.SmokeTests -c Release
+dotnet run --project tests/BadWolfLauncher.UiSmokeTests -c Release
 ```
 
-The smoke tests cover persistence, filtering, group removal, target validation, launch plans and elevation exceptions. On Windows they also verify startup registration and removal using an isolated temporary registry key, never the real Run key. Actual application launching, UAC, global hotkey registration, tray interactions and multi-monitor behavior require manual Windows testing. External applications that reuse an existing process (especially Firefox with an active profile) may not open a new elevated window; packaged or broker-only file associations are rejected rather than silently falling back to normal mode.
+The smoke tests cover persistence, filtering, group removal, target validation, launch plans, elevation exceptions, nested group moves, ordering, copy identity, archive round-trips, safe merging, and migration from the original flat SQLite schema. WPF smoke tests verify XAML loading, tree bindings and the contrast of selected input text, including translucent selection overlay rendering assumptions. On Windows they also verify startup registration and removal using an isolated temporary registry key, never the real Run key. Actual application launching, UAC, global hotkey registration, tray interactions and multi-monitor behavior require manual Windows testing. External applications that reuse an existing process (especially Firefox with an active profile) may not open a new elevated window; packaged or broker-only file associations are rejected rather than silently falling back to normal mode.
 
 ## UI readability
 
@@ -179,7 +197,10 @@ The current interface uses a light WPF palette with explicit foreground/backgrou
 - [ ] Full-screen display on monitors with different DPI settings; ESC hides the window.
 - [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. Name filters, shortcut CRUD, descriptions and groups survive restart.
 - [ ] Single clicks select; double clicks launch once; clicking two different rows does not launch.
-- [ ] Text fields and open drop-down lists remain readable, including selected text, highlighted items, and disabled controls; selected shortcut names and descriptions remain visible.
+- [ ] Create nested groups, reorder with Up/Down and drag-and-drop, move groups and shortcuts between groups and root, reject cyclic moves, preserve the order after restart.
+- [ ] Copy a shortcut, edit its copy, save or cancel without modifying the original.
+- [ ] Export all tabs and import using both Merge and Replace; confirm backup and preservation of hierarchy.
+- [ ] Text fields and open drop-down lists remain readable, including selected text, highlighted items, and disabled controls; selected shortcut names and descriptions remain visible. In particular, select part of a name with the mouse or Shift+arrow and verify all selected characters are still readable.
 - [ ] Normal and elevated launches for each supported program, including missing targets, invalid associations and cancelled UAC.
 
 ## Development roadmap

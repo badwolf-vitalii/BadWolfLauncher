@@ -12,12 +12,18 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BadWolfLauncher", "src\BadW
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BadWolfLauncher.SmokeTests", "tests\BadWolfLauncher.SmokeTests\BadWolfLauncher.SmokeTests.csproj", "{AAEC01D7-5E1C-44B7-8CF6-FD193BB814C9}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "BadWolfLauncher.UiSmokeTests", "tests\BadWolfLauncher.UiSmokeTests\BadWolfLauncher.UiSmokeTests.csproj", "{8A39A173-EC5B-4A69-A8FC-405D56CB9E56}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
 		Release|Any CPU = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{8A39A173-EC5B-4A69-A8FC-405D56CB9E56}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8A39A173-EC5B-4A69-A8FC-405D56CB9E56}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8A39A173-EC5B-4A69-A8FC-405D56CB9E56}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8A39A173-EC5B-4A69-A8FC-405D56CB9E56}.Release|Any CPU.Build.0 = Release|Any CPU
 		{65F7740A-9490-4DA3-BEB6-D9E0D96765CB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{65F7740A-9490-4DA3-BEB6-D9E0D96765CB}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{65F7740A-9490-4DA3-BEB6-D9E0D96765CB}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -35,6 +41,7 @@ Global
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
+		{8A39A173-EC5B-4A69-A8FC-405D56CB9E56} = {0DBB91D9-23C3-48EF-991F-E2B352B57C35}
 		{65F7740A-9490-4DA3-BEB6-D9E0D96765CB} = {AE8EAC58-5E74-48E8-A871-57F0F6E370B1}
 		{7132A2D6-D771-4A01-8A27-B7C5E7BA53E2} = {AE8EAC58-5E74-48E8-A871-57F0F6E370B1}
 		{AAEC01D7-5E1C-44B7-8CF6-FD193BB814C9} = {0DBB91D9-23C3-48EF-991F-E2B352B57C35}
