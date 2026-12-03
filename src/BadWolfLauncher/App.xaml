@@ -7,6 +7,14 @@
         <SolidColorBrush x:Key="Ink" Color="#182235"/>
         <SolidColorBrush x:Key="Muted" Color="#53637B"/>
         <SolidColorBrush x:Key="Accent" Color="#234D91"/>
+        <!-- Keep control surfaces and their text colors paired. The current
+             application palette is intentionally light. -->
+        <SolidColorBrush x:Key="InputSurface" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="InputBorder" Color="#A8B6CA"/>
+        <SolidColorBrush x:Key="HoverSurface" Color="#EDF2F9"/>
+        <SolidColorBrush x:Key="SelectedSurface" Color="#DCE8FA"/>
+        <SolidColorBrush x:Key="SelectedBorder" Color="#7898CB"/>
+        <SolidColorBrush x:Key="DisabledSurface" Color="#E9EDF3"/>
         <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
         <Style TargetType="Window">
             <Setter Property="FontFamily" Value="Segoe UI"/>
@@ -22,10 +30,62 @@
         <Style TargetType="TextBox">
             <Setter Property="Padding" Value="9,7"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="{StaticResource InputSurface}"/>
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource InputBorder}"/>
+            <Setter Property="CaretBrush" Value="{StaticResource Ink}"/>
+            <Setter Property="SelectionBrush" Value="{StaticResource Accent}"/>
+            <Setter Property="SelectionTextBrush" Value="{StaticResource InputSurface}"/>
+            <Setter Property="SelectionOpacity" Value="1"/>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Background" Value="{StaticResource DisabledSurface}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="Background" Value="{StaticResource InputSurface}"/>
+            <Setter Property="Padding" Value="9,6"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsHighlighted" Value="True">
+                    <Setter Property="Background" Value="{StaticResource HoverSurface}"/>
+                </Trigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="{StaticResource SelectedSurface}"/>
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Background" Value="{StaticResource DisabledSurface}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                </Trigger>
+            </Style.Triggers>
         </Style>
         <Style TargetType="ComboBox">
             <Setter Property="Padding" Value="8,6"/>
             <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Background" Value="{StaticResource InputSurface}"/>
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource InputBorder}"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource {x:Type ComboBoxItem}}"/>
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Background" Value="{StaticResource DisabledSurface}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                </Trigger>
+            </Style.Triggers>
         </Style>
         <Style TargetType="RadioButton">
             <Setter Property="Margin" Value="0,0,18,0"/>

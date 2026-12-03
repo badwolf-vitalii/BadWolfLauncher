@@ -168,6 +168,10 @@ dotnet run --project tests/BadWolfLauncher.SmokeTests -c Release
 
 The smoke tests cover persistence, filtering, group removal, target validation, launch plans and elevation exceptions. On Windows they also verify startup registration and removal using an isolated temporary registry key, never the real Run key. Actual application launching, UAC, global hotkey registration, tray interactions and multi-monitor behavior require manual Windows testing. External applications that reuse an existing process (especially Firefox with an active profile) may not open a new elevated window; packaged or broker-only file associations are rejected rather than silently falling back to normal mode.
 
+## UI readability
+
+The current interface uses a light WPF palette with explicit foreground/background pairs for text inputs, drop-down items, and shortcut rows. Keep names, descriptions, editable text, caret, and selection text readable in normal, hover, selected, focused, and disabled states. Any future UI library or theme changes must be checked in both light and dark themes (when implemented), including open drop-down lists and selected items; do not inherit incompatible foreground and background colors.
+
 ## Windows acceptance checklist
 
 - [ ] Startup registration and hidden launch after signing in. Disable startup in Settings, restart the launcher and verify that it remains disabled; re-enable startup and confirm the registry registration is restored.
@@ -175,6 +179,7 @@ The smoke tests cover persistence, filtering, group removal, target validation, 
 - [ ] Full-screen display on monitors with different DPI settings; ESC hides the window.
 - [ ] Ctrl+1–4 switch tabs (including from the filter); plain numbers can be typed. F2 edits the selected shortcut; F2 without a selection does nothing. Name filters, shortcut CRUD, descriptions and groups survive restart.
 - [ ] Single clicks select; double clicks launch once; clicking two different rows does not launch.
+- [ ] Text fields and open drop-down lists remain readable, including selected text, highlighted items, and disabled controls; selected shortcut names and descriptions remain visible.
 - [ ] Normal and elevated launches for each supported program, including missing targets, invalid associations and cancelled UAC.
 
 ## Development roadmap
