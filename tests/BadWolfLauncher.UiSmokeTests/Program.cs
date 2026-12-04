@@ -451,6 +451,8 @@ internal static class Program
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
             CheckArrowNavigation(root);
+            CheckRecentOrder(root);
+            CheckWindowsKeyGesture();
             CheckRecentFiles(root);
             CheckLibraryAndSettingsImport(root);
             var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false, ZoomPercent = 130 }, _ => { });
@@ -830,6 +832,139 @@ internal static class Program
         Check(reads == 5 && launches.Count == 6 && !launches[5].Elevated &&
               launches[5].Arguments.SequenceEqual(new[] { root }),
               "Alt+double left-click outside Applications preserves normal launching");
+    }
+
+    private static void CheckWindowsKeyGesture()
+    {
+        var gesture = new WindowsKeyGesture();
+        const int left = WindowsKeyGesture.LeftWin, right = WindowsKeyGesture.RightWin;
+        Check(gesture.Update(left, true, false, false) == (false, false) &&
+              gesture.Update(left, false, false, false) == (false, false),
+              "Win outside the foreground launcher passes through to Windows");
+        Check(gesture.Update(left, true, true, false) == (true, false) && gesture.IsCapturing &&
+              gesture.Update(left, true, true, false) == (true, false) &&
+              gesture.Update(left, false, true, false) == (true, true) && !gesture.IsCapturing,
+              "A solo left Win tap suppresses both edges and toggles exactly once despite repeat");
+        Check(gesture.Update(right, true, true, false) == (true, false) &&
+              gesture.Update(right, false, true, false) == (true, true),
+              "Right Win is equivalent to left Win");
+        gesture.Update(left, true, true, false);
+        Check(gesture.Update(0x52, true, true, false) == (false, false) &&
+              gesture.Update(left, false, true, false) == (true, false),
+              "A second key cancels the solo-Win action");
+        Check(gesture.Update(left, true, true, true) == (false, false) &&
+              gesture.Update(left, false, true, false) == (false, false),
+              "Modifier-first system chords pass through without toggling");
+        gesture.Update(left, true, true, false);
+        gesture.Cancel();
+        Check(gesture.Update(left, false, false, false) == (true, false) && !gesture.IsCapturing,
+              "Focus loss cancels the toggle but consumes the matching captured release");
+        gesture.Update(left, true, false, false);
+        Check(gesture.Update(left, true, true, false) == (false, false) &&
+              gesture.Update(left, false, true, false) == (false, false),
+              "A Win key initially pressed outside remains on the Windows path");
+        gesture.Update(left, true, true, false);
+        gesture.Update(right, true, true, false);
+        Check(gesture.Update(left, false, true, false) == (true, false) &&
+              gesture.Update(right, false, true, false) == (true, false),
+              "Pressing both Win keys does not toggle the order");
+
+        using var source = new System.Windows.Interop.HwndSource(
+            new System.Windows.Interop.HwndSourceParameters("BadWolfLauncher Win key hook test")
+            { Width = 1, Height = 1, WindowStyle = 0 });
+        using var hook = new WindowsKeyHook(source.Handle, () => { });
+        Check(!hook.IsCapturing, "Native low-level hook installs and disposes without injecting input");
+    }
+
+    private static void CheckRecentOrder(string root)
+    {
+        var store = new ShortcutStore(Path.Combine(root, "recent-view.db"));
+        var model = new MainViewModel(store, new SettingsStore(Path.Combine(root, "recent-view-settings.json")));
+        var launched = new List<LaunchPlan>();
+        var succeeds = false;
+        using var window = new MainWindow(model, plan => { launched.Add(plan); return succeeds; });
+        window.ShowActivated = false;
+        window.Left = -10000;
+        window.Top = -10000;
+        window.Show();
+        var filter = (TextBox)window.FindName("FilterBox");
+        var sortButton = (Button)window.FindName("SortOrderButton");
+        var rootDrop = (Border)window.FindName("RootDropArea");
+        var file = Path.Combine(root, "recent-view.txt");
+        var exe = Path.Combine(root, "recent-view.exe");
+        File.WriteAllText(file, "");
+        File.WriteAllText(exe, "");
+        var targets = new[] { root, file, "https://example.com/", exe };
+        var first = new Shortcut[4];
+        var second = new Shortcut[4];
+        var never = new Shortcut[4];
+        var groups = new ShortcutGroup[4];
+        for (var i = 0; i < 4; i++)
+        {
+            var kind = (ShortcutKind)i;
+            model.SelectedTab = i;
+            groups[i] = new ShortcutGroup(Guid.NewGuid(), kind, "Hidden");
+            model.SaveGroup(groups[i]);
+            first[i] = new Shortcut(Guid.NewGuid(), kind, "First used", "", targets[i], groups[i].Id);
+            second[i] = new Shortcut(Guid.NewGuid(), kind, "Second used", "", targets[i], null);
+            never[i] = new Shortcut(Guid.NewGuid(), kind, "Never used", "", targets[i], null);
+            model.SaveShortcut(first[i]);
+            model.SaveShortcut(second[i]);
+            model.SaveShortcut(never[i]);
+            model.ToggleGroup(groups[i].Id);
+            var now = DateTime.UtcNow.Ticks;
+            model.RecordLaunch(second[i].Id, now - 10);
+            model.RecordLaunch(first[i].Id, now);
+        }
+        model.SelectedTab = 0;
+        PumpBindings();
+        var normal = model.VisibleRows.Select(x => x.Id).ToArray();
+        Check(!normal.Contains(first[0].Id) && normal.Contains(groups[0].Id) &&
+              Equals(sortButton.Content, "Order: Custom"), "Normal order initially retains collapsed groups");
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        window.ToggleRecentOrder();
+        PumpBindings();
+        Check(model.SortByRecent && Equals(sortButton.Content, "Order: Recent") &&
+              rootDrop.Visibility == Visibility.Collapsed &&
+              ReferenceEquals(FocusManager.GetFocusedElement(window), filter),
+              "Recent mode is visibly indicated and preserves filter focus");
+        for (var i = 0; i < 4; i++)
+        {
+            model.SelectedTab = i;
+            PumpBindings();
+            Check(model.SortByRecent && model.VisibleRows.Select(x => x.Id)
+                      .SequenceEqual(new[] { first[i].Id, second[i].Id, never[i].Id }) &&
+                  model.VisibleRows.All(x => x.IsShortcut && x.Depth == 0),
+                  $"Recent order is flat and independent in tab {i}");
+            model.SelectedRow = model.VisibleRows[1];
+            Check(!model.CanReorder && !model.CanDrop(second[i].Id, null, DropPlacement.Root),
+                  $"Manual reordering is disabled in recent order on tab {i}");
+        }
+        model.Filter = "second";
+        PumpBindings();
+        Check(model.VisibleRows.Single().Id == second[3].Id, "Recent mode respects the name filter");
+        model.Filter = "";
+        PumpBindings();
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == never[3].Id);
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, null) &&
+              store.Load().Shortcuts.Single(x => x.Id == never[3].Id).LastLaunchUtcTicks is null,
+              "Cancelled launches do not update recent history");
+        succeeds = true;
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, null) &&
+              !window.IsVisible && store.Load().Shortcuts.Single(x => x.Id == never[3].Id).LastLaunchUtcTicks is not null,
+              "Accepted launches update persistent recency and hide the window");
+        window.Show();
+        PumpBindings();
+        Check(model.VisibleRows.First().Id == never[3].Id, "Reopening retains recent mode and the newest accepted launch is first");
+        model.SelectedTab = 0;
+        PumpBindings();
+        window.ToggleRecentOrder();
+        PumpBindings();
+        Check(!model.SortByRecent && model.VisibleRows.Select(x => x.Id).SequenceEqual(normal) &&
+              rootDrop.Visibility == Visibility.Visible &&
+              store.Load().Groups.All(x => !x.IsExpanded),
+              "Toggling back restores exact custom order and original group expansion");
+        window.Hide();
     }
 
     private static void CheckArrowNavigation(string root)

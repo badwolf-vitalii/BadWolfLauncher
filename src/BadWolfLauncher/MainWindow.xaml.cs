@@ -32,6 +32,7 @@ public partial class MainWindow : Window, IDisposable
     private readonly WindowsStartup _startup = new();
     private GlobalHotkey? _hotkey;
     private ModifierHotkey? _modifierHotkey;
+    private WindowsKeyHook? _windowsKey;
     private Forms.NotifyIcon? _tray;
     private System.Drawing.Icon? _trayIcon;
     private Forms.ContextMenuStrip? _menu;
@@ -122,6 +123,15 @@ public partial class MainWindow : Window, IDisposable
         catch (Exception ex) { warnings.Add("Hotkey: " + ex.Message); }
         try { _modifierHotkey.SetEnabled(_model.Settings.EnableModifierHotkey); }
         catch (Exception ex) { warnings.Add("Ctrl+Alt+Win: " + ex.Message); }
+        try
+        {
+            _windowsKey = new WindowsKeyHook(handle, () => Dispatcher.BeginInvoke(
+                DispatcherPriority.Input, new Action(() =>
+                {
+                    if (IsActive && IsVisible && !_disposed && !_exiting) ToggleRecentOrder();
+                })));
+        }
+        catch (Exception ex) { warnings.Add("Windows key: " + ex.Message); }
         if (warnings.Count != 0)
             _tray.ShowBalloonTip(8000, "BadWolfLauncher", string.Join("\n", warnings), Forms.ToolTipIcon.Warning);
     }
@@ -156,6 +166,12 @@ public partial class MainWindow : Window, IDisposable
     {
         _exiting = true;
         System.Windows.Application.Current.Shutdown();
+    }
+
+    protected override void OnDeactivated(EventArgs e)
+    {
+        _windowsKey?.CancelGesture();
+        base.OnDeactivated(e);
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -233,8 +249,10 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        if (_loadingRecentFiles)
+        if (_loadingRecentFiles || _windowsKey?.IsCapturing == true)
         {
+            // A Windows-key-first chord is reserved while this window is
+            // foreground. Do not interpret its second key as a launcher action.
             e.Handled = true;
             return;
         }
@@ -475,6 +493,21 @@ public partial class MainWindow : Window, IDisposable
         HeaderActions.Margin = compact ? new Thickness(0, 5, 0, 0) : new Thickness(0);
     }
 
+    private void SortOrder_Click(object sender, RoutedEventArgs e) => ToggleRecentOrder();
+
+    internal void ToggleRecentOrder()
+    {
+        if (_dragging || _loadingRecentFiles || _disposed || _exiting) return;
+        var focused = Keyboard.FocusedElement as DependencyObject ?? FocusManager.GetFocusedElement(this) as DependencyObject;
+        var fromLibrary = ReferenceEquals(focused, LibraryList) ||
+            (focused is not null && ItemsControl.ContainerFromElement(LibraryList, focused) is ListBoxItem);
+        var fromFilter = ReferenceEquals(focused, FilterBox);
+        CancelFilterFocus();
+        _model.ToggleRecentOrder();
+        if (fromLibrary && _model.SelectedRow is TreeRowViewModel row) FocusLibraryRow(row);
+        else if (fromLibrary || fromFilter) FocusFilter();
+    }
+
     internal bool TryFocusFilter(Key key, ModifierKeys modifiers)
     {
         if (key != Key.F3 || modifiers != ModifierKeys.None) return false;
@@ -631,7 +664,7 @@ public partial class MainWindow : Window, IDisposable
         TryOperation(() =>
         {
             var dialog = new RecentFilesDialog(entry.Name, documents,
-                (file, elevated) => _launch(file.CreatePlan(elevated))) { Owner = this };
+                (file, elevated) => LaunchAndRecord(entry, file.CreatePlan(elevated))) { Owner = this };
             if (dialog.ShowDialog() == true) HideLauncher();
         });
     }
@@ -689,7 +722,7 @@ public partial class MainWindow : Window, IDisposable
         item.Focus();
         e.Handled = true;
 
-        _dragCandidate = !activate && e.ChangedButton == MouseButton.Left && !_model.IsFiltering ? row : null;
+        _dragCandidate = !activate && e.ChangedButton == MouseButton.Left && _model.CanArrange ? row : null;
         _dragStart = e.GetPosition(this);
         if (!activate) return;
 
@@ -734,7 +767,7 @@ public partial class MainWindow : Window, IDisposable
     private void Window_PreviewMouseMove(object sender, MouseEventArgs e)
     {
         if (_dragging || _dragCandidate is not { } row) return;
-        if (e.LeftButton != MouseButtonState.Pressed || _model.IsFiltering)
+        if (e.LeftButton != MouseButtonState.Pressed || !_model.CanArrange)
         {
             _dragCandidate = null;
             return;
@@ -765,7 +798,7 @@ public partial class MainWindow : Window, IDisposable
     private bool TryGetDrag(DragEventArgs e, out Guid id)
     {
         id = Guid.Empty;
-        return _dragging && !_model.IsFiltering && e.Data.GetDataPresent(DragFormat) &&
+        return _dragging && _model.CanArrange && e.Data.GetDataPresent(DragFormat) &&
             e.Data.GetData(DragFormat) is string text && Guid.TryParse(text, out id);
     }
 
@@ -879,8 +912,25 @@ public partial class MainWindow : Window, IDisposable
         TryOperation(() =>
         {
             var plan = _planner.Create(entry, _model.ModeForLaunch(entry), elevated);
-            if (_launch(plan)) HideLauncher();
+            if (LaunchAndRecord(entry, plan)) HideLauncher();
         });
+    }
+
+    private bool LaunchAndRecord(Shortcut entry, LaunchPlan plan)
+    {
+        if (!_launch(plan)) return false;
+        try { _model.RecordLaunch(entry.Id); }
+        catch (Exception ex)
+        {
+            // Windows accepted the launch already. Never report it as failed
+            // or encourage a second launch because history could not be saved.
+            var message = "Windows accepted the launch, but the recent launch order could not be saved. " + ex.Message;
+            if (_tray is not null)
+                _tray.ShowBalloonTip(5000, "BadWolfLauncher", message, Forms.ToolTipIcon.Warning);
+            else
+                System.Diagnostics.Trace.TraceWarning(message);
+        }
+        return true;
     }
 
     private void Add_Click(object sender, RoutedEventArgs e) => ExecuteLibraryAction(LibraryAction.AddShortcut);
@@ -1093,6 +1143,7 @@ public partial class MainWindow : Window, IDisposable
         IsVisibleChanged -= Window_IsVisibleChanged;
         _model.Error -= ShowError;
         _model.PropertyChanged -= Model_PropertyChanged;
+        _windowsKey?.Dispose();
         _modifierHotkey?.Dispose();
         _hotkey?.Dispose();
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }

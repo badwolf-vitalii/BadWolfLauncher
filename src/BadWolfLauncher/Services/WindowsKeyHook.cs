@@ -1,0 +1,132 @@
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace BadWolfLauncher.Services;
+
+// A foreground-scoped low-level hook is needed because handling a WPF key
+// event alone does not stop the Windows Shell from opening Start. Only Win
+// key pairs begun in our own foreground window are consumed. No key injection,
+// text capture, or persistent keyboard history is used.
+internal sealed class WindowsKeyHook : IDisposable
+{
+    private readonly IntPtr _window;
+    private readonly Action _toggle;
+    private readonly HookProc _callback;
+    private readonly WindowsKeyGesture _gesture = new();
+    private IntPtr _hook;
+
+    internal WindowsKeyHook(IntPtr window, Action toggle)
+    {
+        _window = window;
+        _toggle = toggle;
+        _callback = Callback;
+        // A key already held before installation belongs to Windows.
+        foreach (var key in new[] { WindowsKeyGesture.LeftWin, WindowsKeyGesture.RightWin })
+            if (IsDown(key)) _gesture.Update(key, true, false, false);
+        _hook = SetWindowsHookEx(13, _callback, GetModuleHandle(null), 0);
+        if (_hook == IntPtr.Zero)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "The Windows-key shortcut could not be installed.");
+    }
+
+    internal bool IsCapturing => _gesture.IsCapturing;
+    internal void CancelGesture() => _gesture.Cancel();
+
+    private IntPtr Callback(int code, IntPtr message, IntPtr data)
+    {
+        if (code >= 0)
+        {
+            // KBDLLHOOKSTRUCT: vkCode, scanCode, flags, time, dwExtraInfo.
+            var key = Marshal.ReadInt32(data);
+            var flags = Marshal.ReadInt32(data, 8);
+            if ((flags & 0x10) == 0) // LLKHF_INJECTED
+            {
+                var foreground = GetForegroundWindow() == _window;
+                var pressed = (flags & 0x80) == 0; // LLKHF_UP
+                var modifiers = key is WindowsKeyGesture.LeftWin or WindowsKeyGesture.RightWin &&
+                    (IsDown(0x10) || IsDown(0x11) || IsDown(0x12));
+                var decision = _gesture.Update(key, pressed, foreground, modifiers);
+                if (decision.Toggle)
+                {
+                    // The callback only queues UI work; never query SQLite or
+                    // rebuild the library from inside a low-level keyboard hook.
+                    try { _toggle(); }
+                    catch (InvalidOperationException) { /* Dispatcher shutting down. */ }
+                }
+                if (decision.Suppress) return new IntPtr(1);
+            }
+        }
+        return CallNextHookEx(_hook, code, message, data);
+    }
+
+    private static bool IsDown(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
+
+    public void Dispose()
+    {
+        if (_hook == IntPtr.Zero) return;
+        UnhookWindowsHookEx(_hook);
+        _hook = IntPtr.Zero;
+        GC.KeepAlive(_callback);
+    }
+
+    private delegate IntPtr HookProc(int code, IntPtr message, IntPtr data);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int type, HookProc callback, IntPtr module, uint threadId);
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int key);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string? name);
+}
+
+// Pure gesture state: never retain non-Windows keys, only whether another
+// key invalidated a pending solo-Win tap. Repeat keydown is idempotent.
+internal sealed class WindowsKeyGesture
+{
+    internal const int LeftWin = 0x5B, RightWin = 0x5C;
+    private int _held;
+    private int _captured;
+    private int _candidate;
+    internal bool IsCapturing => _captured != 0;
+
+    internal (bool Suppress, bool Toggle) Update(int key, bool pressed, bool foreground, bool modifiers)
+    {
+        var bit = key == LeftWin ? 1 : key == RightWin ? 2 : 0;
+        if (!foreground || modifiers) _candidate = 0;
+        if (bit == 0)
+        {
+            if (pressed) _candidate = 0;
+            return (false, false);
+        }
+
+        if (pressed)
+        {
+            if ((_held & bit) != 0) return ((_captured & bit) != 0, false);
+            var otherHeld = _held != 0;
+            _held |= bit;
+            if (otherHeld) _candidate = 0;
+            // Keep Ctrl/Alt/Shift-first chords on their ordinary system path.
+            if (!foreground || modifiers) return (false, false);
+            _captured |= bit;
+            if (!otherHeld) _candidate = bit;
+            return (true, false);
+        }
+
+        var captured = (_captured & bit) != 0;
+        var toggle = captured && _candidate == bit && foreground && !modifiers;
+        _held &= ~bit;
+        _captured &= ~bit;
+        if (_candidate == bit) _candidate = 0;
+        // Complete the suppressed pair even if the foreground window changed.
+        return (captured, toggle);
+    }
+
+    internal void Cancel() => _candidate = 0;
+}
