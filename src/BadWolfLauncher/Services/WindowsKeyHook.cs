@@ -17,6 +17,7 @@ internal sealed class WindowsKeyHook : IDisposable
     private readonly IntPtr _window;
     private readonly Action _toggle;
     private readonly HookProc _callback;
+    private readonly WindowsKeyDiagnostics? _diagnostics;
     private WindowsKeyGesture _gesture = new();
     private readonly Thread _thread;
     private readonly Dispatcher _dispatcher;
@@ -24,10 +25,11 @@ internal sealed class WindowsKeyHook : IDisposable
     private volatile bool _capturing;
     private volatile bool _disposed;
 
-    internal WindowsKeyHook(IntPtr window, Action toggle)
+    internal WindowsKeyHook(IntPtr window, Action toggle, WindowsKeyDiagnostics? diagnostics = null)
     {
         _window = window;
         _toggle = toggle;
+        _diagnostics = diagnostics;
         _callback = Callback;
         // WH_KEYBOARD_LL callbacks execute on the installing thread. A busy
         // WPF dispatcher (layout, Shell COM, modal operations, debugging) can
@@ -45,12 +47,17 @@ internal sealed class WindowsKeyHook : IDisposable
             }
             catch (Exception ex)
             {
+                _diagnostics?.Write($"HOOK thread error: {ex.GetType().Name}: {ex.Message}");
                 if (!ready.TrySetException(ex))
                     System.Diagnostics.Trace.TraceError("Windows-key hook thread: " + ex.Message);
             }
             finally
             {
-                if (_hook != IntPtr.Zero) UnhookWindowsHookEx(_hook);
+                if (_hook != IntPtr.Zero)
+                {
+                    var removed = UnhookWindowsHookEx(_hook);
+                    _diagnostics?.Write($"HOOK thread exit: unhook={removed}");
+                }
                 _hook = IntPtr.Zero;
                 _capturing = false;
                 GC.KeepAlive(_callback);
@@ -68,6 +75,7 @@ internal sealed class WindowsKeyHook : IDisposable
     internal bool IsCapturing => _capturing;
     internal int HookThreadId => _thread.ManagedThreadId;
     internal bool IsForegroundWindow => GetForegroundWindow() == _window;
+    internal string WindowState => $"main=0x{_window.ToInt64():X} foreground=0x{GetForegroundWindow().ToInt64():X} visible={IsWindowVisible(_window)} capturing={_capturing}";
 
     internal void Refresh()
     {
@@ -84,9 +92,15 @@ internal sealed class WindowsKeyHook : IDisposable
         // releasing the old one; preserve any in-progress captured key pair.
         var next = SetWindowsHookEx(13, _callback, GetModuleHandle(null), 0);
         if (next == IntPtr.Zero)
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "The Windows-key shortcut could not be installed.");
-        if (_hook != IntPtr.Zero) UnhookWindowsHookEx(_hook);
+        {
+            var error = Marshal.GetLastWin32Error();
+            _diagnostics?.Write($"HOOK install FAILED error={error} {WindowState}");
+            throw new Win32Exception(error, "The Windows-key shortcut could not be installed.");
+        }
+        var previous = _hook;
+        var removed = previous == IntPtr.Zero || UnhookWindowsHookEx(previous);
         _hook = next;
+        _diagnostics?.Write($"HOOK installed handle=0x{next.ToInt64():X} previousRemoved={removed} thread={Environment.CurrentManagedThreadId} {WindowState}");
         if (!_gesture.IsCapturing)
         {
             _gesture = new WindowsKeyGesture();
@@ -95,6 +109,7 @@ internal sealed class WindowsKeyHook : IDisposable
                 if (IsDown(key)) _gesture.Update(key, true, false, false);
         }
         _capturing = _gesture.IsCapturing;
+        _diagnostics?.Write($"HOOK ready state={_gesture.DiagnosticState}");
     }
 
     internal void CancelGesture()
@@ -116,12 +131,26 @@ internal sealed class WindowsKeyHook : IDisposable
             // like physical Win presses, with the same foreground restriction.
             if (!_disposed && (isWin || _gesture.IsCapturing))
             {
-                var foreground = GetForegroundWindow() == _window;
+                var foregroundHandle = GetForegroundWindow();
+                var foreground = foregroundHandle == _window;
                 var pressed = (flags & 0x80) == 0; // LLKHF_UP
-                var modifiers = isWin && (IsDown(0x10) || IsDown(0x11) || IsDown(0x12));
-                var decision = _gesture.Update(key, pressed, foreground, modifiers,
+                var shift = isWin && IsDown(0x10);
+                var control = isWin && IsDown(0x11);
+                var alt = isWin && IsDown(0x12);
+                var wasCapturing = _gesture.IsCapturing;
+                var trace = isWin && _diagnostics is not null &&
+                    (foreground || wasCapturing || IsWindowVisible(_window));
+                var before = trace ? _gesture.DiagnosticState : "";
+                var decision = _gesture.Update(key, pressed, foreground, shift || control || alt,
                     alreadyDown: !isWin && pressed && IsDown(key));
                 _capturing = _gesture.IsCapturing;
+                if (trace)
+                    _diagnostics!.Write($"HOOK Win {(key == WindowsKeyGesture.LeftWin ? "L" : "R")} {(pressed ? "down" : "up")} " +
+                        $"flags=0x{flags:X} main=0x{_window.ToInt64():X} foreground=0x{foregroundHandle.ToInt64():X} " +
+                        $"match={foreground} shift={shift} ctrl={control} alt={alt} " +
+                        $"before=[{before}] after=[{_gesture.DiagnosticState}] suppress={decision.Suppress} toggle={decision.Toggle}");
+                else if (!isWin && wasCapturing && pressed && _diagnostics is not null)
+                    _diagnostics.Write("HOOK pending Win gesture encountered another key (identity not recorded)");
                 if (decision.Toggle)
                 {
                     // The callback only queues UI work; never query SQLite or
@@ -163,6 +192,9 @@ internal sealed class WindowsKeyHook : IDisposable
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int key);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string? name);
@@ -179,6 +211,7 @@ internal sealed class WindowsKeyGesture
     private int _candidate;
     private readonly HashSet<int> _chordKeys = new();
     internal bool IsCapturing => _captured != 0 || _chordKeys.Count != 0;
+    internal string DiagnosticState => $"held={_held} captured={_captured} candidate={_candidate} extraCount={_chordKeys.Count}";
 
     internal (bool Suppress, bool Toggle) Update(int key, bool pressed, bool foreground, bool modifiers,
         bool alreadyDown = false)

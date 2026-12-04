@@ -33,6 +33,7 @@ public partial class MainWindow : Window, IDisposable
     private GlobalHotkey? _hotkey;
     private ModifierHotkey? _modifierHotkey;
     private WindowsKeyHook? _windowsKey;
+    private WindowsKeyDiagnostics? _winDiagnostics;
     private Forms.NotifyIcon? _tray;
     private System.Drawing.Icon? _trayIcon;
     private Forms.ContextMenuStrip? _menu;
@@ -69,6 +70,8 @@ public partial class MainWindow : Window, IDisposable
         _model.Error += ShowError;
         _model.PropertyChanged += Model_PropertyChanged;
         IsVisibleChanged += Window_IsVisibleChanged;
+        AddHandler(Keyboard.PreviewKeyUpEvent, new KeyEventHandler(ObserveWinKey), true);
+        AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler(ObserveWinKey), true);
     }
 
     internal static string VersionLabel
@@ -96,7 +99,17 @@ public partial class MainWindow : Window, IDisposable
         var handle = new WindowInteropHelper(this).EnsureHandle();
         var source = HwndSource.FromHwnd(handle) ?? throw new InvalidOperationException("The launcher window could not be initialized.");
         _hotkey = new GlobalHotkey(source, () => Dispatcher.BeginInvoke(new Action(ShowLauncher)));
-        _modifierHotkey = new ModifierHotkey(source, ShowLauncher);
+        var diagnosticPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "BadWolfLauncher", "windows-key-diagnostics.log");
+        _winDiagnostics = new WindowsKeyDiagnostics(diagnosticPath);
+        _winDiagnostics.Write($"START build={typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion} " +
+            $"pid={Environment.ProcessId} OS={Environment.OSVersion.Version} main=0x{handle.ToInt64():X} " +
+            $"rawModifierHotkey={_model.Settings.EnableModifierHotkey}");
+        _modifierHotkey = new ModifierHotkey(source, ShowLauncher, (key, pressed, flags) =>
+        {
+            if (IsVisible)
+                _winDiagnostics?.Write($"RAW Win {(key == 0x5B ? "L" : "R")} {(pressed ? "down" : "up")} flags=0x{flags:X} active={IsActive} {_windowsKey?.WindowState}");
+        });
 
         _menu = new Forms.ContextMenuStrip();
         _menu.Items.Add("Open BadWolfLauncher", null, (_, _) => Dispatcher.BeginInvoke(new Action(ShowLauncher)));
@@ -172,9 +185,10 @@ public partial class MainWindow : Window, IDisposable
                 _windowsKey = new WindowsKeyHook(handle, () => Dispatcher.BeginInvoke(
                     DispatcherPriority.Input, new Action(() =>
                     {
-                        if (_windowsKey?.IsForegroundWindow == true && IsVisible && !_disposed && !_exiting)
-                            ToggleRecentOrder();
-                    })));
+                        var allowed = _windowsKey?.IsForegroundWindow == true && IsVisible && !_disposed && !_exiting;
+                        _winDiagnostics?.Write($"UI queued toggle allowed={allowed} active={IsActive} busy={_loadingRecentFiles} dragging={_dragging} {_windowsKey?.WindowState}");
+                        if (allowed) ToggleRecentOrder();
+                    })), _winDiagnostics);
             }
             else
             {
@@ -184,6 +198,7 @@ public partial class MainWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
+            _winDiagnostics?.Write($"UI hook error: {ex.GetType().Name}: {ex.Message}");
             _windowsKey?.Dispose();
             _windowsKey = null;
             SortOrderButton.ToolTip = "Windows key interception unavailable: " + ex.Message +
@@ -195,6 +210,7 @@ public partial class MainWindow : Window, IDisposable
     protected override void OnActivated(EventArgs e)
     {
         base.OnActivated(e);
+        _winDiagnostics?.Write($"UI activated active={IsActive} visible={IsVisible} {_windowsKey?.WindowState}");
         // Retry registration when returning from another window, including
         // recovery after a failed startup or a silently removed native hook.
         // Smoke-test windows do not install global hooks unless requested.
@@ -208,6 +224,7 @@ public partial class MainWindow : Window, IDisposable
 
     protected override void OnDeactivated(EventArgs e)
     {
+        _winDiagnostics?.Write($"UI deactivated active={IsActive} visible={IsVisible} {_windowsKey?.WindowState}");
         _windowsKey?.CancelGesture();
         base.OnDeactivated(e);
     }
@@ -224,6 +241,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void Window_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        _winDiagnostics?.Write($"UI visibility={IsVisible} active={IsActive} {_windowsKey?.WindowState}");
         if (!IsVisible)
         {
             if (_loadingRecentFiles) _discardRecentFiles = true;
@@ -276,6 +294,13 @@ public partial class MainWindow : Window, IDisposable
             _lastButton = null;
             ClearDropIndicator();
         }
+    }
+
+    private void ObserveWinKey(object sender, KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key is Key.LWin or Key.RWin)
+            _winDiagnostics?.Write($"WPF Win {key} {e.RoutedEvent.Name} handled={e.Handled} repeat={e.IsRepeat} active={IsActive} {_windowsKey?.WindowState}");
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -546,6 +571,7 @@ public partial class MainWindow : Window, IDisposable
         var fromFilter = ReferenceEquals(focused, FilterBox);
         CancelFilterFocus();
         _model.ToggleRecentOrder();
+        _winDiagnostics?.Write($"UI order switched recent={_model.SortByRecent}");
         if (fromLibrary && _model.SelectedRow is TreeRowViewModel row) FocusLibraryRow(row);
         else if (fromLibrary || fromFilter) FocusFilter();
     }
@@ -1187,6 +1213,8 @@ public partial class MainWindow : Window, IDisposable
         _model.PropertyChanged -= Model_PropertyChanged;
         _windowsKey?.Dispose();
         _modifierHotkey?.Dispose();
+        _winDiagnostics?.Write("END");
+        _winDiagnostics?.Dispose();
         _hotkey?.Dispose();
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
         _trayIcon?.Dispose();

@@ -18,14 +18,16 @@ internal sealed class ModifierHotkey : IDisposable
     private const uint RidevRemove = 0x0001, RidevInputSink = 0x0100, RidevDevNotify = 0x2000;
     private readonly HwndSource _source;
     private readonly Action _activate;
+    private readonly Action<int, bool, int>? _observeWin;
     private readonly ModifierChord _chord = new();
     private bool _disposed;
     private int _generation;
 
-    public ModifierHotkey(HwndSource source, Action activate)
+    public ModifierHotkey(HwndSource source, Action activate, Action<int, bool, int>? observeWin = null)
     {
         _source = source;
         _activate = activate;
+        _observeWin = observeWin;
         _source.AddHook(WindowProc);
     }
 
@@ -92,6 +94,7 @@ internal sealed class ModifierHotkey : IDisposable
                 {
                     var key = NormalizeKey(keyboard.VirtualKey, keyboard.MakeCode, keyboard.Flags);
                     var pressed = (keyboard.Flags & 1) == 0;
+                    if (key is 0x5B or 0x5C) _observeWin?.Invoke(key, pressed, keyboard.Flags);
                     // Pause and the synthetic extended Shift prefix used by
                     // Print Screen may not have ordinary matched key-up events.
                     if (key == 0x13 || (keyboard.VirtualKey == 0x10 && (keyboard.Flags & 2) != 0))

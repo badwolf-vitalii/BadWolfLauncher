@@ -452,7 +452,8 @@ internal static class Program
             CheckFilterAndKeyboardLaunch(root);
             CheckArrowNavigation(root);
             CheckRecentOrder(root);
-            CheckWindowsKeyGesture();
+            CheckWindowsKeyGesture(root);
+            CheckWindowsKeyDiagnostics(root);
             CheckRecentFiles(root);
             CheckLibraryAndSettingsImport(root);
             var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false, ZoomPercent = 130 }, _ => { });
@@ -837,7 +838,23 @@ internal static class Program
               "Alt+double left-click outside Applications preserves normal launching");
     }
 
-    private static void CheckWindowsKeyGesture()
+    private static void CheckWindowsKeyDiagnostics(string root)
+    {
+        var path = Path.Combine(root, "win-diagnostic-test.log");
+        using (var diagnostics = new WindowsKeyDiagnostics(path))
+        {
+            diagnostics.Write("START test");
+            diagnostics.Write("HOOK Win L down suppress=True");
+            diagnostics.Write("HOOK Win L up suppress=True toggle=True");
+            diagnostics.Write("END");
+        }
+        var contents = File.ReadAllText(path);
+        Check(contents.Contains("START test") && contents.Contains("Win L down") &&
+              contents.Contains("toggle=True") && contents.Contains("END"),
+              "Win diagnostics asynchronously persist lifecycle and decision records before disposal");
+    }
+
+    private static void CheckWindowsKeyGesture(string root)
     {
         var gesture = new WindowsKeyGesture();
         const int left = WindowsKeyGesture.LeftWin, right = WindowsKeyGesture.RightWin;
@@ -889,18 +906,19 @@ internal static class Program
         hook.CancelGesture();
         Check(!hook.IsCapturing, "Native hook refreshes without capturing an unrelated key");
         if (Environment.GetEnvironmentVariable("BADWOLF_TEST_NATIVE_WIN_KEY") == "1")
-            CheckNativeWindowsKey();
+            CheckNativeWindowsKey(root);
     }
 
     // Opt-in native delivery test, enabled only on the isolated Windows CI
     // desktop. A lower-priority guard consumes our tagged test events if the
     // production hook misses one, so even a regression cannot open Start.
-    private static void CheckNativeWindowsKey()
+    private static void CheckNativeWindowsKey(string root)
     {
-        var window = new Window
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "native-win.db")),
+            new SettingsStore(Path.Combine(root, "native-win-settings.json")));
+        using var window = new MainWindow(model)
         {
-            Title = "BadWolfLauncher native Win key test",
-            Width = 260, Height = 140, ShowActivated = true, Topmost = true,
+            Width = 1100, Height = 700, ShowActivated = true, Topmost = true,
             WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
         window.Show();
@@ -930,8 +948,12 @@ internal static class Program
             Check(guardHandle != IntPtr.Zero, "Native test fallback hook installed");
             try
             {
+                window.EnsureWindowsKeyHook();
                 var toggles = 0;
-                using var hook = new WindowsKeyHook(hwnd, () => Interlocked.Increment(ref toggles));
+                model.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(MainViewModel.SortByRecent)) toggles++;
+                };
                 void Tap(ushort key, int expected)
                 {
                     Check(NativeForegroundWindow() == hwnd, "Native Win test still owns foreground");
@@ -942,11 +964,12 @@ internal static class Program
                     PumpUntil(() => task.IsCompleted);
                     Check(task.GetAwaiter().GetResult() == 2, "Native test submits both Win edges");
                     PumpUntil(() => Volatile.Read(ref toggles) >= expected || Volatile.Read(ref forwarded) != 0);
-                    Check(Volatile.Read(ref toggles) == expected && Volatile.Read(ref forwarded) == 0,
-                          "Native Win down/up are swallowed and toggle exactly once");
+                    Check(Volatile.Read(ref toggles) == expected && Volatile.Read(ref forwarded) == 0 &&
+                          model.SortByRecent == (expected % 2 == 1),
+                          "Native Win down/up are swallowed and toggle the actual main window exactly once");
                 }
                 Tap(WindowsKeyGesture.LeftWin, 1);
-                hook.Refresh();
+                window.EnsureWindowsKeyHook();
                 Tap(WindowsKeyGesture.RightWin, 2);
             }
             finally
@@ -955,7 +978,7 @@ internal static class Program
                 GC.KeepAlive(guard);
             }
         }
-        finally { window.Close(); }
+        finally { window.Hide(); }
     }
 
     private delegate IntPtr NativeHookProc(int code, IntPtr message, IntPtr data);
