@@ -31,7 +31,7 @@ public partial class App : System.Windows.Application
             var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BadWolfLauncher");
             var viewModel = new MainViewModel(new ShortcutStore(Path.Combine(directory, "shortcuts.db")),
                 new SettingsStore(Path.Combine(directory, "settings.json")));
-            _window = new MainWindow(viewModel);
+            _window = new MainWindow(viewModel, favicons: new WebsiteFaviconService(Path.Combine(directory, "Favicons")));
             MainWindow = _window;
             _window.InitializeBackground();
         }

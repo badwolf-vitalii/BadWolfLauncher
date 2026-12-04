@@ -7,6 +7,10 @@ using System.Runtime.InteropServices;
 using System.Windows.Input;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -453,6 +457,8 @@ internal static class Program
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
+            CheckWebsiteIconContrast(root);
+            CheckWebsiteFavicons(root);
             CheckWebsiteFocusPolicy();
             CheckFirefoxRemoteFocusRecovery();
             CheckWebsiteFocusTrace();
@@ -1739,6 +1745,338 @@ internal static class Program
             if (ActivationAllowed) Foreground = target.Handle;
             return ActivationAllowed;
         }
+    }
+
+    private sealed class TestFaviconHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _requests = new();
+        internal string[] Requests => _requests.ToArray();
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            _requests.Enqueue(request.RequestUri!.AbsoluteUri);
+            return send(request, cancellationToken);
+        }
+    }
+
+    private static void CheckWebsiteIconContrast(string root)
+    {
+        const int size = 32;
+        var backing = Color.FromRgb(241, 244, 250);
+        // Dark circular mark with an inner transparent cut-out connected
+        // to the exterior, similar to the GitHub favicon.
+        BitmapSource MakeIcon(Color color, bool opaque = false, double radius = 12)
+        {
+            var data = new byte[size * size * 4];
+            for (var y = 0; y < size; y++)
+            for (var x = 0; x < size; x++)
+            {
+                var dx = x - 15.5;
+                var dy = y - 15.5;
+                var circle = dx * dx + dy * dy <= radius * radius;
+                var cutout = dx * dx + (y - 14) * (y - 14) <= 5 * 5 ||
+                    (x >= 13 && x <= 18 && y >= 14);
+                if (!opaque && (!circle || cutout)) continue;
+                var i = (y * size + x) * 4;
+                data[i] = color.B; data[i + 1] = color.G; data[i + 2] = color.R; data[i + 3] = 255;
+            }
+            var bitmap = BitmapSource.Create(size, size, 96, 96, PixelFormats.Pbgra32, null, data, size * 4);
+            bitmap.Freeze();
+            return bitmap;
+        }
+
+        static Color Pixel(BitmapSource image, int x, int y)
+        {
+            var pixel = new byte[4];
+            image.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+            return Color.FromArgb(pixel[3], pixel[2], pixel[1], pixel[0]);
+        }
+
+        var original = MakeIcon(Color.FromRgb(24, 28, 33));
+        var enhanced = WebsiteIconContrast.Create(original, backing);
+        Check(enhanced.IsFrozen && !ReferenceEquals(enhanced, original) &&
+              Pixel(enhanced, 15, 14) == backing && Pixel(enhanced, 15, 23) == backing &&
+              Pixel(enhanced, 0, 0).A == 0 && Pixel(enhanced, 31, 31).A == 0,
+              "Dark favicon fills internal transparent cut-outs, including an open notch, without an opaque square");
+        Check(Pixel(enhanced, 9, 15) == Pixel(original, 9, 15) &&
+              Pixel(original, 15, 14).A == 0 && Pixel(original, 15, 23).A == 0,
+              "Backing preserves opaque brand pixels and the immutable original");
+        // A circle occupying the complete source canvas reproduces the
+        // clipped outline seen with real GitHub favicons.
+        var full = MakeIcon(Color.FromRgb(24, 28, 33), radius: 16);
+        var expanded = WebsiteIconContrast.Create(full, backing);
+        var offset = (expanded.PixelWidth - full.PixelWidth) / 2;
+        Check(offset > 0 && expanded.PixelHeight == full.PixelHeight + 2 * offset &&
+              expanded.PixelWidth == full.PixelWidth + 2 * offset && expanded.IsFrozen,
+              "Edge-touching dark favicon receives a symmetric transparent canvas");
+        Check(Enumerable.Range(0, expanded.PixelWidth).All(x =>
+                  Pixel(expanded, x, 0).A == 0 && Pixel(expanded, x, expanded.PixelHeight - 1).A == 0) &&
+              Enumerable.Range(0, expanded.PixelHeight).All(y =>
+                  Pixel(expanded, 0, y).A == 0 && Pixel(expanded, expanded.PixelWidth - 1, y).A == 0),
+              "All four outside edges remain transparent instead of clipping the added rim");
+        Check(Pixel(expanded, 15 + offset, offset - 1).A > 0 &&
+              Pixel(expanded, offset - 1, 15 + offset).A > 0 &&
+              Pixel(expanded, size + offset, 15 + offset).A > 0 &&
+              Pixel(expanded, 15 + offset, size + offset).A > 0,
+              "The rim extends beyond each original bitmap edge without cropping");
+        Check(Enumerable.Range(0, size).All(y => Enumerable.Range(0, size).All(x =>
+                  Pixel(full, x, y).A != 255 || Pixel(expanded, x + offset, y + offset) == Pixel(full, x, y))) &&
+              Pixel(full, 0, 15).A == 255 && full.PixelWidth == size,
+              "Padding preserves every original opaque pixel and leaves the source unchanged");
+        Check(ReferenceEquals(WebsiteIconContrast.Create(full, Colors.Transparent), full),
+              "Full-size light-theme icon remains unmodified");
+
+        // A very narrow triangular mark used to produce unbounded miter
+        // spikes at its acute tip even when a small padding was present.
+        var triangleBytes = new byte[size * size * 4];
+        for (var y = 0; y < size; y++)
+        {
+            var half = y / 12;
+            for (var x = 15 - half; x <= 15 + half; x++)
+                triangleBytes[(y * size + x) * 4 + 3] = 255;
+        }
+        var triangle = BitmapSource.Create(size, size, 96, 96, PixelFormats.Pbgra32, null, triangleBytes, size * 4);
+        triangle.Freeze();
+        var rounded = WebsiteIconContrast.Create(triangle, backing);
+        var triangleOffset = (rounded.PixelWidth - size) / 2;
+        Check(triangleOffset > 0 && Pixel(rounded, 15 + triangleOffset, triangleOffset - 1).A > 0 &&
+              Enumerable.Range(0, rounded.PixelWidth).All(x =>
+                  Pixel(rounded, x, 0).A == 0 && Pixel(rounded, x, rounded.PixelHeight - 1).A == 0) &&
+              Enumerable.Range(0, rounded.PixelHeight).All(y =>
+                  Pixel(rounded, 0, y).A == 0 && Pixel(rounded, rounded.PixelWidth - 1, y).A == 0),
+              "Acute silhouettes have rounded rims rather than clipped miter spikes");
+
+        var bright = MakeIcon(Colors.White);
+        var opaque = MakeIcon(Colors.Black, opaque: true);
+        Check(ReferenceEquals(WebsiteIconContrast.Create(bright, backing), bright) &&
+              ReferenceEquals(WebsiteIconContrast.Create(opaque, backing), opaque) &&
+              ReferenceEquals(WebsiteIconContrast.Create(original, Colors.Transparent), original),
+              "Bright logos, opaque favicons and the light theme keep their original image");
+
+        var converter = new WebsiteIconContrastConverter();
+        var first = converter.Convert(new object[] { original, backing }, typeof(ImageSource), null!, CultureInfo.InvariantCulture);
+        var second = converter.Convert(new object[] { original, backing }, typeof(ImageSource), null!, CultureInfo.InvariantCulture);
+        Check(ReferenceEquals(first, second) &&
+              ReferenceEquals(converter.Convert(new object[] { original, Colors.Transparent }, typeof(ImageSource), null!, CultureInfo.InvariantCulture), original),
+              "Theme-specific variants are reused without changing the source bitmap");
+
+        // Test the actual WPF card and dynamic theme resource, not merely
+        // the pixel helper. No real network requests are needed.
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "favicon-theme.db")),
+            new SettingsStore(Path.Combine(root, "favicon-theme-settings.json")));
+        model.SelectedTab = 2;
+        model.SaveShortcut(new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Dark website icon", "", "https://example.test/", null));
+        using var window = new MainWindow(model, launch: _ => false)
+        {
+            ShowActivated = false, Left = -10000, Top = -10000
+        };
+        ThemeManager.Apply(LauncherTheme.Light);
+        window.Show();
+        var row = model.VisibleRows.Single(x => x.IsShortcut);
+        row.WebsiteIcon = original;
+        window.UpdateLayout();
+        PumpBindings();
+        var list = (ListBox)window.FindName("LibraryList");
+        Image CardImage() => VisualDescendants(list).OfType<Image>().Single(image => ReferenceEquals(image.DataContext, row));
+        var cardImage = CardImage();
+        Check(ReferenceEquals(cardImage.Source, original), "Light-theme website card displays original favicon");
+        ThemeManager.Apply(LauncherTheme.Dark);
+        PumpBindings();
+        window.UpdateLayout();
+        Check(CardImage().Source is BitmapSource displayed && Pixel(displayed, 15, 14) == backing &&
+              Pixel(displayed, 0, 0).A == 0 && ReferenceEquals(row.WebsiteIcon, original),
+              "Switching to dark theme updates existing favicon cards with silhouette backing");
+        row.WebsiteIcon = full;
+        PumpBindings();
+        window.UpdateLayout();
+        var paddedCard = CardImage();
+        Check(paddedCard.Source is BitmapSource padded &&
+              padded.PixelWidth == expanded.PixelWidth && padded.PixelHeight == expanded.PixelHeight &&
+              Pixel(padded, 15 + offset, offset - 1).A > 0 &&
+              paddedCard.ActualWidth == 32 && paddedCard.ActualHeight == 32 &&
+              paddedCard.Stretch == Stretch.Uniform,
+              "Real WPF card scales the complete expanded icon into the unchanged 32-DIP slot");
+        ThemeManager.Apply(LauncherTheme.Light);
+        PumpBindings();
+        Check(ReferenceEquals(CardImage().Source, full),
+              "Switching back to light theme restores the original without downloading again");
+        row.WebsiteIcon = null;
+        PumpBindings();
+        Check(CardImage().Source is not null, "Missing website favicon still uses the existing shell fallback");
+        ThemeManager.Apply(model.Settings.Theme);
+    }
+
+    private static void CheckWebsiteFavicons(string root)
+    {
+        static HttpResponseMessage Html(string html) => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(html, System.Text.Encoding.UTF8, "text/html")
+        };
+        static HttpResponseMessage Icon(byte[] data) => new(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(data)
+        };
+        static HttpResponseMessage Missing() => new(HttpStatusCode.NotFound);
+        static byte[] Png(Color color, int size = 32)
+        {
+            var pixels = new byte[size * size * 4];
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                pixels[i] = color.B; pixels[i + 1] = color.G; pixels[i + 2] = color.R; pixels[i + 3] = 255;
+            }
+            var bitmap = BitmapSource.Create(size, size, 96, 96, PixelFormats.Bgra32, null, pixels, size * 4);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream = new MemoryStream();
+            encoder.Save(stream);
+            return stream.ToArray();
+        }
+
+        var firstOrigin = WebsiteFaviconService.Origin("https://Icons.Example:443/private/page?token=secret#fragment")!;
+        var sameOrigin = WebsiteFaviconService.Origin("https://icons.example/another/page")!;
+        var otherOrigin = WebsiteFaviconService.Origin("https://icons.example:8443/path")!;
+        Check(firstOrigin.AbsoluteUri == "https://icons.example/" && firstOrigin == sameOrigin &&
+              firstOrigin != otherOrigin && WebsiteFaviconService.Origin("file:///C:/test") is null &&
+              WebsiteFaviconService.Origin("https://user:pass@icons.example/") is null,
+              "Favicon identity is the normalized HTTP(S) origin, never the saved page or credentials");
+
+        var declared = WebsiteFaviconService.FindDeclaredIcons(new Uri("https://icons.example/home/index.html"),
+            """
+            <!-- <link rel="icon" href="/comment.png"> -->
+            <script>const text = '<link rel="icon" href="/script.png">';</script>
+            <LINK HREF='touch.png' REL='apple-touch-icon'>
+            <link rel="shortcut icon" href="../icons/site.png?a=1&amp;b=2">
+            <link rel=icon href=/second.ico>
+            <link rel="icon" href="/vector.svg" type="image/svg+xml">
+            <link rel="icon" href="file:///C:/bad.ico">
+            <link rel="icon" href="http://icons.example/downgrade.ico">
+            <link rel="icon" href="//cdn.example/site.png">
+            """);
+        Check(declared.Select(x => x.AbsoluteUri).SequenceEqual(new[]
+        {
+            "https://icons.example/icons/site.png?a=1&b=2", "https://icons.example/second.ico",
+            "https://cdn.example/site.png", "https://icons.example/home/touch.png"
+        }), "Discover relative, unquoted, entity-encoded and CDN raster icons; ignore comments, scripts, SVG and unsafe schemes");
+
+        var red = Png(Colors.Red);
+        var blue = Png(Colors.Blue, 256);
+        var invalid = System.Text.Encoding.UTF8.GetBytes("<html>not an icon</html>");
+        Check(WebsiteFaviconService.Decode(red) is { IsFrozen: true, PixelWidth: 32, PixelHeight: 32 } &&
+              WebsiteFaviconService.Decode(blue) is { PixelWidth: 128, PixelHeight: 128 } &&
+              WebsiteFaviconService.Decode(invalid) is null &&
+              WebsiteFaviconService.Decode(new byte[WebsiteFaviconService.MaxIconBytes + 1]) is null,
+              "Decode and freeze supported raster images at a bounded size; reject HTML and oversized responses");
+        using (var ico = new MemoryStream())
+        {
+            System.Drawing.SystemIcons.Information.Save(ico);
+            Check(WebsiteFaviconService.Decode(ico.ToArray()) is { IsFrozen: true },
+                  "Decode standard Windows ICO files");
+        }
+
+        var directory = Path.Combine(root, "favicons");
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new TestFaviconHandler(async (request, token) =>
+        {
+            await gate.Task.WaitAsync(token).ConfigureAwait(false);
+            return request.RequestUri!.AbsoluteUri switch
+            {
+                "https://icons.example/" => Html("<link rel='icon' href='/assets/custom.png'>"),
+                "https://icons.example/assets/custom.png" => Icon(red),
+                "https://fallback.example/" => Html("<link rel='icon' href='/broken.png'>"),
+                "https://fallback.example/broken.png" => Icon(invalid),
+                "https://fallback.example/favicon.ico" => Icon(blue),
+                _ => Missing()
+            };
+        });
+        using (var service = new WebsiteFaviconService(directory, handler))
+        {
+            var task = service.GetAsync(firstOrigin);
+            Check(ReferenceEquals(task, service.GetAsync(sameOrigin)) && !task.IsCompleted,
+                  "Duplicate origins share one asynchronous favicon request");
+            gate.TrySetResult(true);
+            var image = task.GetAwaiter().GetResult();
+            Check(image is { IsFrozen: true } && File.Exists(service.CachePath(firstOrigin)) &&
+                  handler.Requests.SequenceEqual(new[] { "https://icons.example/", "https://icons.example/assets/custom.png" }),
+                  "Fetch declared favicon directly without sending the saved URL, then cache its decoded PNG");
+            var fallback = service.GetAsync(new Uri("https://fallback.example/")).GetAwaiter().GetResult();
+            Check(fallback is { PixelWidth: 128 } &&
+                  handler.Requests.Contains("https://fallback.example/favicon.ico"),
+                  "An invalid declared image falls back to favicon.ico");
+            var missing = new Uri("https://missing.example/");
+            Check(service.GetAsync(missing).GetAwaiter().GetResult() is null,
+                  "Unavailable icon leaves the generic fallback");
+            var count = handler.Requests.Length;
+            Check(service.GetAsync(missing).GetAwaiter().GetResult() is null && handler.Requests.Length == count,
+                  "A failed lookup is negatively cached during the session");
+        }
+        var offline = new TestFaviconHandler((_, _) => Task.FromResult(Missing()));
+        using (var cached = new WebsiteFaviconService(directory, offline))
+        {
+            Check(cached.GetAsync(firstOrigin).GetAwaiter().GetResult() is { IsFrozen: true } &&
+                  offline.Requests.Length == 0, "A fresh favicon is loaded from disk without network on restart");
+        }
+        offline = new TestFaviconHandler((_, _) => Task.FromResult(Missing()));
+        using (var stale = new WebsiteFaviconService(directory, offline))
+        {
+            File.SetLastWriteTimeUtc(stale.CachePath(firstOrigin), DateTime.UtcNow.AddDays(-8));
+            Check(stale.GetAsync(firstOrigin).GetAwaiter().GetResult() is { IsFrozen: true } &&
+                  offline.Requests.Length > 0, "Keep a stale cached icon if refreshing it fails");
+        }
+
+        var uiGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var uiHandler = new TestFaviconHandler(async (request, token) =>
+        {
+            await uiGate.Task.WaitAsync(token).ConfigureAwait(false);
+            return request.RequestUri!.AbsoluteUri switch
+            {
+                "https://old.example/" => Html("<link rel='icon' href='/old.png'>"),
+                "https://old.example/old.png" => Icon(red),
+                "https://new.example/" => Html("<link rel='icon' href='/new.png'>"),
+                "https://new.example/new.png" => Icon(blue),
+                _ => Missing()
+            };
+        });
+        var icons = new WebsiteFaviconService(Path.Combine(root, "favicon-ui-cache"), uiHandler);
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "favicon-ui.db")),
+            new SettingsStore(Path.Combine(root, "favicon-ui-settings.json")));
+        var original = new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "First website", "", "https://old.example/a", null);
+        var second = new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Second website", "", "https://new.example/b", null);
+        model.SaveShortcut(original);
+        model.SaveShortcut(second);
+        using var window = new MainWindow(model, launch: _ => false, favicons: icons)
+        {
+            ShowActivated = false, Left = -10000, Top = -10000
+        };
+        window.Show();
+        Check(uiHandler.Requests.Length == 0, "Do not request website icons while another tab is shown");
+        model.SelectedTab = 2;
+        PumpBindings();
+        window.UpdateLayout();
+        var list = (ListBox)window.FindName("LibraryList");
+        Check(model.VisibleRows.All(row => row.WebsiteIcon is null) &&
+              VisualDescendants(list).OfType<Image>().Any(image => image.Source is not null),
+              "Cards display their existing generic icons while asynchronous downloads are pending");
+
+        // Change target and reconstruct rows while the original request is
+        // still in flight. Its completion must not overwrite the edited row.
+        model.SaveShortcut(original with { Target = "https://new.example/edited" });
+        model.Filter = "First";
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == original.Id);
+        uiGate.TrySetResult(true);
+        PumpUntil(() => model.VisibleRows.Single(row => row.Id == original.Id).WebsiteIcon is BitmapSource);
+        var selectedIcon = (BitmapSource)model.VisibleRows.Single(row => row.Id == original.Id).WebsiteIcon!;
+        Check(selectedIcon.PixelWidth == 128 && model.SelectedEntry?.Id == original.Id,
+              "Edited URL receives only its new origin's favicon and retains selection");
+        model.Filter = "";
+        PumpUntil(() => model.VisibleRows.Where(row => row.IsShortcut).All(row => row.WebsiteIcon is BitmapSource));
+        window.UpdateLayout();
+        PumpBindings();
+        Check(model.VisibleRows.Where(row => row.IsShortcut).All(row => ReferenceEquals(row.WebsiteIcon, selectedIcon)) &&
+              VisualDescendants(list).OfType<Image>().Any(image => ReferenceEquals(image.Source, selectedIcon)),
+              "Recreated cards share the same favicon and the real WPF image binding updates");
+        model.ToggleRecentOrder();
+        PumpUntil(() => model.VisibleRows.Where(row => row.IsShortcut).All(row => row.WebsiteIcon is BitmapSource));
+        Check(model.VisibleRows.Where(row => row.IsShortcut).All(row => ReferenceEquals(row.WebsiteIcon, selectedIcon)),
+              "Recent order preserves cached favicon display");
     }
 
     private static void CheckWebsiteFocusPolicy()

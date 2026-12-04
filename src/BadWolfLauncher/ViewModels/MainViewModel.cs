@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Media;
 using BadWolfLauncher.Core;
 using BadWolfLauncher.Services;
 
@@ -19,8 +20,20 @@ internal abstract class NotifyModel : INotifyPropertyChanged
 
 internal sealed record ModeOption(LaunchMode Mode, string Name);
 
-internal sealed class TreeRowViewModel(TreeItem item, Shortcut? shortcut, ShortcutGroup? group, int depth, bool expanded)
+internal sealed class TreeRowViewModel(TreeItem item, Shortcut? shortcut, ShortcutGroup? group, int depth, bool expanded) : NotifyModel
 {
+    private ImageSource? _websiteIcon;
+    public ImageSource? WebsiteIcon
+    {
+        get => _websiteIcon;
+        set
+        {
+            if (ReferenceEquals(_websiteIcon, value)) return;
+            _websiteIcon = value;
+            Changed();
+        }
+    }
+
     public TreeItem Item { get; } = item;
     public Guid Id => Item.Id;
     public Shortcut? Shortcut { get; } = shortcut;

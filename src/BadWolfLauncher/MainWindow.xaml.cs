@@ -29,6 +29,8 @@ public partial class MainWindow : Window, IDisposable
     private readonly LaunchPlanner _planner;
     private readonly Func<LaunchPlan, bool> _launch;
     private readonly WebsiteForegroundHandoff? _websiteFocus;
+    private readonly WebsiteFaviconService? _favicons;
+    private readonly HashSet<string> _pendingFaviconOrigins = new(StringComparer.Ordinal);
     private readonly Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>> _recentDocuments;
     private readonly WindowsStartup _startup = new();
     private GlobalHotkey? _hotkey;
@@ -58,9 +60,10 @@ public partial class MainWindow : Window, IDisposable
 
     internal MainWindow(MainViewModel model, Func<LaunchPlan, bool>? launch = null,
         Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>>? recentDocuments = null,
-        WebsiteForegroundHandoff? websiteFocus = null)
+        WebsiteForegroundHandoff? websiteFocus = null, WebsiteFaviconService? favicons = null)
     {
         _model = model;
+        _favicons = favicons;
         _launch = launch ?? WindowsLauncher.Launch;
         // Injected launch delegates in smoke tests must not activate a real
         // browser. Production uses the native adapter.
@@ -308,6 +311,7 @@ public partial class MainWindow : Window, IDisposable
         // Every newly shown launcher starts with an empty filter.
         _model.Filter = "";
         RequestFilterFocus();
+        RefreshWebsiteIcons();
     }
 
     private void CancelFilterFocus()
@@ -350,7 +354,55 @@ public partial class MainWindow : Window, IDisposable
             _lastClicked = null;
             _lastButton = null;
             ClearDropIndicator();
+            RefreshWebsiteIcons();
         }
+    }
+
+    private void RefreshWebsiteIcons()
+    {
+        if (_favicons is null || _disposed || _exiting || !IsVisible || _model.Kind != ShortcutKind.Websites)
+            return;
+
+        foreach (var group in _model.VisibleRows
+            .Where(row => row.Shortcut?.Kind == ShortcutKind.Websites)
+            .Select(row => (Row: row, Origin: WebsiteFaviconService.Origin(row.Target)))
+            .Where(item => item.Origin is not null)
+            .GroupBy(item => item.Origin!.AbsoluteUri, StringComparer.Ordinal))
+        {
+            var task = _favicons.GetAsync(group.First().Origin!);
+            if (task.IsCompletedSuccessfully)
+            {
+                foreach (var item in group) item.Row.WebsiteIcon = task.Result;
+            }
+            else if (_pendingFaviconOrigins.Add(group.Key))
+                _ = ApplyWebsiteIconAsync(group.Key, task);
+        }
+    }
+
+    private async System.Threading.Tasks.Task ApplyWebsiteIconAsync(string origin,
+        System.Threading.Tasks.Task<System.Windows.Media.Imaging.BitmapSource?> task)
+    {
+        System.Windows.Media.Imaging.BitmapSource? icon = null;
+        try { icon = await task.ConfigureAwait(false); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Website icon: " + ex.GetType().Name); }
+
+        try
+        {
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                _pendingFaviconOrigins.Remove(origin);
+                if (_disposed || _exiting || !IsVisible || _model.Kind != ShortcutKind.Websites) return;
+                // Filtering, editing, import and Recent order recreate rows.
+                // Update only the current rows that still match this origin.
+                foreach (var row in _model.VisibleRows)
+                    if (row.Shortcut?.Kind == ShortcutKind.Websites &&
+                        WebsiteFaviconService.Origin(row.Target)?.AbsoluteUri == origin)
+                        row.WebsiteIcon = icon;
+            }, DispatcherPriority.Background).Task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Website icon update: " + ex.GetType().Name); }
     }
 
     private void ObserveWinKey(object sender, KeyEventArgs e)
@@ -1333,6 +1385,7 @@ public partial class MainWindow : Window, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _favicons?.Dispose();
         SetRecentBusy(false);
         CancelFilterFocus();
         IsVisibleChanged -= Window_IsVisibleChanged;
