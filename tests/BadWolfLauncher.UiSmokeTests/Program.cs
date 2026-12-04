@@ -719,7 +719,7 @@ internal static class Program
               "The indicator stays visible while the dispatcher processes events");
         window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false);
         window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt);
-        window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false);
+        window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, null);
         window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.None);
         Check(Volatile.Read(ref reads) == 1 && launches.Count == 0,
               "Additional Recent and launch requests are ignored while busy");
@@ -834,7 +834,8 @@ internal static class Program
 
     private static void CheckArrowNavigation(string root)
     {
-        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "arrow-navigation.db")),
+        var store = new ShortcutStore(Path.Combine(root, "arrow-navigation.db"));
+        var model = new MainViewModel(store,
             new SettingsStore(Path.Combine(root, "arrow-navigation-settings.json")));
         var launched = new List<LaunchPlan>();
         using var window = new MainWindow(model, plan => { launched.Add(plan); return false; });
@@ -900,11 +901,53 @@ internal static class Program
         CheckSelection(cards[0].Id, "Up selects the card above");
         Check(Arrow(Key.Left) && model.SelectedEntry?.Id == cards[0].Id,
               "Horizontal navigation stops at the row boundary");
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) && launched.Count == 1,
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, null) && launched.Count == 1,
               "Enter launches the keyboard-selected card");
+
+        void FocusGroup(Guid id)
+        {
+            var row = model.VisibleRows.Single(x => x.Id == id);
+            model.SelectedRow = row;
+            list.ScrollIntoView(row);
+            PumpLayout();
+            var header = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(row);
+            FocusManager.SetFocusedElement(window, header);
+            header.Focus();
+        }
+
+        void CheckGroup(bool expanded, string message)
+        {
+            Check(model.SelectedRow is { IsGroup: true } selected && selected.Id == group.Id &&
+                  selected.Expanded == expanded &&
+                  list.SelectedItem is TreeRowViewModel current && current.Id == group.Id &&
+                  Focused() is ListBoxItem focused && focused.DataContext is TreeRowViewModel focusedRow &&
+                  focusedRow.Id == group.Id &&
+                  model.VisibleRows.Any(x => x.Id == cards[0].Id) == expanded &&
+                  store.Load().Groups.Single(x => x.Id == group.Id).IsExpanded == expanded,
+                  message);
+        }
+
+        FocusGroup(group.Id);
+        Check(Arrow(Key.Left), "Left on an expanded group is handled");
+        PumpLayout();
+        CheckGroup(false, "Left collapses the group, persists the state and preserves header focus");
+        Check(Arrow(Key.Left), "Repeated Left on a collapsed group is consumed");
+        CheckGroup(false, "Left is idempotent and does not reopen a collapsed group");
+        Check(Arrow(Key.Right), "Right on a collapsed group is handled");
+        PumpLayout();
+        CheckGroup(true, "Right expands the group, persists the state and preserves header focus");
+        Check(Arrow(Key.Right), "Repeated Right on an expanded group is consumed");
+        CheckGroup(true, "Right is idempotent and does not collapse an expanded group");
+        Check(!Arrow(Key.Left, ModifierKeys.Control) && !Arrow(Key.Right, ModifierKeys.Shift),
+              "Modified group arrows remain available to their existing handlers");
 
         model.Filter = "Match 8";
         PumpLayout();
+        FocusGroup(group.Id);
+        Check(Arrow(Key.Left) && model.VisibleRows.Any(x => x.Id == cards[7].Id) &&
+              store.Load().Groups.Single(x => x.Id == group.Id).IsExpanded,
+              "Group arrows during filtering preserve visible matches and stored expansion");
+
         window.TryFocusFilter(Key.F3, ModifierKeys.None);
         Check(Arrow(Key.Down), "Down uses filtered results");
         CheckSelection(cards[7].Id, "Only the matching shortcut is selected");
@@ -981,7 +1024,7 @@ internal static class Program
 
         var folder = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Keyboard folder", "", root, null);
         model.SaveShortcut(folder);
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) &&
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
               launched.Count == 1 && !launched[^1].Elevated &&
               launched[^1].Arguments.SequenceEqual(new[] { root }),
               "Shift+Enter retains Explorer's non-elevated behavior");
@@ -996,43 +1039,89 @@ internal static class Program
         model.SaveShortcut(entry);
         PumpBindings();
         Check(FilterFocused(), "The filter can retain focus with a selected shortcut");
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
-              launched.Count == 2 && launched[^1].FileName == exe && !launched[^1].Elevated &&
-              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root,
-              "Enter uses the normal application launch plan even from the filter");
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) &&
-              launched.Count == 3 && launched[^1].FileName == exe && launched[^1].Elevated &&
-              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root,
-              "Shift+Enter uses the same elevated plan as a double right-click");
-        Check(window.IsVisible, "A cancelled launch leaves the launcher open");
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, true) &&
-              window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, true) &&
-              launched.Count == 3, "Held Enter does not repeat either launch");
-        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Control, false) &&
-              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Alt, false) &&
-              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift | ModifierKeys.Control, false) &&
-              launched.Count == 3, "Other Enter modifier combinations do not launch");
-
         var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Keyboard group");
         model.SaveGroup(group);
-        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
-              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) && launched.Count == 3,
-              "Enter does not launch a selected group");
+        var another = entry with { Id = Guid.NewGuid(), Name = "Keyboard second application", LaunchArguments = "--second", GroupId = group.Id };
+        model.SaveShortcut(another);
+        var hiddenGroup = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Hidden group");
+        model.SaveGroup(hiddenGroup);
+        var hidden = entry with { Id = Guid.NewGuid(), Name = "Hidden application", LaunchArguments = "--hidden", GroupId = hiddenGroup.Id };
+        model.SaveShortcut(hidden);
+        model.ToggleGroup(hiddenGroup.Id);
+        // Put the collapsed group ahead of the first ordinary card. Its
+        // hidden child must never be treated as the first visible shortcut.
+        model.MoveSelected(-1);
+        model.MoveSelected(-1);
+        Check(model.VisibleRows[0].Id == hiddenGroup.Id &&
+              !model.VisibleRows.Any(x => x.Id == hidden.Id) &&
+              model.VisibleRows.First(x => x.IsShortcut).Id == entry.Id,
+              "The launch fixture begins with a collapsed group before the first visible card");
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == another.Id);
+        PumpFocus();
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              launched.Count == 2 && launched[^1].FileName == exe && !launched[^1].Elevated &&
+              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root &&
+              model.SelectedEntry?.Id == another.Id && FilterFocused(),
+              "Enter from the filter opens the first visible shortcut even with a different selected card");
         model.SelectedRow = null;
-        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
-              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) && launched.Count == 3,
-              "Enter does not launch without a selected shortcut");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
+              launched.Count == 3 && launched[^1].FileName == exe && launched[^1].Elevated &&
+              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root,
+              "Shift+Enter from the filter opens the first visible shortcut without a selection");
+        Check(window.IsVisible, "A cancelled launch leaves the launcher open");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, true, filter) &&
+              window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, true, filter) &&
+              launched.Count == 3, "Held Enter does not repeat either launch");
+        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Control, false, filter) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Alt, false, filter) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift | ModifierKeys.Control, false, filter) &&
+              launched.Count == 3, "Other Enter modifier combinations do not launch");
+
+        var list = (ListBox)window.FindName("LibraryList");
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == group.Id);
+        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, list) && launched.Count == 3,
+              "Enter outside the filter does not launch a selected group");
+        model.SelectedRow = null;
+        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, list) && launched.Count == 3,
+              "Enter outside the filter does not launch without a selected shortcut");
+
+        model.Filter = "second";
+        PumpFocus();
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              launched.Count == 4 && launched[^1].RawArguments == "--second",
+              "Enter uses the first matching card and skips its group header");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
+              launched.Count == 5 && launched[^1].RawArguments == "--second" && launched[^1].Elevated,
+              "Shift+Enter elevates the first filtered result");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, true, filter) &&
+              window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, true, filter) &&
+              launched.Count == 5, "Held Enter in the filter never repeats a launch");
+        model.Filter = "no matching entries";
+        PumpFocus();
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
+              launched.Count == 5 && FilterFocused(),
+              "Enter and Shift+Enter with no filter matches do nothing");
+        model.Filter = "";
+        PumpFocus();
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == another.Id);
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
+              launched.Count == 6 && launched[^1].RawArguments == "--second",
+              "Enter outside the filter still launches the selected card rather than the first card");
 
         model.SelectedTab = 2;
         PumpFocus();
         const string url = "https://example.com/";
         model.SaveShortcut(new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Keyboard website", "", url, null));
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) && launched.Count == 3,
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) && launched.Count == 6,
               "Shift+Enter on websites is a no-op, matching the mouse");
         launchSucceeds = true;
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
-              launched.Count == 4 && launched[^1].FileName == url && !launched[^1].Elevated &&
-              !window.IsVisible, "Successful keyboard launch hides the launcher just like a double click");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              launched.Count == 7 && launched[^1].FileName == url && !window.IsVisible,
+              "Successful keyboard launch hides the launcher just like a double click");
     }
 
     private static void CheckHotkeyPunctuation(string root)

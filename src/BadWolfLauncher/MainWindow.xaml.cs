@@ -255,7 +255,7 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        if (TryHandleLaunchShortcut(key, modifiers, e.IsRepeat))
+        if (TryHandleLaunchShortcut(key, modifiers, e.IsRepeat, Keyboard.FocusedElement as DependencyObject))
         {
             e.Handled = true;
             return;
@@ -484,7 +484,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal bool TryNavigateShortcuts(Key key, ModifierKeys modifiers, DependencyObject? focusedElement)
     {
-        if (_dragging || modifiers != ModifierKeys.None ||
+        if (_dragging || _loadingRecentFiles || modifiers != ModifierKeys.None ||
             key is not (Key.Up or Key.Down or Key.Left or Key.Right))
             return false;
 
@@ -493,7 +493,25 @@ public partial class MainWindow : Window, IDisposable
 
         var focusedItem = focusedElement is null ? null :
             ItemsControl.ContainerFromElement(LibraryList, focusedElement) as ListBoxItem;
-        // Leave group headers and their expand buttons to native keyboard
+        var focusedRow = focusedItem?.DataContext as TreeRowViewModel ??
+            (ReferenceEquals(focusedElement, LibraryList) ? _model.SelectedRow : null);
+        if (!fromFilter && focusedRow is { IsGroup: true } groupRow &&
+            key is Key.Left or Key.Right)
+        {
+            // Search results always reveal matching descendants without
+            // changing the group's saved expansion state.
+            if (!_model.IsFiltering && groupRow.Expanded != (key == Key.Right))
+            {
+                _model.ToggleGroup(groupRow.Id);
+                // Toggling rebuilds the row objects and containers. Restore
+                // focus to the current header rather than the old container.
+                var refreshed = _model.VisibleRows.FirstOrDefault(row => row.Id == groupRow.Id);
+                if (refreshed is not null) FocusLibraryRow(refreshed);
+            }
+            return true;
+        }
+
+        // Leave vertical navigation from group headers to native WPF
         // navigation. Once on a shortcut, move only between visible cards.
         if (!fromFilter && !ReferenceEquals(focusedElement, LibraryList) &&
             focusedItem?.DataContext is not TreeRowViewModel { IsShortcut: true })
@@ -505,7 +523,7 @@ public partial class MainWindow : Window, IDisposable
         var current = Array.FindIndex(shortcuts, row => row.Id == _model.SelectedRow?.Id);
         if (fromFilter || current < 0)
         {
-            FocusShortcut(shortcuts[0]);
+            FocusLibraryRow(shortcuts[0]);
             return true;
         }
 
@@ -518,11 +536,11 @@ public partial class MainWindow : Window, IDisposable
                 is ListBoxItem item ? System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(item) : Rect.Empty;
 
         var next = AdaptiveLibraryPanel.FindAdjacentCard(bounds, current, key);
-        if (next >= 0) FocusShortcut(shortcuts[next]);
+        if (next >= 0) FocusLibraryRow(shortcuts[next]);
         return true;
     }
 
-    private void FocusShortcut(TreeRowViewModel row)
+    private void FocusLibraryRow(TreeRowViewModel row)
     {
         CancelFilterFocus();
         _lastClicked = null;
@@ -618,11 +636,19 @@ public partial class MainWindow : Window, IDisposable
         });
     }
 
-    internal bool TryHandleLaunchShortcut(Key key, ModifierKeys modifiers, bool isRepeat)
+    internal bool TryHandleLaunchShortcut(Key key, ModifierKeys modifiers, bool isRepeat,
+        DependencyObject? focusedElement)
     {
-        if (key != Key.Enter || modifiers is not (ModifierKeys.None or ModifierKeys.Shift) ||
-            _model.SelectedEntry is not Shortcut entry)
+        if (key != Key.Enter || modifiers is not (ModifierKeys.None or ModifierKeys.Shift))
             return false;
+
+        var fromFilter = ReferenceEquals(focusedElement, FilterBox);
+        // The filter's Enter action is independent of the current selection.
+        // VisibleRows is already in display order and excludes hidden matches.
+        var entry = fromFilter
+            ? _model.VisibleRows.FirstOrDefault(row => row.IsShortcut)?.Shortcut
+            : _model.SelectedEntry;
+        if (entry is null) return fromFilter;
 
         // A held Enter must not repeatedly launch a target, including after
         // a cancelled UAC prompt. Shift+Enter on a website is also consumed.
