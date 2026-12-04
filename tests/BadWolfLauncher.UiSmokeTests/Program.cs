@@ -450,6 +450,7 @@ internal static class Program
             CheckFilterAndKeyboardLaunch(root);
             CheckArrowNavigation(root);
             CheckRecentOrder(root);
+            CheckConfiguredWinHotkey();
             CheckWindowsKeyGesture(root);
             CheckWindowsKeyDiagnostics(root);
             CheckRecentFiles(root);
@@ -836,6 +837,43 @@ internal static class Program
               "Alt+double left-click outside Applications preserves normal launching");
     }
 
+    private static void CheckConfiguredWinHotkey()
+    {
+        var registration = new RegisteredHotkey(0xC0, 8);
+        var gesture = new ConfiguredHotkeyGesture();
+        gesture.Reset(Array.Empty<int>(), registration);
+        bool Update(int key, bool down) => gesture.Update(key, down, registration);
+        Check(!Update(0x5B, true) && Update(0xC0, true) &&
+              !Update(0xC0, true) && !Update(0xC0, false) && !Update(0x5B, false),
+              "Win+grave matches the registered OEM key once, even when Win is suppressed");
+        Check(!Update(0x5C, true) && !Update(0xA0, true) &&
+              !Update(0xC0, true) && !Update(0xC0, false) &&
+              !Update(0xA0, false) && Update(0xC0, true) &&
+              !Update(0xC0, false) && !Update(0x5C, false),
+              "Right Win works, while unconfigured extra modifiers do not match");
+        Check(!Update(0xC0, true) && !Update(0xC0, false),
+              "Ordinary grave input cannot open the launcher");
+        var other = new RegisteredHotkey(0xC0, 0x0B);
+        gesture.Reset(Array.Empty<int>(), other);
+        Check(!gesture.Update(0xA2, true, other) && !gesture.Update(0xA5, true, other) &&
+              !gesture.Update(0x5C, true, other) && gesture.Update(0xC0, true, other),
+              "Configured Ctrl+Alt+Win+grave requires the exact modifier combination");
+        gesture.Reset(new[] { 0x5B, 0xC0 }, registration);
+        Check(!Update(0xC0, true) && !Update(0xC0, false) && Update(0xC0, true),
+              "Refreshing during a held hotkey does not activate on autorepeat");
+        var nonWin = new RegisteredHotkey(0x20, 3);
+        gesture.Reset(new[] { 0xA2, 0xA4 }, nonWin);
+        Check(!gesture.Update(0x20, true, nonWin), "Non-Win hotkeys stay on native RegisterHotKey");
+        registration.NoteHookPress(1000);
+        Check(registration.ConsumeHookPress(1001) && !registration.ConsumeHookPress(1001),
+              "A native WM_HOTKEY duplicate is consumed once");
+        registration.NoteHookPress(2000);
+        Check(!registration.ConsumeHookPress(1999) && registration.ConsumeHookPress(2000),
+              "A prior native message cannot consume a later hook activation");
+        registration.NoteHookPress(3000);
+        Check(!registration.ConsumeHookPress(4000), "Unrelated later native activations are not coalesced");
+    }
+
     private static void CheckWindowsKeyDiagnostics(string root)
     {
         var path = Path.Combine(root, "win-diagnostic-test.log");
@@ -912,8 +950,12 @@ internal static class Program
     // production hook misses one, so even a regression cannot open Start.
     private static void CheckNativeWindowsKey(string root)
     {
-        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "native-win.db")),
-            new SettingsStore(Path.Combine(root, "native-win-settings.json")));
+        var settingsStore = new SettingsStore(Path.Combine(root, "native-win-settings.json"));
+        settingsStore.Save(new LauncherSettings
+        {
+            Hotkey = new HotkeySettings { Key = "Oem3", Ctrl = false, Alt = false, Shift = false, Win = true }
+        });
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "native-win.db")), settingsStore);
         using var window = new MainWindow(model)
         {
             Width = 1100, Height = 700, ShowActivated = true, Topmost = true,
@@ -946,6 +988,7 @@ internal static class Program
             Check(guardHandle != IntPtr.Zero, "Native test fallback hook installed");
             try
             {
+                window.EnsureGlobalHotkey();
                 window.EnsureWindowsKeyHook();
                 Check(model.Settings.EnableModifierHotkey && !HasRegisteredKeyboardRawInput(),
                       "Production shared hook enables Ctrl+Alt+Win without registering keyboard Raw Input");
@@ -971,6 +1014,33 @@ internal static class Program
                 Tap(WindowsKeyGesture.LeftWin, 1);
                 window.EnsureWindowsKeyHook();
                 Tap(WindowsKeyGesture.RightWin, 2);
+                // The fallback guard prevents native WM_HOTKEY delivery,
+                // reproducing the case where the shared hook alone must work.
+                void SendConfiguredWinHotkey(int expectedForwarded)
+                {
+                    var before = Volatile.Read(ref forwarded);
+                    var task = System.Threading.Tasks.Task.Run(() => NativeSendInput(4, new[]
+                    {
+                        NativeInput.Win(WindowsKeyGesture.LeftWin, false, marker),
+                        NativeInput.Win(0xC0, false, marker),
+                        NativeInput.Win(0xC0, true, marker),
+                        NativeInput.Win(WindowsKeyGesture.LeftWin, true, marker)
+                    }, Marshal.SizeOf<NativeInput>()));
+                    PumpUntil(() => task.IsCompleted);
+                    Check(task.GetAwaiter().GetResult() == 4, "Native Win+grave submits all four edges");
+                    if (expectedForwarded != 0)
+                        PumpUntil(() => Volatile.Read(ref forwarded) >= before + expectedForwarded);
+                    PumpBindings();
+                    Check(Volatile.Read(ref forwarded) == before + expectedForwarded && toggles == 2,
+                          "Win+grave never toggles recent order; only foreground captured edges are suppressed");
+                }
+                SendConfiguredWinHotkey(0);
+                window.Hide();
+                PumpUntil(() => NativeForegroundWindow() != hwnd);
+                SendConfiguredWinHotkey(4);
+                PumpUntil(() => window.IsVisible);
+                Check(window.IsVisible && !model.SortByRecent && toggles == 2,
+                      "Registered Win+grave opens the hidden launcher even without WM_HOTKEY");
 
                 window.Hide();
                 PumpUntil(() => NativeForegroundWindow() != hwnd);

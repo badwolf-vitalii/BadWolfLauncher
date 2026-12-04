@@ -18,6 +18,9 @@ internal sealed class WindowsKeyHook : IDisposable
     private readonly IntPtr _window;
     private readonly Action _toggle;
     private readonly Action? _activate;
+    private readonly Func<RegisteredHotkey?>? _readHotkey;
+    private readonly Action<RegisteredHotkey, uint, bool>? _activateHotkey;
+    private readonly ConfiguredHotkeyGesture _configuredHotkey = new();
     private readonly ModifierChord _modifierChord = new();
     private volatile bool _modifierEnabled;
     private int _modifierGeneration;
@@ -31,11 +34,15 @@ internal sealed class WindowsKeyHook : IDisposable
     private volatile bool _disposed;
 
     internal WindowsKeyHook(IntPtr window, Action toggle, WindowsKeyDiagnostics? diagnostics = null,
-        Action? activate = null, bool modifierEnabled = false)
+        Action? activate = null, bool modifierEnabled = false,
+        Func<RegisteredHotkey?>? readHotkey = null,
+        Action<RegisteredHotkey, uint, bool>? activateHotkey = null)
     {
         _window = window;
         _toggle = toggle;
         _activate = activate;
+        _readHotkey = readHotkey;
+        _activateHotkey = activateHotkey;
         _modifierEnabled = modifierEnabled;
         _diagnostics = diagnostics;
         _callback = Callback;
@@ -141,6 +148,8 @@ internal sealed class WindowsKeyHook : IDisposable
             // A key already held before installation belongs to Windows.
             foreach (var key in new[] { WindowsKeyGesture.LeftWin, WindowsKeyGesture.RightWin })
                 if (IsDown(key)) _gesture.Update(key, true, false, false);
+            var registered = _readHotkey?.Invoke();
+            _configuredHotkey.Reset(Enumerable.Range(8, 247).Where(IsDown), registered);
         }
         _capturing = _gesture.IsCapturing;
         ResetModifierChord();
@@ -161,6 +170,11 @@ internal sealed class WindowsKeyHook : IDisposable
             var flags = Marshal.ReadInt32(data, 8);
             var key = NormalizeKey(Marshal.ReadInt32(data), Marshal.ReadInt32(data, 4), flags);
             var pressed = (flags & 0x80) == 0;
+            var registration = _readHotkey?.Invoke();
+            var configuredMatch = !_disposed &&
+                _configuredHotkey.Update(key, pressed, registration,
+                    pressed && registration?.VirtualKey == key && IsDown(key));
+            var suppress = false;
             // Do not register keyboard Raw Input in this process. On some
             // Windows versions a process that registers it can miss its own
             // low-level hook callbacks while foreground. One hook observes
@@ -221,8 +235,20 @@ internal sealed class WindowsKeyHook : IDisposable
                         System.Diagnostics.Trace.TraceError("Could not queue Windows-key action: " + ex.Message);
                     }
                 }
-                if (decision.Suppress) return new IntPtr(1);
+                suppress = decision.Suppress;
             }
+
+            // Win may have been swallowed in the foreground or Windows may
+            // fail to deliver a registered Win chord. Recognize the registered
+            // chord in the same hook, but preserve ordinary system delivery
+            // outside the launcher. GlobalHotkey coalesces native duplicates.
+            if (configuredMatch && registration is not null)
+            {
+                _diagnostics?.Write($"HOOK configured Win hotkey matched forwarded={!suppress}");
+                try { _activateHotkey?.Invoke(registration, unchecked((uint)Marshal.ReadInt32(data, 12)), !suppress); }
+                catch (Exception ex) { System.Diagnostics.Trace.TraceError("Could not queue configured hotkey: " + ex.Message); }
+            }
+            if (suppress) return new IntPtr(1);
         }
         return CallNextHookEx(_hook, code, message, data);
     }
@@ -323,4 +349,58 @@ internal sealed class WindowsKeyGesture
     }
 
     internal void Cancel() => _candidate = 0;
+}
+
+// Track only the eight modifier sides and the registered trigger's held state.
+// Physical transitions are necessary when the Win key has been swallowed or
+// a remote keyboard/guard hook does not update GetAsyncKeyState.
+internal sealed class ConfiguredHotkeyGesture
+{
+    private readonly HashSet<int> _modifiers = new();
+    private RegisteredHotkey? _registration;
+    private bool _triggerHeld;
+
+    internal void Reset(IEnumerable<int> pressed, RegisteredHotkey? registration)
+    {
+        _modifiers.Clear();
+        _registration = registration;
+        _triggerHeld = false;
+        foreach (var key in pressed)
+        {
+            if (IsModifier(key)) _modifiers.Add(key);
+            if (registration?.VirtualKey == key) _triggerHeld = true;
+        }
+    }
+
+    internal bool Update(int key, bool pressed, RegisteredHotkey? registration, bool alreadyDown = false)
+    {
+        if (IsModifier(key))
+        {
+            if (pressed) _modifiers.Add(key);
+            else _modifiers.Remove(key);
+        }
+        if (!ReferenceEquals(_registration, registration))
+        {
+            _registration = registration;
+            _triggerHeld = false;
+        }
+        // Non-Win combinations retain the ordinary RegisterHotKey path.
+        if (registration is null || (registration.Modifiers & 8) == 0 || key != registration.VirtualKey)
+            return false;
+        if (!pressed)
+        {
+            _triggerHeld = false;
+            return false;
+        }
+        if (_triggerHeld || alreadyDown) return false;
+        _triggerHeld = true;
+        uint mask = 0;
+        if (_modifiers.Contains(0xA4) || _modifiers.Contains(0xA5)) mask |= 1;
+        if (_modifiers.Contains(0xA2) || _modifiers.Contains(0xA3)) mask |= 2;
+        if (_modifiers.Contains(0xA0) || _modifiers.Contains(0xA1)) mask |= 4;
+        if (_modifiers.Contains(0x5B) || _modifiers.Contains(0x5C)) mask |= 8;
+        return mask == registration.Modifiers;
+    }
+
+    private static bool IsModifier(int key) => key is >= 0xA0 and <= 0xA5 or 0x5B or 0x5C;
 }

@@ -96,8 +96,6 @@ public partial class MainWindow : Window, IDisposable
     internal void InitializeBackground()
     {
         var handle = new WindowInteropHelper(this).EnsureHandle();
-        var source = HwndSource.FromHwnd(handle) ?? throw new InvalidOperationException("The launcher window could not be initialized.");
-        _hotkey = new GlobalHotkey(source, () => Dispatcher.BeginInvoke(new Action(ShowLauncher)));
         var diagnosticPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "BadWolfLauncher", "windows-key-diagnostics.log");
         _winDiagnostics = new WindowsKeyDiagnostics(diagnosticPath);
@@ -126,8 +124,12 @@ public partial class MainWindow : Window, IDisposable
         var warnings = new System.Collections.Generic.List<string>();
         try { _startup.SetEnabled(_model.Settings.StartWithWindows); }
         catch (Exception ex) { warnings.Add("Startup: " + ex.Message); }
-        try { _hotkey.Register(_model.Settings.Hotkey); }
-        catch (Exception ex) { warnings.Add("Hotkey: " + ex.Message); }
+        try { EnsureGlobalHotkey(); }
+        catch (Exception ex)
+        {
+            _winDiagnostics?.Write("Configured hotkey registration failed: " + ex.Message);
+            warnings.Add("Hotkey: " + ex.Message);
+        }
         try { EnsureWindowsKeyHook(); }
         catch (Exception ex) { warnings.Add("Windows key: " + ex.Message); }
         if (warnings.Count != 0)
@@ -166,6 +168,18 @@ public partial class MainWindow : Window, IDisposable
         System.Windows.Application.Current.Shutdown();
     }
 
+    internal void EnsureGlobalHotkey()
+    {
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        var source = HwndSource.FromHwnd(handle) ?? throw new InvalidOperationException("The launcher window could not be initialized.");
+        _hotkey ??= new GlobalHotkey(source, () =>
+        {
+            _winDiagnostics?.Write("UI configured hotkey activation");
+            _ = Dispatcher.BeginInvoke(new Action(ShowLauncher));
+        });
+        _hotkey.Register(_model.Settings.Hotkey);
+    }
+
     internal void EnsureWindowsKeyHook()
     {
         if (_disposed || _exiting) return;
@@ -180,7 +194,9 @@ public partial class MainWindow : Window, IDisposable
                         var allowed = _windowsKey?.IsForegroundWindow == true && IsVisible && !_disposed && !_exiting;
                         _winDiagnostics?.Write($"UI queued toggle allowed={allowed} active={IsActive} busy={_loadingRecentFiles} dragging={_dragging} {_windowsKey?.WindowState}");
                         if (allowed) ToggleRecentOrder();
-                    })), _winDiagnostics, QueueModifierActivation, _model.Settings.EnableModifierHotkey);
+                    })), _winDiagnostics, QueueModifierActivation, _model.Settings.EnableModifierHotkey,
+                    () => _hotkey?.Registration,
+                    (registration, time, forwarded) => _hotkey?.ReportHookMatch(registration, time, forwarded));
             }
             else
             {

@@ -1,8 +1,11 @@
 using System;
 using System.ComponentModel;
+using System.Collections.Generic;
+using System.Threading;
 using System.Runtime.InteropServices;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using BadWolfLauncher.Core;
 
 namespace BadWolfLauncher.Services;
@@ -13,6 +16,7 @@ internal sealed class GlobalHotkey : IDisposable
     private readonly Action _activate;
     private int _activeId;
     private HotkeySettings? _active;
+    private RegisteredHotkey? _registration;
     private bool _disposed;
 
     public GlobalHotkey(HwndSource source, Action activate)
@@ -58,10 +62,28 @@ internal sealed class GlobalHotkey : IDisposable
         if (_activeId != 0) UnregisterHotKey(_source.Handle, _activeId);
         _activeId = nextId;
         _active = settings;
+        Volatile.Write(ref _registration, new RegisteredHotkey(virtualKey, modifiers & 0x000Fu));
+    }
+
+    // Only successfully registered settings can be recognized by the shared
+    // hook. Keep the reservation with Windows, including conflict detection.
+    internal RegisteredHotkey? Registration => Volatile.Read(ref _registration);
+
+    internal void ReportHookMatch(RegisteredHotkey registration, uint inputTime, bool forwarded)
+    {
+        if (!ReferenceEquals(Registration, registration)) return;
+        // The hook observes the input before Windows can post WM_HOTKEY.
+        // Remember forwarded presses so native delivery cannot open twice.
+        if (forwarded) registration.NoteHookPress(inputTime);
+        _ = _source.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (!_disposed && ReferenceEquals(Registration, registration)) _activate();
+        }));
     }
 
     public void Clear()
     {
+        Volatile.Write(ref _registration, null);
         if (_activeId != 0) UnregisterHotKey(_source.Handle, _activeId);
         _activeId = 0;
         _active = null;
@@ -74,7 +96,8 @@ internal sealed class GlobalHotkey : IDisposable
         if (message == 0x0312 && _activeId != 0 && wParam.ToInt32() == _activeId)
         {
             handled = true;
-            _activate();
+            if (Registration?.ConsumeHookPress(unchecked((uint)GetMessageTime())) != true)
+                _activate();
         }
         return IntPtr.Zero;
     }
@@ -83,6 +106,7 @@ internal sealed class GlobalHotkey : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        Volatile.Write(ref _registration, null);
         if (!_source.IsDisposed)
         {
             Clear();
@@ -90,9 +114,53 @@ internal sealed class GlobalHotkey : IDisposable
         }
     }
 
+    [DllImport("user32.dll")]
+    private static extern int GetMessageTime();
+
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+}
+
+// Immutable registration identity plus a bounded queue of native duplicates.
+// This is touched by the keyboard thread and by the WPF message handler.
+internal sealed class RegisteredHotkey
+{
+    private readonly Queue<uint> _forwardedPresses = new();
+    internal int VirtualKey { get; }
+    internal uint Modifiers { get; }
+
+    internal RegisteredHotkey(int virtualKey, uint modifiers)
+    {
+        VirtualKey = virtualKey;
+        Modifiers = modifiers;
+    }
+
+    internal void NoteHookPress(uint time)
+    {
+        lock (_forwardedPresses)
+        {
+            while (_forwardedPresses.Count >= 16) _forwardedPresses.Dequeue();
+            _forwardedPresses.Enqueue(time);
+        }
+    }
+
+    internal bool ConsumeHookPress(uint messageTime)
+    {
+        lock (_forwardedPresses)
+        {
+            while (_forwardedPresses.TryPeek(out var time))
+            {
+                // The native message can be posted a little after the input.
+                // Compare native tick timestamps, not dispatcher delivery time.
+                var elapsed = unchecked((int)(messageTime - time));
+                if (elapsed < 0) return false;
+                _forwardedPresses.Dequeue();
+                if (elapsed <= 250) return true;
+            }
+            return false;
+        }
+    }
 }
