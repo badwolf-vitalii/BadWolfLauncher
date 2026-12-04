@@ -142,7 +142,8 @@ internal static class WebsiteIconContrast
             var q = hull[(index + 1) % hull.Count];
             var dx = q.X - p.X;
             var dy = q.Y - p.Y;
-            return (Point: p, Dx: dx, Dy: dy, Length: Math.Sqrt(dx * dx + dy * dy));
+            var lengthSquared = (double)(dx * dx + dy * dy);
+            return (Point: p, Dx: dx, Dy: dy, Length: Math.Sqrt(lengthSquared), LengthSquared: lengthSquared);
         }).ToArray();
 
         var changed = false;
@@ -153,15 +154,40 @@ internal static class WebsiteIconContrast
             var alpha = pixels[i + 3];
             if (alpha == 255) continue; // preserve all opaque brand colors
 
-            var distance = double.PositiveInfinity;
+            var inside = true;
+            var outsideRim = false;
             foreach (var edge in edges)
             {
                 var signed = (edge.Dx * (y - edge.Point.Y) -
                     edge.Dy * (x - edge.Point.X)) / edge.Length;
-                distance = Math.Min(distance, signed);
-                if (distance + margin + 0.5 <= 0) break;
+                if (signed < 0) inside = false;
+                if (signed + margin + 0.5 <= 0)
+                {
+                    outsideRim = true;
+                    break;
+                }
             }
-            var coverage = Math.Clamp(distance + margin + 0.5, 0.0, 1.0);
+            if (outsideRim) continue;
+
+            var coverage = 1.0;
+            if (!inside)
+            {
+                // Use distance to the finite hull segments, not the
+                // intersection of expanded infinite half-planes. Acute
+                // corners would otherwise form long miter spikes extending
+                // beyond the padding reserved for the rounded rim.
+                var distanceSquared = double.PositiveInfinity;
+                foreach (var edge in edges)
+                {
+                    var dx = x - edge.Point.X;
+                    var dy = y - edge.Point.Y;
+                    var along = Math.Clamp((dx * edge.Dx + dy * edge.Dy) / edge.LengthSquared, 0.0, 1.0);
+                    var rx = dx - along * edge.Dx;
+                    var ry = dy - along * edge.Dy;
+                    distanceSquared = Math.Min(distanceSquared, rx * rx + ry * ry);
+                }
+                coverage = Math.Clamp(margin + 0.5 - Math.Sqrt(distanceSquared), 0.0, 1.0);
+            }
             var addedAlpha = (int)Math.Round((255 - alpha) * (backdrop.A / 255.0) * coverage);
             if (addedAlpha == 0) continue;
 

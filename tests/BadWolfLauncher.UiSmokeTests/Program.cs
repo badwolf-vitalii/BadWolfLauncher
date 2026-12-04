@@ -1825,6 +1825,26 @@ internal static class Program
         Check(ReferenceEquals(WebsiteIconContrast.Create(full, Colors.Transparent), full),
               "Full-size light-theme icon remains unmodified");
 
+        // A very narrow triangular mark used to produce unbounded miter
+        // spikes at its acute tip even when a small padding was present.
+        var triangleBytes = new byte[size * size * 4];
+        for (var y = 0; y < size; y++)
+        {
+            var half = y / 12;
+            for (var x = 15 - half; x <= 15 + half; x++)
+                triangleBytes[(y * size + x) * 4 + 3] = 255;
+        }
+        var triangle = BitmapSource.Create(size, size, 96, 96, PixelFormats.Pbgra32, null, triangleBytes, size * 4);
+        triangle.Freeze();
+        var rounded = WebsiteIconContrast.Create(triangle, backing);
+        var triangleOffset = (rounded.PixelWidth - size) / 2;
+        Check(triangleOffset > 0 && Pixel(rounded, 15 + triangleOffset, triangleOffset - 1).A > 0 &&
+              Enumerable.Range(0, rounded.PixelWidth).All(x =>
+                  Pixel(rounded, x, 0).A == 0 && Pixel(rounded, x, rounded.PixelHeight - 1).A == 0) &&
+              Enumerable.Range(0, rounded.PixelHeight).All(y =>
+                  Pixel(rounded, 0, y).A == 0 && Pixel(rounded, rounded.PixelWidth - 1, y).A == 0),
+              "Acute silhouettes have rounded rims rather than clipped miter spikes");
+
         var bright = MakeIcon(Colors.White);
         var opaque = MakeIcon(Colors.Black, opaque: true);
         Check(ReferenceEquals(WebsiteIconContrast.Create(bright, backing), bright) &&
