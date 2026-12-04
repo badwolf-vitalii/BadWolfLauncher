@@ -1764,7 +1764,7 @@ internal static class Program
         var backing = Color.FromRgb(241, 244, 250);
         // Dark circular mark with an inner transparent cut-out connected
         // to the exterior, similar to the GitHub favicon.
-        BitmapSource MakeIcon(Color color, bool opaque = false)
+        BitmapSource MakeIcon(Color color, bool opaque = false, double radius = 12)
         {
             var data = new byte[size * size * 4];
             for (var y = 0; y < size; y++)
@@ -1772,7 +1772,7 @@ internal static class Program
             {
                 var dx = x - 15.5;
                 var dy = y - 15.5;
-                var circle = dx * dx + dy * dy <= 12 * 12;
+                var circle = dx * dx + dy * dy <= radius * radius;
                 var cutout = dx * dx + (y - 14) * (y - 14) <= 5 * 5 ||
                     (x >= 13 && x <= 18 && y >= 14);
                 if (!opaque && (!circle || cutout)) continue;
@@ -1800,6 +1800,31 @@ internal static class Program
         Check(Pixel(enhanced, 9, 15) == Pixel(original, 9, 15) &&
               Pixel(original, 15, 14).A == 0 && Pixel(original, 15, 23).A == 0,
               "Backing preserves opaque brand pixels and the immutable original");
+        // A circle occupying the complete source canvas reproduces the
+        // clipped outline seen with real GitHub favicons.
+        var full = MakeIcon(Color.FromRgb(24, 28, 33), radius: 16);
+        var expanded = WebsiteIconContrast.Create(full, backing);
+        var offset = (expanded.PixelWidth - full.PixelWidth) / 2;
+        Check(offset > 0 && expanded.PixelHeight == full.PixelHeight + 2 * offset &&
+              expanded.PixelWidth == full.PixelWidth + 2 * offset && expanded.IsFrozen,
+              "Edge-touching dark favicon receives a symmetric transparent canvas");
+        Check(Enumerable.Range(0, expanded.PixelWidth).All(x =>
+                  Pixel(expanded, x, 0).A == 0 && Pixel(expanded, x, expanded.PixelHeight - 1).A == 0) &&
+              Enumerable.Range(0, expanded.PixelHeight).All(y =>
+                  Pixel(expanded, 0, y).A == 0 && Pixel(expanded, expanded.PixelWidth - 1, y).A == 0),
+              "All four outside edges remain transparent instead of clipping the added rim");
+        Check(Pixel(expanded, 15 + offset, offset - 1).A > 0 &&
+              Pixel(expanded, offset - 1, 15 + offset).A > 0 &&
+              Pixel(expanded, size + offset, 15 + offset).A > 0 &&
+              Pixel(expanded, 15 + offset, size + offset).A > 0,
+              "The rim extends beyond each original bitmap edge without cropping");
+        Check(Enumerable.Range(0, size).All(y => Enumerable.Range(0, size).All(x =>
+                  Pixel(full, x, y).A != 255 || Pixel(expanded, x + offset, y + offset) == Pixel(full, x, y))) &&
+              Pixel(full, 0, 15).A == 255 && full.PixelWidth == size,
+              "Padding preserves every original opaque pixel and leaves the source unchanged");
+        Check(ReferenceEquals(WebsiteIconContrast.Create(full, Colors.Transparent), full),
+              "Full-size light-theme icon remains unmodified");
+
         var bright = MakeIcon(Colors.White);
         var opaque = MakeIcon(Colors.Black, opaque: true);
         Check(ReferenceEquals(WebsiteIconContrast.Create(bright, backing), bright) &&
@@ -1840,9 +1865,19 @@ internal static class Program
         Check(CardImage().Source is BitmapSource displayed && Pixel(displayed, 15, 14) == backing &&
               Pixel(displayed, 0, 0).A == 0 && ReferenceEquals(row.WebsiteIcon, original),
               "Switching to dark theme updates existing favicon cards with silhouette backing");
+        row.WebsiteIcon = full;
+        PumpBindings();
+        window.UpdateLayout();
+        var paddedCard = CardImage();
+        Check(paddedCard.Source is BitmapSource padded &&
+              padded.PixelWidth == expanded.PixelWidth && padded.PixelHeight == expanded.PixelHeight &&
+              Pixel(padded, 15 + offset, offset - 1).A > 0 &&
+              paddedCard.ActualWidth == 32 && paddedCard.ActualHeight == 32 &&
+              paddedCard.Stretch == Stretch.Uniform,
+              "Real WPF card scales the complete expanded icon into the unchanged 32-DIP slot");
         ThemeManager.Apply(LauncherTheme.Light);
         PumpBindings();
-        Check(ReferenceEquals(CardImage().Source, original),
+        Check(ReferenceEquals(CardImage().Source, full),
               "Switching back to light theme restores the original without downloading again");
         row.WebsiteIcon = null;
         PumpBindings();

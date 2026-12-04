@@ -57,6 +57,10 @@ internal static class WebsiteIconContrast
         var darkWeight = 0;
         var foregroundWeight = 0;
         var hasTransparency = false;
+        var minX = width;
+        var minY = height;
+        var maxX = -1;
+        var maxY = -1;
         for (var y = 0; y < height; y++)
         {
             var left = width;
@@ -66,6 +70,13 @@ internal static class WebsiteIconContrast
                 var i = y * stride + x * 4;
                 var alpha = pixels[i + 3];
                 hasTransparency |= alpha < 250;
+                if (alpha > 0)
+                {
+                    minX = Math.Min(minX, x);
+                    minY = Math.Min(minY, y);
+                    maxX = Math.Max(maxX, x);
+                    maxY = Math.Max(maxY, y);
+                }
                 if (alpha < 128) continue;
                 left = Math.Min(left, x);
                 right = x;
@@ -95,6 +106,37 @@ internal static class WebsiteIconContrast
         // narrow, antialiased rim (roughly one display pixel), rather than
         // making the entire bitmap rectangle opaque.
         var margin = 0.5 + Math.Max(0.5, Math.Max(width, height) / 48.0);
+
+        // A downloaded favicon can use every pixel up to its original
+        // bitmap boundary. The light rim is wider than that bitmap, so
+        // drawing it in place used to cut off its top/bottom/side arcs.
+        // Reserve enough room for both the original antialiased pixels
+        // and the entire expanded hull, including a fully transparent
+        // outer pixel. Grow symmetrically to preserve the icon's center
+        // and aspect ratio as closely as possible in the existing card.
+        var requiredInset = (int)Math.Ceiling(margin + 0.5) + 1;
+        var existingInset = Math.Min(Math.Min(minX, width - 1 - maxX),
+            Math.Min(minY, height - 1 - maxY));
+        var padding = Math.Max(0, requiredInset - existingInset);
+        if (padding > 0)
+        {
+            var paddedWidth = width + padding * 2;
+            var paddedHeight = height + padding * 2;
+            var paddedStride = paddedWidth * 4;
+            var padded = new byte[paddedStride * paddedHeight];
+            for (var y = 0; y < height; y++)
+                Buffer.BlockCopy(pixels, y * stride, padded,
+                    (y + padding) * paddedStride + padding * 4, stride);
+
+            for (var i = 0; i < hull.Count; i++)
+                hull[i] = new PixelPoint(hull[i].X + padding, hull[i].Y + padding);
+
+            width = paddedWidth;
+            height = paddedHeight;
+            stride = paddedStride;
+            pixels = padded;
+        }
+
         var edges = hull.Select((p, index) =>
         {
             var q = hull[(index + 1) % hull.Count];
