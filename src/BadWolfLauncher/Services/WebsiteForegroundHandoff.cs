@@ -16,14 +16,17 @@ internal interface IWebsiteFocusApi
     IReadOnlyList<WebsiteWindow> FindWindows(string executable);
     bool GrantForeground(uint processId);
     bool Activate(IntPtr source, WebsiteWindow target);
+    bool IsFirefoxRemoteWindow(IntPtr hwnd, WebsiteWindow target);
 }
 
 // The user explicitly requested the URL from the foreground launcher.
 // Transfer activation using normal Windows APIs, only to the verified
-// Shell-associated executable, and only while the launcher owns foreground.
+// Shell-associated executable. The narrowly scoped Firefox remoting recovery
+// can also repair a focus transition within the already identified browser.
 internal sealed class WebsiteForegroundHandoff(IWebsiteFocusApi api)
 {
-    internal Action? Prepare(IntPtr source, string url, Action<string> trace)
+    internal Action? Prepare(IntPtr source, string url, Action<string> trace,
+        Action<FirefoxRemoteFocusRecovery>? registerRecovery = null)
     {
         if (source == IntPtr.Zero || api.Foreground != source)
         {
@@ -49,6 +52,12 @@ internal sealed class WebsiteForegroundHandoff(IWebsiteFocusApi api)
         {
             var granted = api.GrantForeground(existing.ProcessId);
             trace($"WEB before Shell candidates={windows.Count} pid={existing.ProcessId} hwnd=0x{existing.Handle.ToInt64():X} minimized={existing.Minimized} grant={granted}");
+            // Do not guess which window received the URL when multiple
+            // Firefox windows exist. Recovery is scoped to the sole known
+            // browser window and is armed only by an accepted website launch.
+            if (windows.Count == 1 &&
+                string.Equals(Path.GetFileName(executable), "firefox.exe", StringComparison.OrdinalIgnoreCase))
+                registerRecovery?.Invoke(new FirefoxRemoteFocusRecovery(api, executable, existing, trace));
         }
         else trace("WEB before Shell: no existing handler window");
 
@@ -111,12 +120,12 @@ internal sealed class NativeWebsiteFocusApi : IWebsiteFocusApi
         if (next != foreground)
             return $"foreground transition=0x{foreground.ToInt64():X}->0x{next.ToInt64():X}";
         var executable = Path.GetFileName(ReadExecutable(pid)) ?? "unknown";
-        var description = $"foreground=0x{foreground.ToInt64():X} pid={pid} exe={executable} thread={thread} class={WindowClass(foreground)}";
+        var description = $"foreground=0x{foreground.ToInt64():X} pid={pid} exe={executable} thread={thread} class={DiagnosticWindowClass(WindowClass(foreground))}";
         if (!ok) return description + $" focus=unknown guiError={error}";
         var root = state.Focus == IntPtr.Zero ? IntPtr.Zero : GetAncestor(state.Focus, 2);
         _ = GetWindowThreadProcessId(state.Focus, out var focusPid);
         return description + $" active=0x{state.Active.ToInt64():X} focus=0x{state.Focus.ToInt64():X} " +
-            $"focusRoot=0x{root.ToInt64():X} focusPid={focusPid} focusClass={WindowClass(state.Focus)} " +
+            $"focusRoot=0x{root.ToInt64():X} focusPid={focusPid} focusClass={DiagnosticWindowClass(WindowClass(state.Focus))} " +
             $"capture=0x{state.Capture.ToInt64():X} menu=0x{state.MenuOwner.ToInt64():X} flags=0x{state.Flags:X}";
     }
 
@@ -125,6 +134,27 @@ internal sealed class NativeWebsiteFocusApi : IWebsiteFocusApi
         if (hwnd == IntPtr.Zero) return "-";
         var value = new StringBuilder(256);
         return GetClassName(hwnd, value, value.Capacity) > 0 ? value.ToString() : "unknown";
+    }
+
+    internal static bool IsFirefoxRemoteClass(string name) =>
+        name.StartsWith("Mozilla_firefox_", StringComparison.OrdinalIgnoreCase) &&
+        name.EndsWith("_RemoteWindow", StringComparison.OrdinalIgnoreCase);
+
+    internal static string DiagnosticWindowClass(string name)
+    {
+        if (IsFirefoxRemoteClass(name)) return "Mozilla_firefox_[profile]_RemoteWindow";
+        // Some applications embed an arbitrary path in the class name.
+        if (name.Contains('\\') || name.Contains('/')) return "[path-bearing class]";
+        return name;
+    }
+
+    public bool IsFirefoxRemoteWindow(IntPtr hwnd, WebsiteWindow target)
+    {
+        if (hwnd == IntPtr.Zero || hwnd == target.Handle || IsWindowVisible(hwnd)) return false;
+        var thread = GetWindowThreadProcessId(hwnd, out var pid);
+        var targetThread = GetWindowThreadProcessId(target.Handle, out var targetPid);
+        return thread != 0 && thread == targetThread && pid == target.ProcessId &&
+            targetPid == target.ProcessId && IsFirefoxRemoteClass(WindowClass(hwnd));
     }
 
     public string? ResolveExecutable(string url) => WindowsLauncher.ResolveWebsiteExecutable(url);

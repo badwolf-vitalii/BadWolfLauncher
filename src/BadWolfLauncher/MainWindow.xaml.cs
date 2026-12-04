@@ -1058,10 +1058,11 @@ public partial class MainWindow : Window, IDisposable
         _websiteFocusTrace?.Stop("next website launch");
         CancelFilterFocus();
         Action? complete = null;
+        FirefoxRemoteFocusRecovery? recovery = null;
         try
         {
             var handle = new WindowInteropHelper(this).Handle;
-            complete = _websiteFocus?.Prepare(handle, plan.FileName, TraceWebsiteFocus);
+            complete = _websiteFocus?.Prepare(handle, plan.FileName, TraceWebsiteFocus, value => recovery = value);
         }
         catch (Exception ex) { TraceWebsiteFocus("WEB preparation failed: " + ex.GetType().Name); }
 
@@ -1085,13 +1086,16 @@ public partial class MainWindow : Window, IDisposable
             _websiteFocusTrace?.Mark("after activation request");
             if (generation == _visibilityGeneration && IsVisible && !_disposed && !_exiting)
                 HideLauncher();
+            else
+                recovery = null;
         }
+        else recovery = null;
         TraceWebsiteFocus($"UI website handoff end visible={IsVisible} {_windowsKey?.WindowState}");
         _websiteFocusTrace?.Mark("after hide");
         RecordAcceptedLaunch(entry);
         _websiteFocusTrace?.Mark("after history write");
         if (!IsVisible && !_disposed && !_exiting)
-            _websiteFocusTrace?.Start();
+            _websiteFocusTrace?.Start(recovery is null ? null : recovery.Observe);
     }
 
     private void TraceWebsiteFocus(string message) => _winDiagnostics?.Write(message);

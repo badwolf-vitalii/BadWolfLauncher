@@ -4,9 +4,9 @@ using System.Windows.Threading;
 
 namespace BadWolfLauncher.Services;
 
-// Passive, bounded observation of foreground and native keyboard focus after
-// an explicit website launch. No global input or accessibility hooks, no
-// window titles/URLs, no retries or foreground manipulation.
+// Bounded observation after an explicit website launch. Optional recovery
+// is independently limited to a verified Firefox hidden-window transition.
+// No global input hooks, window titles, URLs or repeated activation attempts.
 internal sealed class WebsiteFocusTrace : IDisposable
 {
     private readonly Func<string> _capture;
@@ -17,6 +17,7 @@ internal sealed class WebsiteFocusTrace : IDisposable
     private string? _previous;
     private int _nextCheckpoint;
     private bool _disposed;
+    private Func<long, bool>? _observeRecovery;
 
     internal WebsiteFocusTrace(Dispatcher dispatcher, Func<string> capture, Action<string> write,
         TimeSpan? interval = null, TimeSpan? duration = null)
@@ -45,15 +46,32 @@ internal sealed class WebsiteFocusTrace : IDisposable
         _write($"WEB focus {phase}: {Capture()}");
     }
 
-    internal void Start()
+    internal void Start(Func<long, bool>? observeRecovery = null)
     {
         if (_disposed) return;
         Stop("superseded");
+        _observeRecovery = observeRecovery;
         _clock.Restart();
         _previous = Capture();
         _nextCheckpoint = 100;
         _write($"WEB focus watch +0ms: {_previous}");
         _timer.Start();
+        ObserveRecovery(0);
+    }
+
+    private void ObserveRecovery(long elapsed)
+    {
+        var observe = _observeRecovery;
+        if (observe is null) return;
+        try
+        {
+            if (!observe(elapsed)) _observeRecovery = null;
+        }
+        catch (Exception ex)
+        {
+            _observeRecovery = null;
+            _write("WEB Firefox recovery unavailable: " + ex.GetType().Name);
+        }
     }
 
     private void Tick(object? sender, EventArgs e)
@@ -71,10 +89,12 @@ internal sealed class WebsiteFocusTrace : IDisposable
                     checked((int)(elapsed / 1000 + 1) * 1000);
         }
         if (_clock.Elapsed >= _duration) Stop("completed");
+        else ObserveRecovery(elapsed);
     }
 
     internal void Stop(string reason)
     {
+        _observeRecovery = null;
         if (!_timer.IsEnabled) return;
         _timer.Stop();
         _write($"WEB focus watch end ({reason}) +{_clock.ElapsedMilliseconds}ms: {Capture()}");

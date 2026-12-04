@@ -454,6 +454,7 @@ internal static class Program
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
             CheckWebsiteFocusPolicy();
+            CheckFirefoxRemoteFocusRecovery();
             CheckWebsiteFocusTrace();
             CheckWebsiteFocusHandoff(root);
             CheckArrowNavigation(root);
@@ -1713,6 +1714,12 @@ internal static class Program
         public Action? OnActivate { get; set; }
         public bool ThrowOnActivate { get; set; }
         public bool ThrowOnResolve { get; set; }
+        public bool ActivationAllowed { get; set; } = true;
+        public IntPtr RemoteWindow { get; set; }
+        public uint RemoteProcessId { get; set; }
+        public bool RemoteIsHidden { get; set; } = true;
+        public bool IsFirefoxRemoteWindow(IntPtr hwnd, WebsiteWindow target) =>
+            hwnd != IntPtr.Zero && hwnd == RemoteWindow && RemoteIsHidden && RemoteProcessId == target.ProcessId;
         public string? ResolveExecutable(string url) => ThrowOnResolve
             ? throw new InvalidOperationException("Association query failed")
             : Executable;
@@ -1729,8 +1736,8 @@ internal static class Program
             if (ThrowOnActivate) throw new InvalidOperationException("Activation failed");
             OnActivate?.Invoke();
             Activations.Add(target);
-            Foreground = target.Handle;
-            return true;
+            if (ActivationAllowed) Foreground = target.Handle;
+            return ActivationAllowed;
         }
     }
 
@@ -1799,6 +1806,128 @@ internal static class Program
               "Focus diagnostics contain no website URLs");
     }
 
+    private static void CheckFirefoxRemoteFocusRecovery()
+    {
+        var source = new IntPtr(101);
+        var visible = new WebsiteWindow(new IntPtr(202), 20, false);
+        var remote = new IntPtr(303);
+        var other = new IntPtr(404);
+        var api = new TestWebsiteFocusApi
+        {
+            Executable = @"C:\Browser\firefox.exe", Foreground = source,
+            RemoteWindow = remote, RemoteProcessId = visible.ProcessId
+        };
+        api.Windows.Add(visible);
+        var service = new WebsiteForegroundHandoff(api);
+        var logs = new List<string>();
+
+        FirefoxRemoteFocusRecovery Arm()
+        {
+            api.Foreground = source;
+            FirefoxRemoteFocusRecovery? recovery = null;
+            var complete = service.Prepare(source, "https://example.com/", logs.Add, value => recovery = value);
+            Check(complete is not null && recovery is not null,
+                  "Only the uniquely identified Firefox window arms remoting recovery");
+            complete!();
+            Check(api.Foreground == visible.Handle, "Initial Firefox handoff activates the visible browser");
+            api.Activations.Clear();
+            return recovery!;
+        }
+
+        var watch = Arm();
+        Check(watch.Observe(0) && api.Activations.Count == 0,
+              "A correctly focused Firefox window is left untouched");
+        api.Foreground = remote;
+        Check(watch.Observe(373) && watch.Observe(500) && api.Activations.Count == 0,
+              "Allow Firefox's remoting window time to return focus on its own");
+        Check(!watch.Observe(600) && api.Activations.SequenceEqual(new[] { visible }) &&
+              api.Foreground == visible.Handle,
+              "A persistently focused hidden Firefox RemoteWindow triggers one activation of the original visible window");
+        api.Foreground = remote;
+        Check(!watch.Observe(800) && api.Activations.Count == 1,
+              "Never repeatedly reactivate a browser after the one permitted recovery");
+
+        watch = Arm();
+        api.Foreground = remote;
+        watch.Observe(373);
+        api.Foreground = visible.Handle;
+        Check(watch.Observe(600) && api.Activations.Count == 0,
+              "Normal Firefox remoting completion does not trigger a recovery");
+
+        watch = Arm();
+        api.Foreground = remote;
+        watch.Observe(373);
+        api.Foreground = other;
+        Check(!watch.Observe(600) && api.Activations.Count == 0, "Switching to another application permanently cancels recovery");
+        api.Foreground = remote;
+        Check(!watch.Observe(800) && api.Activations.Count == 0, "A cancelled recovery cannot resume");
+
+        watch = Arm();
+        api.Foreground = remote;
+        watch.Observe(373);
+        api.Windows.Add(new WebsiteWindow(new IntPtr(205), 20, false));
+        Check(!watch.Observe(600) && api.Activations.Count == 0,
+              "An ambiguous Firefox window selection is not activated");
+        api.Windows.RemoveAt(1);
+
+        watch = Arm();
+        api.Foreground = remote;
+        watch.Observe(373);
+        api.Windows[0] = visible with { ProcessId = 99 };
+        Check(!watch.Observe(600) && api.Activations.Count == 0, "A changed process identity rejects the previous target");
+        api.Windows[0] = visible;
+
+        watch = Arm();
+        api.Foreground = remote;
+        watch.Observe(373);
+        api.OnFind = () => api.Foreground = other;
+        Check(!watch.Observe(600) && api.Activations.Count == 0, "Revalidate the foreground after candidate discovery");
+        api.OnFind = null;
+
+        watch = Arm();
+        api.Foreground = remote;
+        api.RemoteProcessId = 99;
+        Check(!watch.Observe(373) && api.Activations.Count == 0,
+              "A similarly named remote window from a different process is ignored");
+        api.RemoteProcessId = visible.ProcessId;
+
+        watch = Arm();
+        api.Foreground = remote;
+        api.RemoteIsHidden = false;
+        Check(!watch.Observe(373) && api.Activations.Count == 0,
+              "A visible window is never treated as the hidden Firefox IPC window");
+        api.RemoteIsHidden = true;
+
+        watch = Arm();
+        api.Foreground = remote;
+        watch.Observe(373);
+        api.ActivationAllowed = false;
+        Check(!watch.Observe(600) && !watch.Observe(900) && api.Activations.Count == 1 &&
+              api.Foreground == remote, "Respect a denied Windows activation without retrying");
+        api.ActivationAllowed = true;
+
+        watch = Arm();
+        api.Foreground = remote;
+        Check(!watch.Observe(3000) && api.Activations.Count == 0, "Recovery expires after three seconds");
+
+        api.Foreground = source;
+        api.Windows.Add(new WebsiteWindow(new IntPtr(206), 20, false));
+        FirefoxRemoteFocusRecovery? ambiguous = null;
+        service.Prepare(source, "https://example.com/", logs.Add, value => ambiguous = value);
+        Check(ambiguous is null, "Multiple existing Firefox windows do not arm recovery");
+        api.Windows.RemoveAt(1);
+        api.Executable = @"C:\Browser\chrome.exe";
+        service.Prepare(source, "https://example.com/", logs.Add, value => ambiguous = value);
+        Check(ambiguous is null, "Other browsers do not arm Firefox-specific recovery");
+
+        var remoteClass = @"Mozilla_firefox_C:\Users\Example\profile_RemoteWindow";
+        Check(NativeWebsiteFocusApi.IsFirefoxRemoteClass(remoteClass) &&
+              !NativeWebsiteFocusApi.IsFirefoxRemoteClass("MozillaWindowClass") &&
+              NativeWebsiteFocusApi.DiagnosticWindowClass(remoteClass) == "Mozilla_firefox_[profile]_RemoteWindow" &&
+              NativeWebsiteFocusApi.DiagnosticWindowClass(@"C:\Other\path") == "[path-bearing class]",
+              "Recognize the remoting class without recording private profile paths");
+    }
+
     private static void CheckWebsiteFocusTrace()
     {
         var lines = new List<string>();
@@ -1814,7 +1943,12 @@ internal static class Program
         Check(lines.Any(x => x.Contains("watch +") && x.Contains("explorer.exe")) &&
               lines.Any(x => x.Contains("end (completed)")),
               "Website focus trace records subsequent focus changes and stops after the observation period");
-        trace.Start();
+        var observations = 0;
+        trace.Start(_ => { observations++; return false; });
+        Check(observations == 1, "The recovery observer runs immediately and can opt out");
+        PumpUntil(() => !trace.IsRunning);
+        Check(observations == 1, "Diagnostic observation continues without retrying completed recovery");
+        trace.Start(_ => { observations++; return true; });
         trace.Stop("launcher reopened");
         Check(!trace.IsRunning && lines[^1].Contains("end (launcher reopened)"),
               "Reopening the launcher stops the previous observation immediately");
