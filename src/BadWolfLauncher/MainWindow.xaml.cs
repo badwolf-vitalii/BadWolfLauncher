@@ -792,11 +792,16 @@ public partial class MainWindow : Window, IDisposable
             return false;
 
         var fromFilter = ReferenceEquals(focusedElement, FilterBox);
-        // The filter's Enter action is independent of the current selection.
-        // VisibleRows is already in display order and excludes hidden matches.
-        var entry = fromFilter
-            ? _model.VisibleRows.FirstOrDefault(row => row.IsShortcut)?.Shortcut
-            : _model.SelectedEntry;
+        // A selected visible shortcut takes precedence even when the filter
+        // has focus. Without a shortcut selection, fall back to the first
+        // visible shortcut only when launching from the filter.
+        var entry = _model.SelectedEntry;
+        if (fromFilter)
+        {
+            var selectedId = entry?.Id;
+            entry = _model.VisibleRows.FirstOrDefault(row => row.IsShortcut && row.Id == selectedId)?.Shortcut
+                ?? _model.VisibleRows.FirstOrDefault(row => row.IsShortcut)?.Shortcut;
+        }
         if (entry is null) return fromFilter;
 
         // A held Enter must not repeatedly launch a target, including after

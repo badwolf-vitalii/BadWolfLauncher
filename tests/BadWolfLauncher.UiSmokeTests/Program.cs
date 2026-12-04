@@ -1596,71 +1596,106 @@ internal static class Program
               !model.VisibleRows.Any(x => x.Id == hidden.Id) &&
               model.VisibleRows.First(x => x.IsShortcut).Id == entry.Id,
               "The launch fixture begins with a collapsed group before the first visible card");
+        void CheckApplicationLaunch(ModifierKeys modifiers, string arguments, DependencyObject focused, string message)
+        {
+            var before = launched.Count;
+            Check(window.TryHandleLaunchShortcut(Key.Enter, modifiers, false, focused) &&
+                  launched.Count == before + 1 && launched[^1].FileName == exe &&
+                  launched[^1].Elevated == (modifiers == ModifierKeys.Shift) &&
+                  launched[^1].RawArguments == arguments && launched[^1].WorkingDirectory == root,
+                  message);
+        }
+
         model.SelectedRow = model.VisibleRows.Single(x => x.Id == another.Id);
         PumpFocus();
         window.TryFocusFilter(Key.F3, ModifierKeys.None);
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
-              launched.Count == 2 && launched[^1].FileName == exe && !launched[^1].Elevated &&
-              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root &&
-              model.SelectedEntry?.Id == another.Id && FilterFocused(),
-              "Enter from the filter opens the first visible shortcut even with a different selected card");
+        CheckApplicationLaunch(ModifierKeys.None, "--second", filter,
+              "Enter from the filter launches the selected card instead of the first visible card");
+        CheckApplicationLaunch(ModifierKeys.Shift, "--second", filter,
+              "Shift+Enter from the filter elevates the selected card instead of the first visible card");
+        Check(model.SelectedEntry?.Id == another.Id && FilterFocused(),
+              "A cancelled launch preserves the selected card and filter focus");
+
         model.SelectedRow = null;
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
-              launched.Count == 3 && launched[^1].FileName == exe && launched[^1].Elevated &&
-              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root,
-              "Shift+Enter from the filter opens the first visible shortcut without a selection");
+        CheckApplicationLaunch(ModifierKeys.None, args, filter,
+              "Enter from the filter opens the first visible shortcut without a selection");
+        CheckApplicationLaunch(ModifierKeys.Shift, args, filter,
+              "Shift+Enter from the filter elevates the first visible shortcut without a selection");
         Check(window.IsVisible, "A cancelled launch leaves the launcher open");
+        var launchCount = launched.Count;
         Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, true, filter) &&
               window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, true, filter) &&
-              launched.Count == 3, "Held Enter does not repeat either launch");
+              launched.Count == launchCount, "Held Enter does not repeat either launch");
         Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Control, false, filter) &&
               !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Alt, false, filter) &&
               !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift | ModifierKeys.Control, false, filter) &&
-              launched.Count == 3, "Other Enter modifier combinations do not launch");
+              launched.Count == launchCount, "Other Enter modifier combinations do not launch");
 
         var list = (ListBox)window.FindName("LibraryList");
         model.SelectedRow = model.VisibleRows.Single(x => x.Id == group.Id);
         Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
-              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, list) && launched.Count == 3,
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, list) && launched.Count == launchCount,
               "Enter outside the filter does not launch a selected group");
+        CheckApplicationLaunch(ModifierKeys.None, args, filter,
+              "A selected group header is not a shortcut selection; the filter uses the first visible shortcut");
+        CheckApplicationLaunch(ModifierKeys.Shift, args, filter,
+              "Shift+Enter from the filter also skips a selected group header");
         model.SelectedRow = null;
+        launchCount = launched.Count;
         Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
-              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, list) && launched.Count == 3,
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, list) && launched.Count == launchCount,
               "Enter outside the filter does not launch without a selected shortcut");
 
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == entry.Id);
         model.Filter = "second";
         PumpFocus();
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
-              launched.Count == 4 && launched[^1].RawArguments == "--second",
+        Check(model.SelectedEntry is null && model.VisibleRows.Count(row => row.IsShortcut) == 1,
+              "Changing the filter clears the previous selection and excludes nonmatching cards");
+        CheckApplicationLaunch(ModifierKeys.None, "--second", filter,
               "Enter uses the first matching card and skips its group header");
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
-              launched.Count == 5 && launched[^1].RawArguments == "--second" && launched[^1].Elevated,
+        CheckApplicationLaunch(ModifierKeys.Shift, "--second", filter,
               "Shift+Enter elevates the first filtered result");
+        launchCount = launched.Count;
         Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, true, filter) &&
               window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, true, filter) &&
-              launched.Count == 5, "Held Enter in the filter never repeats a launch");
+              launched.Count == launchCount, "Held Enter in the filter never repeats a launch");
         model.Filter = "no matching entries";
         PumpFocus();
         Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
               window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
-              launched.Count == 5 && FilterFocused(),
+              launched.Count == launchCount && FilterFocused(),
               "Enter and Shift+Enter with no filter matches do nothing");
         model.Filter = "";
         PumpFocus();
         model.SelectedRow = model.VisibleRows.Single(x => x.Id == another.Id);
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
-              launched.Count == 6 && launched[^1].RawArguments == "--second",
+        CheckApplicationLaunch(ModifierKeys.None, "--second", list,
               "Enter outside the filter still launches the selected card rather than the first card");
+
+        model.RecordLaunch(entry.Id);
+        model.ToggleRecentOrder();
+        PumpFocus();
+        Check(model.SortByRecent && model.VisibleRows.First().Id == entry.Id &&
+              model.SelectedEntry?.Id == another.Id, "Recent order preserves the selected non-first shortcut");
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        CheckApplicationLaunch(ModifierKeys.None, "--second", filter,
+              "Recent order also prioritizes the selected shortcut");
+        CheckApplicationLaunch(ModifierKeys.Shift, "--second", filter,
+              "Recent order also prioritizes the selected shortcut for elevated launches");
+        model.SelectedRow = null;
+        CheckApplicationLaunch(ModifierKeys.None, args, filter,
+              "Without a selection, Recent order uses its first visible shortcut");
+        model.ToggleRecentOrder();
 
         model.SelectedTab = 2;
         PumpFocus();
         const string url = "https://example.com/";
         model.SaveShortcut(new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Keyboard website", "", url, null));
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) && launched.Count == 6,
+        launchCount = launched.Count;
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) && launched.Count == launchCount,
               "Shift+Enter on websites is a no-op, matching the mouse");
         launchSucceeds = true;
         Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
-              launched.Count == 7 && launched[^1].FileName == url && !window.IsVisible,
+              launched.Count == launchCount + 1 && launched[^1].FileName == url && !window.IsVisible,
               "Successful keyboard launch hides the launcher just like a double click");
     }
 
