@@ -453,6 +453,7 @@ internal static class Program
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
+            CheckWebsiteFocusPolicy();
             CheckWebsiteFocusHandoff(root);
             CheckArrowNavigation(root);
             CheckRecentOrder(root);
@@ -1700,6 +1701,103 @@ internal static class Program
               "Successful keyboard launch hides the launcher just like a double click");
     }
 
+    private sealed class TestWebsiteFocusApi : IWebsiteFocusApi
+    {
+        public IntPtr Foreground { get; set; }
+        public string? Executable { get; set; } = @"C:\Browser\browser.exe";
+        public List<WebsiteWindow> Windows { get; } = new();
+        public List<uint> Grants { get; } = new();
+        public List<WebsiteWindow> Activations { get; } = new();
+        public Action? OnFind { get; set; }
+        public Action? OnActivate { get; set; }
+        public bool ThrowOnActivate { get; set; }
+        public bool ThrowOnResolve { get; set; }
+        public string? ResolveExecutable(string url) => ThrowOnResolve
+            ? throw new InvalidOperationException("Association query failed")
+            : Executable;
+        public IReadOnlyList<WebsiteWindow> FindWindows(string executable)
+        {
+            Check(executable == Executable, "Focus discovery uses only the exact associated executable");
+            OnFind?.Invoke();
+            return Windows.ToArray();
+        }
+        public bool GrantForeground(uint processId) { Grants.Add(processId); return true; }
+        public bool Activate(IntPtr source, WebsiteWindow target)
+        {
+            Check(source == Foreground, "Activation is attempted only while the initiating window owns foreground");
+            if (ThrowOnActivate) throw new InvalidOperationException("Activation failed");
+            OnActivate?.Invoke();
+            Activations.Add(target);
+            Foreground = target.Handle;
+            return true;
+        }
+    }
+
+    private static void CheckWebsiteFocusPolicy()
+    {
+        var source = new IntPtr(101);
+        var unrelated = new IntPtr(102);
+        var minimized = new WebsiteWindow(new IntPtr(201), 10, true);
+        var visible = new WebsiteWindow(new IntPtr(202), 20, false);
+        var api = new TestWebsiteFocusApi { Foreground = source };
+        var service = new WebsiteForegroundHandoff(api);
+        var logs = new List<string>();
+        api.Windows.Add(minimized);
+        api.Windows.Add(visible);
+        var complete = service.Prepare(source, "https://example.com/", logs.Add);
+        Check(complete is not null && api.Grants.SequenceEqual(new uint[] { 20 }) && api.Activations.Count == 0,
+              "Before Shell, grant the exact existing browser process permission without prematurely activating");
+        complete!();
+        Check(api.Activations.SequenceEqual(new[] { visible }) && api.Foreground == visible.Handle,
+              "After acceptance the verified visible browser is explicitly activated");
+
+        api.Foreground = source;
+        complete = service.Prepare(source, "https://example.com/", logs.Add);
+        api.Foreground = unrelated;
+        complete!();
+        Check(api.Activations.Count == 1, "Do not override a foreground change during ShellExecute");
+        api.Foreground = source;
+        complete = service.Prepare(source, "https://example.com/", logs.Add);
+        api.Foreground = visible.Handle;
+        complete!();
+        Check(api.Activations.Count == 1, "Do not activate a browser again when Shell has already transferred foreground");
+
+        api.Foreground = source;
+        api.Windows.Clear();
+        complete = service.Prepare(source, "https://example.com/", logs.Add);
+        api.Windows.Add(minimized);
+        complete!();
+        Check(api.Activations.Count == 2 && api.Activations[^1] == minimized,
+              "Discover newly created windows after Shell and request restore of minimized browser windows");
+
+        api.Foreground = source;
+        api.Windows.Clear();
+        complete = service.Prepare(source, "https://example.com/", logs.Add);
+        complete!();
+        Check(api.Activations.Count == 2, "A cold start with no window yet never guesses another target");
+        api.Foreground = unrelated;
+        Check(service.Prepare(source, "https://example.com/", logs.Add) is null,
+              "A background launcher cannot request browser foreground");
+        api.Foreground = source;
+        api.Executable = null;
+        Check(service.Prepare(source, "https://example.com/", logs.Add) is null,
+              "An unresolved or broker-only association leaves activation to Shell");
+        api.Executable = @"C:\Browser\browser.exe";
+        api.Windows.Add(visible);
+        api.OnFind = () => api.Foreground = unrelated;
+        var grantCount = api.Grants.Count;
+        Check(service.Prepare(source, "https://example.com/", logs.Add) is null && api.Grants.Count == grantCount,
+              "Recheck foreground before granting activation rights");
+        api.OnFind = null;
+        api.Foreground = source;
+        complete = service.Prepare(source, "https://example.com/", logs.Add);
+        api.OnFind = () => api.Foreground = unrelated;
+        complete!();
+        Check(api.Activations.Count == 2, "Recheck foreground after refreshing the browser candidates");
+        Check(logs.All(line => !line.Contains("https://", StringComparison.Ordinal)),
+              "Focus diagnostics contain no website URLs");
+    }
+
     private static void CheckWebsiteFocusHandoff(string root)
     {
         var store = new ShortcutStore(Path.Combine(root, "website-handoff.db"));
@@ -1708,19 +1806,24 @@ internal static class Program
         var accept = false;
         var fail = false;
         var reopen = false;
+        var focus = new TestWebsiteFocusApi();
+        var browser = new WebsiteWindow(new IntPtr(300), 55, false);
+        focus.Windows.Add(browser);
         MainWindow? target = null;
         using var window = new MainWindow(model, launch: plan =>
         {
             launches.Add((plan, target!.IsVisible));
             if (fail) throw new InvalidOperationException("Simulated website launch failure");
-            if (reopen) target.Show();
+            if (reopen) { target.Hide(); target.Show(); }
             return accept;
-        });
+        }, websiteFocus: new WebsiteForegroundHandoff(focus));
         target = window;
         window.ShowActivated = false;
         window.Left = -10000;
         window.Top = -10000;
         window.Show();
+        var source = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        focus.Foreground = source;
         model.SelectedTab = 2;
         var first = new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "First site", "", "https://example.com/", null);
         var selected = new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Second site", "", "https://example.org/", null);
@@ -1734,10 +1837,11 @@ internal static class Program
 
         Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
               launches.Count == 1 && launches[0].Plan.FileName == selected.Target &&
-              !launches[0].Visible && window.IsVisible &&
+              launches[0].Visible && window.IsVisible &&
               model.Filter == "site" && model.SelectedEntry?.Id == selected.Id &&
+              focus.Grants.Count == 1 && focus.Activations.Count == 0 &&
               store.Load().Shortcuts.All(x => x.LastLaunchUtcTicks is null),
-              "A rejected website launch hides before ShellExecute, then restores filter and selection without recording history");
+              "A rejected website launch retains the initiating window, filter and selection without activation or history");
         PumpBindings();
         Check(ReferenceEquals(FocusManager.GetFocusedElement(window), filter),
               "A rejected website launch restores filter focus");
@@ -1747,27 +1851,52 @@ internal static class Program
         var threw = false;
         try { window.LaunchWebsite(selected, plan); }
         catch (InvalidOperationException ex) when (ex.Message == "Simulated website launch failure") { threw = true; }
-        Check(threw && launches.Count == 2 && !launches[^1].Visible && window.IsVisible &&
+        Check(threw && launches.Count == 2 && launches[^1].Visible && window.IsVisible &&
               model.Filter == "site" && model.SelectedEntry?.Id == selected.Id &&
-              store.Load().Shortcuts.All(x => x.LastLaunchUtcTicks is null),
-              "A thrown website launch restores the launcher before reporting the original error");
+              focus.Activations.Count == 0 && store.Load().Shortcuts.All(x => x.LastLaunchUtcTicks is null),
+              "A thrown website launch retains the current session and propagates the original error");
         fail = false;
         accept = true;
+        focus.OnActivate = () => Check(window.IsVisible &&
+            store.Load().Shortcuts.Single(x => x.Id == selected.Id).LastLaunchUtcTicks is null,
+            "Browser foreground is requested before hiding the launcher or recording history");
         window.ActivateClickedShortcut(selected, MouseButton.Left, ModifierKeys.None);
-        Check(launches.Count == 3 && !launches[^1].Visible && !window.IsVisible &&
-              launches[^1].Plan.FileName == selected.Target &&
+        Check(launches.Count == 3 && launches[^1].Visible && !window.IsVisible &&
+              launches[^1].Plan.FileName == selected.Target && focus.Activations.SequenceEqual(new[] { browser }) &&
               store.Load().Shortcuts.Single(x => x.Id == selected.Id).LastLaunchUtcTicks is not null,
-              "Mouse website launch hands off only after hiding and records the accepted launch once");
+              "Accepted mouse website launch activates the associated browser then hides and records history once");
+        focus.OnActivate = null;
 
         window.Show();
         PumpBindings();
         model.SelectedRow = model.VisibleRows.Single(row => row.Id == first.Id);
+        focus.Foreground = source;
         reopen = true;
         window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter);
-        Check(launches.Count == 4 && !launches[^1].Visible && window.IsVisible,
-              "An explicit reopen during a website handoff is not undone by a late hide");
+        Check(launches.Count == 4 && launches[^1].Visible && window.IsVisible && focus.Activations.Count == 1,
+              "An explicit reopen during a website handoff is not undone by a late hide or activation");
         reopen = false;
         window.Hide();
+        window.Show();
+        PumpBindings();
+
+        focus.Foreground = source;
+        focus.ThrowOnActivate = true;
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == first.Id);
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              launches.Count == 5 && !window.IsVisible &&
+              store.Load().Shortcuts.Single(x => x.Id == first.Id).LastLaunchUtcTicks is not null,
+              "A focus API failure cannot undo or repeat an accepted URL launch");
+        focus.ThrowOnActivate = false;
+        window.Show();
+        PumpBindings();
+        focus.Foreground = source;
+        focus.ThrowOnResolve = true;
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == first.Id);
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              launches.Count == 6 && !window.IsVisible,
+              "Association discovery failure still hands the URL to Windows Shell exactly once");
+        focus.ThrowOnResolve = false;
         window.Show();
         PumpBindings();
 
@@ -1777,9 +1906,9 @@ internal static class Program
         var application = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Application", "", exe, null);
         model.SaveShortcut(application);
         window.ActivateClickedShortcut(application, MouseButton.Left, ModifierKeys.None);
-        Check(launches.Count == 5 && launches[^1].Visible && !window.IsVisible &&
-              launches[^1].Plan.FileName == exe,
-              "Non-website shortcuts retain launch-before-hide behavior");
+        Check(launches.Count == 7 && launches[^1].Visible && !window.IsVisible &&
+              launches[^1].Plan.FileName == exe && focus.Activations.Count == 1,
+              "Non-website shortcuts retain launch-before-hide behavior and do not request browser focus");
     }
 
     private static void CheckHotkeyPunctuation(string root)

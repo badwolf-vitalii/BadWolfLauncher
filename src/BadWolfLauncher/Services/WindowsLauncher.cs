@@ -271,13 +271,37 @@ internal sealed class WindowsLauncher(Func<LauncherSettings> settings) : IProgra
     private static Exception UnsupportedAssociation() => new InvalidOperationException(
         "The default file association does not support a reliable administrator launch. Select an explicit application instead.");
 
-    private static string? QueryAssociation(uint type, string extension)
+    internal static string? ResolveWebsiteExecutable(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("http" or "https")) return null;
+
+        // Ask the Shell for the effective URL handler, not a configured
+        // external application or a guessed browser process name.
+        const uint IsFullUri = 0x4000, IsProtocol = 0x1000;
+        var value = QueryAssociation(2, uri.AbsoluteUri, IsFullUri) ??
+                    QueryAssociation(2, uri.Scheme, IsProtocol);
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var path = Environment.ExpandEnvironmentVariables(value.Trim().Trim('"'));
+        if (!Path.IsPathFullyQualified(path) || !File.Exists(path) ||
+            !string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        // A broker does not identify the actual destination window.
+        if (Path.GetFileName(path).ToLowerInvariant() is
+            "explorer.exe" or "rundll32.exe" or "dllhost.exe" or "openwith.exe" or
+            "applicationframehost.exe" or "launchwinapp.exe" or "systemsettings.exe")
+            return null;
+        return Path.GetFullPath(path);
+    }
+
+    private static string? QueryAssociation(uint type, string extension, uint flags = 0)
     {
         uint length = 0;
-        _ = AssocQueryString(0, type, extension, "open", null, ref length);
+        _ = AssocQueryString(flags, type, extension, "open", null, ref length);
         if (length == 0 || length > 32768) return null;
         var result = new StringBuilder((int)length);
-        return AssocQueryString(0, type, extension, "open", result, ref length) == 0 ? result.ToString() : null;
+        return AssocQueryString(flags, type, extension, "open", result, ref length) == 0 ? result.ToString() : null;
     }
 
     internal static List<string> ParseCommandLine(string command)
