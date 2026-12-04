@@ -988,7 +988,30 @@ internal static class Program
             Check(guardHandle != IntPtr.Zero, "Native test fallback hook installed");
             try
             {
-                window.EnsureGlobalHotkey();
+                // The exact Win+grave combination may already be registered
+                // by the Windows runner or another application (ERROR_HOTKEY_ALREADY_REGISTERED).
+                // Keep the production conflict check intact. Prefer the actual
+                // user-reported combination, then test another free Win chord.
+                ushort triggerKey = 0;
+                foreach (var candidate in new[] { Key.Oem3, Key.F11, Key.F10, Key.F8, Key.F7, Key.F6 })
+                {
+                    model.SaveSettings(model.Settings with
+                    {
+                        Hotkey = model.Settings.Hotkey with { Key = candidate.ToString() }
+                    });
+                    try
+                    {
+                        window.EnsureGlobalHotkey();
+                        triggerKey = checked((ushort)KeyInterop.VirtualKeyFromKey(candidate));
+                        Console.WriteLine($"Native configured hotkey: Win+{candidate}");
+                        break;
+                    }
+                    catch (InvalidOperationException ex) when (ex.InnerException is Win32Exception { NativeErrorCode: 1409 })
+                    {
+                        Console.WriteLine($"Native configured hotkey Win+{candidate} is already registered; trying another key.");
+                    }
+                }
+                Check(triggerKey != 0, "A free Win-modified hotkey can be registered");
                 window.EnsureWindowsKeyHook();
                 Check(model.Settings.EnableModifierHotkey && !HasRegisteredKeyboardRawInput(),
                       "Production shared hook enables Ctrl+Alt+Win without registering keyboard Raw Input");
@@ -1022,17 +1045,17 @@ internal static class Program
                     var task = System.Threading.Tasks.Task.Run(() => NativeSendInput(4, new[]
                     {
                         NativeInput.Win(WindowsKeyGesture.LeftWin, false, marker),
-                        NativeInput.Win(0xC0, false, marker),
-                        NativeInput.Win(0xC0, true, marker),
+                        NativeInput.Win(triggerKey, false, marker),
+                        NativeInput.Win(triggerKey, true, marker),
                         NativeInput.Win(WindowsKeyGesture.LeftWin, true, marker)
                     }, Marshal.SizeOf<NativeInput>()));
                     PumpUntil(() => task.IsCompleted);
-                    Check(task.GetAwaiter().GetResult() == 4, "Native Win+grave submits all four edges");
+                    Check(task.GetAwaiter().GetResult() == 4, "Native configured Win hotkey submits all four edges");
                     if (expectedForwarded != 0)
                         PumpUntil(() => Volatile.Read(ref forwarded) >= before + expectedForwarded);
                     PumpBindings();
                     Check(Volatile.Read(ref forwarded) == before + expectedForwarded && toggles == 2,
-                          "Win+grave never toggles recent order; only foreground captured edges are suppressed");
+                          "Configured Win hotkey never toggles recent order; only foreground captured edges are suppressed");
                 }
                 SendConfiguredWinHotkey(0);
                 window.Hide();
@@ -1040,7 +1063,7 @@ internal static class Program
                 SendConfiguredWinHotkey(4);
                 PumpUntil(() => window.IsVisible);
                 Check(window.IsVisible && !model.SortByRecent && toggles == 2,
-                      "Registered Win+grave opens the hidden launcher even without WM_HOTKEY");
+                      "Registered Win hotkey opens the hidden launcher even without WM_HOTKEY");
 
                 window.Hide();
                 PumpUntil(() => NativeForegroundWindow() != hwnd);
