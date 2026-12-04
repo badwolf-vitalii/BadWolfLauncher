@@ -18,8 +18,18 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Border Width="46" Height="46" CornerRadius="10" VerticalAlignment="Center"
                         Background="{DynamicResource IconSurface}">
-                    <Image Width="32" Height="32" Stretch="Uniform"
-                           Source="{Binding Shortcut, Converter={StaticResource ShortcutIconConverter}}"/>
+                    <Image Width="32" Height="32" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality">
+                        <Image.Style>
+                            <Style TargetType="{x:Type Image}">
+                                <Setter Property="Source" Value="{Binding WebsiteIcon}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding WebsiteIcon}" Value="{x:Null}">
+                                        <Setter Property="Source" Value="{Binding Shortcut, Converter={StaticResource ShortcutIconConverter}}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Image.Style>
+                    </Image>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
                     <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>

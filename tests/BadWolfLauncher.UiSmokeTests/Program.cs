@@ -7,6 +7,10 @@ using System.Runtime.InteropServices;
 using System.Windows.Input;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Threading.Tasks;
+using System.Windows.Media.Imaging;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -453,6 +457,7 @@ internal static class Program
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
+            CheckWebsiteFavicons(root);
             CheckWebsiteFocusPolicy();
             CheckFirefoxRemoteFocusRecovery();
             CheckWebsiteFocusTrace();
@@ -1739,6 +1744,191 @@ internal static class Program
             if (ActivationAllowed) Foreground = target.Handle;
             return ActivationAllowed;
         }
+    }
+
+    private sealed class TestFaviconHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _requests = new();
+        internal string[] Requests => _requests.ToArray();
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            _requests.Enqueue(request.RequestUri!.AbsoluteUri);
+            return send(request, cancellationToken);
+        }
+    }
+
+    private static void CheckWebsiteFavicons(string root)
+    {
+        static HttpResponseMessage Html(string html) => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(html, System.Text.Encoding.UTF8, "text/html")
+        };
+        static HttpResponseMessage Icon(byte[] data) => new(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(data)
+        };
+        static HttpResponseMessage Missing() => new(HttpStatusCode.NotFound);
+        static byte[] Png(Color color, int size = 32)
+        {
+            var pixels = new byte[size * size * 4];
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                pixels[i] = color.B; pixels[i + 1] = color.G; pixels[i + 2] = color.R; pixels[i + 3] = 255;
+            }
+            var bitmap = BitmapSource.Create(size, size, 96, 96, PixelFormats.Bgra32, null, pixels, size * 4);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream = new MemoryStream();
+            encoder.Save(stream);
+            return stream.ToArray();
+        }
+
+        var firstOrigin = WebsiteFaviconService.Origin("https://Icons.Example:443/private/page?token=secret#fragment")!;
+        var sameOrigin = WebsiteFaviconService.Origin("https://icons.example/another/page")!;
+        var otherOrigin = WebsiteFaviconService.Origin("https://icons.example:8443/path")!;
+        Check(firstOrigin.AbsoluteUri == "https://icons.example/" && firstOrigin == sameOrigin &&
+              firstOrigin != otherOrigin && WebsiteFaviconService.Origin("file:///C:/test") is null &&
+              WebsiteFaviconService.Origin("https://user:pass@icons.example/") is null,
+              "Favicon identity is the normalized HTTP(S) origin, never the saved page or credentials");
+
+        var declared = WebsiteFaviconService.FindDeclaredIcons(new Uri("https://icons.example/home/index.html"),
+            """
+            <!-- <link rel="icon" href="/comment.png"> -->
+            <script>const text = '<link rel="icon" href="/script.png">';</script>
+            <LINK HREF='touch.png' REL='apple-touch-icon'>
+            <link rel="shortcut icon" href="../icons/site.png?a=1&amp;b=2">
+            <link rel=icon href=/second.ico>
+            <link rel="icon" href="/vector.svg" type="image/svg+xml">
+            <link rel="icon" href="file:///C:/bad.ico">
+            <link rel="icon" href="http://icons.example/downgrade.ico">
+            <link rel="icon" href="//cdn.example/site.png">
+            """);
+        Check(declared.Select(x => x.AbsoluteUri).SequenceEqual(new[]
+        {
+            "https://icons.example/icons/site.png?a=1&b=2", "https://icons.example/second.ico",
+            "https://cdn.example/site.png", "https://icons.example/home/touch.png"
+        }), "Discover relative, unquoted, entity-encoded and CDN raster icons; ignore comments, scripts, SVG and unsafe schemes");
+
+        var red = Png(Colors.Red);
+        var blue = Png(Colors.Blue, 256);
+        var invalid = System.Text.Encoding.UTF8.GetBytes("<html>not an icon</html>");
+        Check(WebsiteFaviconService.Decode(red) is { IsFrozen: true, PixelWidth: 32, PixelHeight: 32 } &&
+              WebsiteFaviconService.Decode(blue) is { PixelWidth: 128, PixelHeight: 128 } &&
+              WebsiteFaviconService.Decode(invalid) is null &&
+              WebsiteFaviconService.Decode(new byte[WebsiteFaviconService.MaxIconBytes + 1]) is null,
+              "Decode and freeze supported raster images at a bounded size; reject HTML and oversized responses");
+        using (var ico = new MemoryStream())
+        {
+            System.Drawing.SystemIcons.Information.Save(ico);
+            Check(WebsiteFaviconService.Decode(ico.ToArray()) is { IsFrozen: true },
+                  "Decode standard Windows ICO files");
+        }
+
+        var directory = Path.Combine(root, "favicons");
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new TestFaviconHandler(async (request, token) =>
+        {
+            await gate.Task.WaitAsync(token).ConfigureAwait(false);
+            return request.RequestUri!.AbsoluteUri switch
+            {
+                "https://icons.example/" => Html("<link rel='icon' href='/assets/custom.png'>"),
+                "https://icons.example/assets/custom.png" => Icon(red),
+                "https://fallback.example/" => Html("<link rel='icon' href='/broken.png'>"),
+                "https://fallback.example/broken.png" => Icon(invalid),
+                "https://fallback.example/favicon.ico" => Icon(blue),
+                _ => Missing()
+            };
+        });
+        using (var service = new WebsiteFaviconService(directory, handler))
+        {
+            var task = service.GetAsync(firstOrigin);
+            Check(ReferenceEquals(task, service.GetAsync(sameOrigin)) && !task.IsCompleted,
+                  "Duplicate origins share one asynchronous favicon request");
+            gate.TrySetResult(true);
+            var image = task.GetAwaiter().GetResult();
+            Check(image is { IsFrozen: true } && File.Exists(service.CachePath(firstOrigin)) &&
+                  handler.Requests.SequenceEqual(new[] { "https://icons.example/", "https://icons.example/assets/custom.png" }),
+                  "Fetch declared favicon directly without sending the saved URL, then cache its decoded PNG");
+            var fallback = service.GetAsync(new Uri("https://fallback.example/")).GetAwaiter().GetResult();
+            Check(fallback is { PixelWidth: 128 } &&
+                  handler.Requests.Contains("https://fallback.example/favicon.ico"),
+                  "An invalid declared image falls back to favicon.ico");
+            var missing = new Uri("https://missing.example/");
+            Check(service.GetAsync(missing).GetAwaiter().GetResult() is null,
+                  "Unavailable icon leaves the generic fallback");
+            var count = handler.Requests.Length;
+            Check(service.GetAsync(missing).GetAwaiter().GetResult() is null && handler.Requests.Length == count,
+                  "A failed lookup is negatively cached during the session");
+        }
+        var offline = new TestFaviconHandler((_, _) => Task.FromResult(Missing()));
+        using (var cached = new WebsiteFaviconService(directory, offline))
+        {
+            Check(cached.GetAsync(firstOrigin).GetAwaiter().GetResult() is { IsFrozen: true } &&
+                  offline.Requests.Length == 0, "A fresh favicon is loaded from disk without network on restart");
+        }
+        offline = new TestFaviconHandler((_, _) => Task.FromResult(Missing()));
+        using (var stale = new WebsiteFaviconService(directory, offline))
+        {
+            File.SetLastWriteTimeUtc(stale.CachePath(firstOrigin), DateTime.UtcNow.AddDays(-8));
+            Check(stale.GetAsync(firstOrigin).GetAwaiter().GetResult() is { IsFrozen: true } &&
+                  offline.Requests.Length > 0, "Keep a stale cached icon if refreshing it fails");
+        }
+
+        var uiGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var uiHandler = new TestFaviconHandler(async (request, token) =>
+        {
+            await uiGate.Task.WaitAsync(token).ConfigureAwait(false);
+            return request.RequestUri!.AbsoluteUri switch
+            {
+                "https://old.example/" => Html("<link rel='icon' href='/old.png'>"),
+                "https://old.example/old.png" => Icon(red),
+                "https://new.example/" => Html("<link rel='icon' href='/new.png'>"),
+                "https://new.example/new.png" => Icon(blue),
+                _ => Missing()
+            };
+        });
+        var icons = new WebsiteFaviconService(Path.Combine(root, "favicon-ui-cache"), uiHandler);
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "favicon-ui.db")),
+            new SettingsStore(Path.Combine(root, "favicon-ui-settings.json")));
+        var original = new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "First website", "", "https://old.example/a", null);
+        var second = new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Second website", "", "https://new.example/b", null);
+        model.SaveShortcut(original);
+        model.SaveShortcut(second);
+        using var window = new MainWindow(model, launch: _ => false, favicons: icons)
+        {
+            ShowActivated = false, Left = -10000, Top = -10000
+        };
+        window.Show();
+        Check(uiHandler.Requests.Length == 0, "Do not request website icons while another tab is shown");
+        model.SelectedTab = 2;
+        PumpBindings();
+        window.UpdateLayout();
+        var list = (ListBox)window.FindName("LibraryList");
+        Check(model.VisibleRows.All(row => row.WebsiteIcon is null) &&
+              VisualDescendants(list).OfType<Image>().Any(image => image.Source is not null),
+              "Cards display their existing generic icons while asynchronous downloads are pending");
+
+        // Change target and reconstruct rows while the original request is
+        // still in flight. Its completion must not overwrite the edited row.
+        model.SaveShortcut(original with { Target = "https://new.example/edited" });
+        model.Filter = "First";
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == original.Id);
+        uiGate.TrySetResult(true);
+        PumpUntil(() => model.VisibleRows.Single(row => row.Id == original.Id).WebsiteIcon is BitmapSource);
+        var selectedIcon = (BitmapSource)model.VisibleRows.Single(row => row.Id == original.Id).WebsiteIcon!;
+        Check(selectedIcon.PixelWidth == 128 && model.SelectedEntry?.Id == original.Id,
+              "Edited URL receives only its new origin's favicon and retains selection");
+        model.Filter = "";
+        PumpUntil(() => model.VisibleRows.Where(row => row.IsShortcut).All(row => row.WebsiteIcon is BitmapSource));
+        window.UpdateLayout();
+        PumpBindings();
+        Check(model.VisibleRows.Where(row => row.IsShortcut).All(row => ReferenceEquals(row.WebsiteIcon, selectedIcon)) &&
+              VisualDescendants(list).OfType<Image>().Any(image => ReferenceEquals(image.Source, selectedIcon)),
+              "Recreated cards share the same favicon and the real WPF image binding updates");
+        model.ToggleRecentOrder();
+        PumpUntil(() => model.VisibleRows.Where(row => row.IsShortcut).All(row => row.WebsiteIcon is BitmapSource));
+        Check(model.VisibleRows.Where(row => row.IsShortcut).All(row => ReferenceEquals(row.WebsiteIcon, selectedIcon)),
+              "Recent order preserves cached favicon display");
     }
 
     private static void CheckWebsiteFocusPolicy()
