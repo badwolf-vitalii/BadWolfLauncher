@@ -1,12 +1,13 @@
 using System;
 using System.ComponentModel;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace BadWolfLauncher.Services;
 
 // A foreground-scoped low-level hook is needed because handling a WPF key
 // event alone does not stop the Windows Shell from opening Start. Only Win
-// key pairs begun in our own foreground window are consumed. No key injection,
+// gestures begun in our own foreground window are consumed. No key injection,
 // text capture, or persistent keyboard history is used.
 internal sealed class WindowsKeyHook : IDisposable
 {
@@ -39,13 +40,14 @@ internal sealed class WindowsKeyHook : IDisposable
             // KBDLLHOOKSTRUCT: vkCode, scanCode, flags, time, dwExtraInfo.
             var key = Marshal.ReadInt32(data);
             var flags = Marshal.ReadInt32(data, 8);
-            if ((flags & 0x10) == 0) // LLKHF_INJECTED
+            var isWin = key is WindowsKeyGesture.LeftWin or WindowsKeyGesture.RightWin;
+            if ((flags & 0x10) == 0 && (isWin || _gesture.IsCapturing)) // LLKHF_INJECTED
             {
                 var foreground = GetForegroundWindow() == _window;
                 var pressed = (flags & 0x80) == 0; // LLKHF_UP
-                var modifiers = key is WindowsKeyGesture.LeftWin or WindowsKeyGesture.RightWin &&
-                    (IsDown(0x10) || IsDown(0x11) || IsDown(0x12));
-                var decision = _gesture.Update(key, pressed, foreground, modifiers);
+                var modifiers = isWin && (IsDown(0x10) || IsDown(0x11) || IsDown(0x12));
+                var decision = _gesture.Update(key, pressed, foreground, modifiers,
+                    alreadyDown: !isWin && pressed && IsDown(key));
                 if (decision.Toggle)
                 {
                     // The callback only queues UI work; never query SQLite or
@@ -86,23 +88,34 @@ internal sealed class WindowsKeyHook : IDisposable
     private static extern IntPtr GetModuleHandle(string? name);
 }
 
-// Pure gesture state: never retain non-Windows keys, only whether another
-// key invalidated a pending solo-Win tap. Repeat keydown is idempotent.
+// Pure gesture state: track only the currently suppressed key pairs, not
+// text or key history. Repeat keydown is idempotent. A chord begun with
+// a captured Win must not turn its following key into ordinary UI input.
 internal sealed class WindowsKeyGesture
 {
     internal const int LeftWin = 0x5B, RightWin = 0x5C;
     private int _held;
     private int _captured;
     private int _candidate;
-    internal bool IsCapturing => _captured != 0;
+    private readonly HashSet<int> _chordKeys = new();
+    internal bool IsCapturing => _captured != 0 || _chordKeys.Count != 0;
 
-    internal (bool Suppress, bool Toggle) Update(int key, bool pressed, bool foreground, bool modifiers)
+    internal (bool Suppress, bool Toggle) Update(int key, bool pressed, bool foreground, bool modifiers,
+        bool alreadyDown = false)
     {
         var bit = key == LeftWin ? 1 : key == RightWin ? 2 : 0;
         if (!foreground || modifiers) _candidate = 0;
         if (bit == 0)
         {
-            if (pressed) _candidate = 0;
+            if (!pressed) return (_chordKeys.Remove(key), false);
+            _candidate = 0;
+            if (_chordKeys.Contains(key)) return (true, false);
+            // Never swallow the release of a key whose press went to Windows.
+            if (_captured != 0 && foreground && !alreadyDown)
+            {
+                _chordKeys.Add(key);
+                return (true, false);
+            }
             return (false, false);
         }
 
@@ -115,7 +128,7 @@ internal sealed class WindowsKeyGesture
             // Keep Ctrl/Alt/Shift-first chords on their ordinary system path.
             if (!foreground || modifiers) return (false, false);
             _captured |= bit;
-            if (!otherHeld) _candidate = bit;
+            if (!otherHeld && _chordKeys.Count == 0) _candidate = bit;
             return (true, false);
         }
 

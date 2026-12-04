@@ -242,6 +242,12 @@ public partial class MainWindow : Window, IDisposable
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_windowsKey?.IsCapturing == true)
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
@@ -249,10 +255,8 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        if (_loadingRecentFiles || _windowsKey?.IsCapturing == true)
+        if (_loadingRecentFiles)
         {
-            // A Windows-key-first chord is reserved while this window is
-            // foreground. Do not interpret its second key as a launcher action.
             e.Handled = true;
             return;
         }
@@ -498,7 +502,7 @@ public partial class MainWindow : Window, IDisposable
     internal void ToggleRecentOrder()
     {
         if (_dragging || _loadingRecentFiles || _disposed || _exiting) return;
-        var focused = Keyboard.FocusedElement as DependencyObject ?? FocusManager.GetFocusedElement(this) as DependencyObject;
+        var focused = FocusManager.GetFocusedElement(this) as DependencyObject;
         var fromLibrary = ReferenceEquals(focused, LibraryList) ||
             (focused is not null && ItemsControl.ContainerFromElement(LibraryList, focused) is ListBoxItem);
         var fromFilter = ReferenceEquals(focused, FilterBox);

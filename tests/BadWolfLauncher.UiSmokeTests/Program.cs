@@ -679,7 +679,8 @@ internal static class Program
         string? queriedTarget = null;
         using var releaseRead = new ManualResetEventSlim(true);
         using var readStarted = new ManualResetEventSlim(false);
-        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "recent-files.db")),
+        var recentStore = new ShortcutStore(Path.Combine(root, "recent-files.db"));
+        var model = new MainViewModel(recentStore,
             new SettingsStore(Path.Combine(root, "recent-files-settings.json")));
         using var window = new MainWindow(model, plan => { launches.Add(plan); return true; }, entry =>
         {
@@ -788,6 +789,8 @@ internal static class Program
         OpenRecentDocument(() => window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false), ModifierKeys.Shift);
         Check(reads == 3 && launches.Count == 1 && launches[0].Elevated && launches[0].Arguments.Last() == firstPath &&
               !window.IsVisible, "Alt+Enter opens the modal Recent dialog and successful launch hides the launcher");
+        Check(recentStore.Load().Shortcuts.Single(x => x.Id == entry.Id).LastLaunchUtcTicks is not null,
+              "A successful Recent Files launch also records its parent application in recent order");
 
         window.Show();
         OpenRecentDocument(() => window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt), ModifierKeys.None);
@@ -849,9 +852,16 @@ internal static class Program
               gesture.Update(right, false, true, false) == (true, true),
               "Right Win is equivalent to left Win");
         gesture.Update(left, true, true, false);
-        Check(gesture.Update(0x52, true, true, false) == (false, false) &&
-              gesture.Update(left, false, true, false) == (true, false),
-              "A second key cancels the solo-Win action");
+        Check(gesture.Update(0x52, true, true, false) == (true, false) &&
+              gesture.Update(0x52, true, true, false) == (true, false) &&
+              gesture.Update(left, false, true, false) == (true, false) &&
+              gesture.Update(0x52, false, false, false) == (true, false) && !gesture.IsCapturing,
+              "Win-first chords cancel the toggle and cannot become ordinary launcher input");
+        gesture.Update(left, true, true, false);
+        Check(gesture.Update(0x41, true, true, false, alreadyDown: true) == (false, false) &&
+              gesture.Update(left, false, true, false) == (true, false) &&
+              gesture.Update(0x41, false, true, false) == (false, false),
+              "A key already pressed before Win is not captured or left stuck");
         Check(gesture.Update(left, true, true, true) == (false, false) &&
               gesture.Update(left, false, true, false) == (false, false),
               "Modifier-first system chords pass through without toggling");
