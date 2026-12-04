@@ -453,6 +453,10 @@ internal static class Program
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
+            CheckWebsiteFocusPolicy();
+            CheckFirefoxRemoteFocusRecovery();
+            CheckWebsiteFocusTrace();
+            CheckWebsiteFocusHandoff(root);
             CheckArrowNavigation(root);
             CheckRecentOrder(root);
             CheckAltTabAndTags(root);
@@ -1596,72 +1600,474 @@ internal static class Program
               !model.VisibleRows.Any(x => x.Id == hidden.Id) &&
               model.VisibleRows.First(x => x.IsShortcut).Id == entry.Id,
               "The launch fixture begins with a collapsed group before the first visible card");
+        void CheckApplicationLaunch(ModifierKeys modifiers, string arguments, DependencyObject focused, string message)
+        {
+            var before = launched.Count;
+            Check(window.TryHandleLaunchShortcut(Key.Enter, modifiers, false, focused) &&
+                  launched.Count == before + 1 && launched[^1].FileName == exe &&
+                  launched[^1].Elevated == (modifiers == ModifierKeys.Shift) &&
+                  launched[^1].RawArguments == arguments && launched[^1].WorkingDirectory == root,
+                  message);
+        }
+
         model.SelectedRow = model.VisibleRows.Single(x => x.Id == another.Id);
         PumpFocus();
         window.TryFocusFilter(Key.F3, ModifierKeys.None);
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
-              launched.Count == 2 && launched[^1].FileName == exe && !launched[^1].Elevated &&
-              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root &&
-              model.SelectedEntry?.Id == another.Id && FilterFocused(),
-              "Enter from the filter opens the first visible shortcut even with a different selected card");
+        CheckApplicationLaunch(ModifierKeys.None, "--second", filter,
+              "Enter from the filter launches the selected card instead of the first visible card");
+        CheckApplicationLaunch(ModifierKeys.Shift, "--second", filter,
+              "Shift+Enter from the filter elevates the selected card instead of the first visible card");
+        Check(model.SelectedEntry?.Id == another.Id && FilterFocused(),
+              "A cancelled launch preserves the selected card and filter focus");
+
         model.SelectedRow = null;
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
-              launched.Count == 3 && launched[^1].FileName == exe && launched[^1].Elevated &&
-              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root,
-              "Shift+Enter from the filter opens the first visible shortcut without a selection");
+        CheckApplicationLaunch(ModifierKeys.None, args, filter,
+              "Enter from the filter opens the first visible shortcut without a selection");
+        CheckApplicationLaunch(ModifierKeys.Shift, args, filter,
+              "Shift+Enter from the filter elevates the first visible shortcut without a selection");
         Check(window.IsVisible, "A cancelled launch leaves the launcher open");
+        var launchCount = launched.Count;
         Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, true, filter) &&
               window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, true, filter) &&
-              launched.Count == 3, "Held Enter does not repeat either launch");
+              launched.Count == launchCount, "Held Enter does not repeat either launch");
         Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Control, false, filter) &&
               !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Alt, false, filter) &&
               !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift | ModifierKeys.Control, false, filter) &&
-              launched.Count == 3, "Other Enter modifier combinations do not launch");
+              launched.Count == launchCount, "Other Enter modifier combinations do not launch");
 
         var list = (ListBox)window.FindName("LibraryList");
         model.SelectedRow = model.VisibleRows.Single(x => x.Id == group.Id);
         Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
-              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, list) && launched.Count == 3,
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, list) && launched.Count == launchCount,
               "Enter outside the filter does not launch a selected group");
+        CheckApplicationLaunch(ModifierKeys.None, args, filter,
+              "A selected group header is not a shortcut selection; the filter uses the first visible shortcut");
+        CheckApplicationLaunch(ModifierKeys.Shift, args, filter,
+              "Shift+Enter from the filter also skips a selected group header");
         model.SelectedRow = null;
+        launchCount = launched.Count;
         Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
-              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, list) && launched.Count == 3,
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, list) && launched.Count == launchCount,
               "Enter outside the filter does not launch without a selected shortcut");
 
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == entry.Id);
         model.Filter = "second";
         PumpFocus();
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
-              launched.Count == 4 && launched[^1].RawArguments == "--second",
+        Check(model.SelectedEntry is null && model.VisibleRows.Count(row => row.IsShortcut) == 1,
+              "Changing the filter clears the previous selection and excludes nonmatching cards");
+        CheckApplicationLaunch(ModifierKeys.None, "--second", filter,
               "Enter uses the first matching card and skips its group header");
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
-              launched.Count == 5 && launched[^1].RawArguments == "--second" && launched[^1].Elevated,
+        CheckApplicationLaunch(ModifierKeys.Shift, "--second", filter,
               "Shift+Enter elevates the first filtered result");
+        launchCount = launched.Count;
         Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, true, filter) &&
               window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, true, filter) &&
-              launched.Count == 5, "Held Enter in the filter never repeats a launch");
+              launched.Count == launchCount, "Held Enter in the filter never repeats a launch");
         model.Filter = "no matching entries";
         PumpFocus();
         Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
               window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
-              launched.Count == 5 && FilterFocused(),
+              launched.Count == launchCount && FilterFocused(),
               "Enter and Shift+Enter with no filter matches do nothing");
         model.Filter = "";
         PumpFocus();
         model.SelectedRow = model.VisibleRows.Single(x => x.Id == another.Id);
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
-              launched.Count == 6 && launched[^1].RawArguments == "--second",
+        CheckApplicationLaunch(ModifierKeys.None, "--second", list,
               "Enter outside the filter still launches the selected card rather than the first card");
+
+        model.RecordLaunch(entry.Id);
+        model.ToggleRecentOrder();
+        PumpFocus();
+        Check(model.SortByRecent && model.VisibleRows.First().Id == entry.Id &&
+              model.SelectedEntry?.Id == another.Id, "Recent order preserves the selected non-first shortcut");
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        CheckApplicationLaunch(ModifierKeys.None, "--second", filter,
+              "Recent order also prioritizes the selected shortcut");
+        CheckApplicationLaunch(ModifierKeys.Shift, "--second", filter,
+              "Recent order also prioritizes the selected shortcut for elevated launches");
+        model.SelectedRow = null;
+        CheckApplicationLaunch(ModifierKeys.None, args, filter,
+              "Without a selection, Recent order uses its first visible shortcut");
+        model.ToggleRecentOrder();
 
         model.SelectedTab = 2;
         PumpFocus();
         const string url = "https://example.com/";
         model.SaveShortcut(new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Keyboard website", "", url, null));
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) && launched.Count == 6,
+        launchCount = launched.Count;
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) && launched.Count == launchCount,
               "Shift+Enter on websites is a no-op, matching the mouse");
         launchSucceeds = true;
         Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
-              launched.Count == 7 && launched[^1].FileName == url && !window.IsVisible,
+              launched.Count == launchCount + 1 && launched[^1].FileName == url && !window.IsVisible,
               "Successful keyboard launch hides the launcher just like a double click");
+    }
+
+    private sealed class TestWebsiteFocusApi : IWebsiteFocusApi
+    {
+        public IntPtr Foreground { get; set; }
+        public string? Executable { get; set; } = @"C:\Browser\browser.exe";
+        public List<WebsiteWindow> Windows { get; } = new();
+        public List<uint> Grants { get; } = new();
+        public List<WebsiteWindow> Activations { get; } = new();
+        public Action? OnFind { get; set; }
+        public Action? OnActivate { get; set; }
+        public bool ThrowOnActivate { get; set; }
+        public bool ThrowOnResolve { get; set; }
+        public bool ActivationAllowed { get; set; } = true;
+        public IntPtr RemoteWindow { get; set; }
+        public uint RemoteProcessId { get; set; }
+        public bool RemoteIsHidden { get; set; } = true;
+        public bool IsFirefoxRemoteWindow(IntPtr hwnd, WebsiteWindow target) =>
+            hwnd != IntPtr.Zero && hwnd == RemoteWindow && RemoteIsHidden && RemoteProcessId == target.ProcessId;
+        public string? ResolveExecutable(string url) => ThrowOnResolve
+            ? throw new InvalidOperationException("Association query failed")
+            : Executable;
+        public IReadOnlyList<WebsiteWindow> FindWindows(string executable)
+        {
+            Check(executable == Executable, "Focus discovery uses only the exact associated executable");
+            OnFind?.Invoke();
+            return Windows.ToArray();
+        }
+        public bool GrantForeground(uint processId) { Grants.Add(processId); return true; }
+        public bool Activate(IntPtr source, WebsiteWindow target)
+        {
+            Check(source == Foreground, "Activation is attempted only while the initiating window owns foreground");
+            if (ThrowOnActivate) throw new InvalidOperationException("Activation failed");
+            OnActivate?.Invoke();
+            Activations.Add(target);
+            if (ActivationAllowed) Foreground = target.Handle;
+            return ActivationAllowed;
+        }
+    }
+
+    private static void CheckWebsiteFocusPolicy()
+    {
+        var source = new IntPtr(101);
+        var unrelated = new IntPtr(102);
+        var minimized = new WebsiteWindow(new IntPtr(201), 10, true);
+        var visible = new WebsiteWindow(new IntPtr(202), 20, false);
+        var api = new TestWebsiteFocusApi { Foreground = source };
+        var service = new WebsiteForegroundHandoff(api);
+        var logs = new List<string>();
+        api.Windows.Add(minimized);
+        api.Windows.Add(visible);
+        var complete = service.Prepare(source, "https://example.com/", logs.Add);
+        Check(complete is not null && api.Grants.SequenceEqual(new uint[] { 20 }) && api.Activations.Count == 0,
+              "Before Shell, grant the exact existing browser process permission without prematurely activating");
+        complete!();
+        Check(api.Activations.SequenceEqual(new[] { visible }) && api.Foreground == visible.Handle,
+              "After acceptance the verified visible browser is explicitly activated");
+
+        api.Foreground = source;
+        complete = service.Prepare(source, "https://example.com/", logs.Add);
+        api.Foreground = unrelated;
+        complete!();
+        Check(api.Activations.Count == 1, "Do not override a foreground change during ShellExecute");
+        api.Foreground = source;
+        complete = service.Prepare(source, "https://example.com/", logs.Add);
+        api.Foreground = visible.Handle;
+        complete!();
+        Check(api.Activations.Count == 1, "Do not activate a browser again when Shell has already transferred foreground");
+
+        api.Foreground = source;
+        api.Windows.Clear();
+        complete = service.Prepare(source, "https://example.com/", logs.Add);
+        api.Windows.Add(minimized);
+        complete!();
+        Check(api.Activations.Count == 2 && api.Activations[^1] == minimized,
+              "Discover newly created windows after Shell and request restore of minimized browser windows");
+
+        api.Foreground = source;
+        api.Windows.Clear();
+        complete = service.Prepare(source, "https://example.com/", logs.Add);
+        complete!();
+        Check(api.Activations.Count == 2, "A cold start with no window yet never guesses another target");
+        api.Foreground = unrelated;
+        Check(service.Prepare(source, "https://example.com/", logs.Add) is null,
+              "A background launcher cannot request browser foreground");
+        api.Foreground = source;
+        api.Executable = null;
+        Check(service.Prepare(source, "https://example.com/", logs.Add) is null,
+              "An unresolved or broker-only association leaves activation to Shell");
+        api.Executable = @"C:\Browser\browser.exe";
+        api.Windows.Add(visible);
+        api.OnFind = () => api.Foreground = unrelated;
+        var grantCount = api.Grants.Count;
+        Check(service.Prepare(source, "https://example.com/", logs.Add) is null && api.Grants.Count == grantCount,
+              "Recheck foreground before granting activation rights");
+        api.OnFind = null;
+        api.Foreground = source;
+        complete = service.Prepare(source, "https://example.com/", logs.Add);
+        api.OnFind = () => api.Foreground = unrelated;
+        complete!();
+        Check(api.Activations.Count == 2, "Recheck foreground after refreshing the browser candidates");
+        Check(logs.All(line => !line.Contains("https://", StringComparison.Ordinal)),
+              "Focus diagnostics contain no website URLs");
+    }
+
+    private static void CheckFirefoxRemoteFocusRecovery()
+    {
+        var source = new IntPtr(101);
+        var visible = new WebsiteWindow(new IntPtr(202), 20, false);
+        var remote = new IntPtr(303);
+        var other = new IntPtr(404);
+        var api = new TestWebsiteFocusApi
+        {
+            Executable = @"C:\Browser\firefox.exe", Foreground = source,
+            RemoteWindow = remote, RemoteProcessId = visible.ProcessId
+        };
+        api.Windows.Add(visible);
+        var service = new WebsiteForegroundHandoff(api);
+        var logs = new List<string>();
+
+        FirefoxRemoteFocusRecovery Arm()
+        {
+            api.Foreground = source;
+            FirefoxRemoteFocusRecovery? recovery = null;
+            var complete = service.Prepare(source, "https://example.com/", logs.Add, value => recovery = value);
+            Check(complete is not null && recovery is not null,
+                  "Only the uniquely identified Firefox window arms remoting recovery");
+            complete!();
+            Check(api.Foreground == visible.Handle, "Initial Firefox handoff activates the visible browser");
+            api.Activations.Clear();
+            return recovery!;
+        }
+
+        var watch = Arm();
+        Check(watch.Observe(0) && api.Activations.Count == 0,
+              "A correctly focused Firefox window is left untouched");
+        api.Foreground = remote;
+        Check(watch.Observe(373) && watch.Observe(500) && api.Activations.Count == 0,
+              "Allow Firefox's remoting window time to return focus on its own");
+        Check(!watch.Observe(600) && api.Activations.SequenceEqual(new[] { visible }) &&
+              api.Foreground == visible.Handle,
+              "A persistently focused hidden Firefox RemoteWindow triggers one activation of the original visible window");
+        api.Foreground = remote;
+        Check(!watch.Observe(800) && api.Activations.Count == 1,
+              "Never repeatedly reactivate a browser after the one permitted recovery");
+
+        watch = Arm();
+        api.Foreground = remote;
+        watch.Observe(373);
+        api.Foreground = visible.Handle;
+        Check(watch.Observe(600) && api.Activations.Count == 0,
+              "Normal Firefox remoting completion does not trigger a recovery");
+
+        watch = Arm();
+        api.Foreground = remote;
+        watch.Observe(373);
+        api.Foreground = other;
+        Check(!watch.Observe(600) && api.Activations.Count == 0, "Switching to another application permanently cancels recovery");
+        api.Foreground = remote;
+        Check(!watch.Observe(800) && api.Activations.Count == 0, "A cancelled recovery cannot resume");
+
+        watch = Arm();
+        api.Foreground = remote;
+        watch.Observe(373);
+        api.Windows.Add(new WebsiteWindow(new IntPtr(205), 20, false));
+        Check(!watch.Observe(600) && api.Activations.Count == 0,
+              "An ambiguous Firefox window selection is not activated");
+        api.Windows.RemoveAt(1);
+
+        watch = Arm();
+        api.Foreground = remote;
+        watch.Observe(373);
+        api.Windows[0] = visible with { ProcessId = 99 };
+        Check(!watch.Observe(600) && api.Activations.Count == 0, "A changed process identity rejects the previous target");
+        api.Windows[0] = visible;
+
+        watch = Arm();
+        api.Foreground = remote;
+        watch.Observe(373);
+        api.OnFind = () => api.Foreground = other;
+        Check(!watch.Observe(600) && api.Activations.Count == 0, "Revalidate the foreground after candidate discovery");
+        api.OnFind = null;
+
+        watch = Arm();
+        api.Foreground = remote;
+        api.RemoteProcessId = 99;
+        Check(!watch.Observe(373) && api.Activations.Count == 0,
+              "A similarly named remote window from a different process is ignored");
+        api.RemoteProcessId = visible.ProcessId;
+
+        watch = Arm();
+        api.Foreground = remote;
+        api.RemoteIsHidden = false;
+        Check(!watch.Observe(373) && api.Activations.Count == 0,
+              "A visible window is never treated as the hidden Firefox IPC window");
+        api.RemoteIsHidden = true;
+
+        watch = Arm();
+        api.Foreground = remote;
+        watch.Observe(373);
+        api.ActivationAllowed = false;
+        Check(!watch.Observe(600) && !watch.Observe(900) && api.Activations.Count == 1 &&
+              api.Foreground == remote, "Respect a denied Windows activation without retrying");
+        api.ActivationAllowed = true;
+
+        watch = Arm();
+        api.Foreground = remote;
+        Check(!watch.Observe(3000) && api.Activations.Count == 0, "Recovery expires after three seconds");
+
+        api.Foreground = source;
+        api.Windows.Add(new WebsiteWindow(new IntPtr(206), 20, false));
+        FirefoxRemoteFocusRecovery? ambiguous = null;
+        service.Prepare(source, "https://example.com/", logs.Add, value => ambiguous = value);
+        Check(ambiguous is null, "Multiple existing Firefox windows do not arm recovery");
+        api.Windows.RemoveAt(1);
+        api.Executable = @"C:\Browser\chrome.exe";
+        service.Prepare(source, "https://example.com/", logs.Add, value => ambiguous = value);
+        Check(ambiguous is null, "Other browsers do not arm Firefox-specific recovery");
+
+        var remoteClass = @"Mozilla_firefox_C:\Users\Example\profile_RemoteWindow";
+        Check(NativeWebsiteFocusApi.IsFirefoxRemoteClass(remoteClass) &&
+              !NativeWebsiteFocusApi.IsFirefoxRemoteClass("MozillaWindowClass") &&
+              NativeWebsiteFocusApi.DiagnosticWindowClass(remoteClass) == "Mozilla_firefox_[profile]_RemoteWindow" &&
+              NativeWebsiteFocusApi.DiagnosticWindowClass(@"C:\Other\path") == "[path-bearing class]",
+              "Recognize the remoting class without recording private profile paths");
+    }
+
+    private static void CheckWebsiteFocusTrace()
+    {
+        var lines = new List<string>();
+        var state = "foreground=0x101 exe=firefox.exe focus=0x101";
+        using var trace = new WebsiteFocusTrace(Dispatcher.CurrentDispatcher, () => state, lines.Add,
+            TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(160));
+        trace.Mark("before Shell");
+        trace.Start();
+        Check(trace.IsRunning && lines.Any(x => x.Contains("watch +0ms") && x.Contains("firefox.exe")),
+              "Website focus trace starts with an immediate native-style snapshot");
+        state = "foreground=0x202 exe=explorer.exe focus=0x0";
+        PumpUntil(() => !trace.IsRunning);
+        Check(lines.Any(x => x.Contains("watch +") && x.Contains("explorer.exe")) &&
+              lines.Any(x => x.Contains("end (completed)")),
+              "Website focus trace records subsequent focus changes and stops after the observation period");
+        var observations = 0;
+        trace.Start(_ => { observations++; return false; });
+        Check(observations == 1, "The recovery observer runs immediately and can opt out");
+        PumpUntil(() => !trace.IsRunning);
+        Check(observations == 1, "Diagnostic observation continues without retrying completed recovery");
+        trace.Start(_ => { observations++; return true; });
+        trace.Stop("launcher reopened");
+        Check(!trace.IsRunning && lines[^1].Contains("end (launcher reopened)"),
+              "Reopening the launcher stops the previous observation immediately");
+        var snapshot = NativeWebsiteFocusApi.DescribeForeground();
+        Check(snapshot.StartsWith("foreground", StringComparison.Ordinal),
+              "Native foreground observation reads GUI state without changing the active window");
+    }
+
+    private static void CheckWebsiteFocusHandoff(string root)
+    {
+        var store = new ShortcutStore(Path.Combine(root, "website-handoff.db"));
+        var model = new MainViewModel(store, new SettingsStore(Path.Combine(root, "website-handoff-settings.json")));
+        var launches = new List<(LaunchPlan Plan, bool Visible)>();
+        var accept = false;
+        var fail = false;
+        var reopen = false;
+        var focus = new TestWebsiteFocusApi();
+        var browser = new WebsiteWindow(new IntPtr(300), 55, false);
+        focus.Windows.Add(browser);
+        MainWindow? target = null;
+        using var window = new MainWindow(model, launch: plan =>
+        {
+            launches.Add((plan, target!.IsVisible));
+            if (fail) throw new InvalidOperationException("Simulated website launch failure");
+            if (reopen) { target.Hide(); target.Show(); }
+            return accept;
+        }, websiteFocus: new WebsiteForegroundHandoff(focus));
+        target = window;
+        window.ShowActivated = false;
+        window.Left = -10000;
+        window.Top = -10000;
+        window.Show();
+        var source = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        focus.Foreground = source;
+        model.SelectedTab = 2;
+        var first = new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "First site", "", "https://example.com/", null);
+        var selected = new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Second site", "", "https://example.org/", null);
+        model.SaveShortcut(first);
+        model.SaveShortcut(selected);
+        model.Filter = "site";
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == selected.Id);
+        PumpBindings();
+        var filter = (TextBox)window.FindName("FilterBox");
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              launches.Count == 1 && launches[0].Plan.FileName == selected.Target &&
+              launches[0].Visible && window.IsVisible &&
+              model.Filter == "site" && model.SelectedEntry?.Id == selected.Id &&
+              focus.Grants.Count == 1 && focus.Activations.Count == 0 &&
+              store.Load().Shortcuts.All(x => x.LastLaunchUtcTicks is null),
+              "A rejected website launch retains the initiating window, filter and selection without activation or history");
+        PumpBindings();
+        Check(ReferenceEquals(FocusManager.GetFocusedElement(window), filter),
+              "A rejected website launch restores filter focus");
+
+        fail = true;
+        var plan = new LaunchPlanner(new WindowsLauncher(() => model.Settings)).Create(selected, false);
+        var threw = false;
+        try { window.LaunchWebsite(selected, plan); }
+        catch (InvalidOperationException ex) when (ex.Message == "Simulated website launch failure") { threw = true; }
+        Check(threw && launches.Count == 2 && launches[^1].Visible && window.IsVisible &&
+              model.Filter == "site" && model.SelectedEntry?.Id == selected.Id &&
+              focus.Activations.Count == 0 && store.Load().Shortcuts.All(x => x.LastLaunchUtcTicks is null),
+              "A thrown website launch retains the current session and propagates the original error");
+        fail = false;
+        accept = true;
+        focus.OnActivate = () => Check(window.IsVisible &&
+            store.Load().Shortcuts.Single(x => x.Id == selected.Id).LastLaunchUtcTicks is null,
+            "Browser foreground is requested before hiding the launcher or recording history");
+        window.ActivateClickedShortcut(selected, MouseButton.Left, ModifierKeys.None);
+        Check(launches.Count == 3 && launches[^1].Visible && !window.IsVisible &&
+              launches[^1].Plan.FileName == selected.Target && focus.Activations.SequenceEqual(new[] { browser }) &&
+              store.Load().Shortcuts.Single(x => x.Id == selected.Id).LastLaunchUtcTicks is not null,
+              "Accepted mouse website launch activates the associated browser then hides and records history once");
+        focus.OnActivate = null;
+
+        window.Show();
+        PumpBindings();
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == first.Id);
+        focus.Foreground = source;
+        reopen = true;
+        window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter);
+        Check(launches.Count == 4 && launches[^1].Visible && window.IsVisible && focus.Activations.Count == 1,
+              "An explicit reopen during a website handoff is not undone by a late hide or activation");
+        reopen = false;
+        window.Hide();
+        window.Show();
+        PumpBindings();
+
+        focus.Foreground = source;
+        focus.ThrowOnActivate = true;
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == first.Id);
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              launches.Count == 5 && !window.IsVisible &&
+              store.Load().Shortcuts.Single(x => x.Id == first.Id).LastLaunchUtcTicks is not null,
+              "A focus API failure cannot undo or repeat an accepted URL launch");
+        focus.ThrowOnActivate = false;
+        window.Show();
+        PumpBindings();
+        focus.Foreground = source;
+        focus.ThrowOnResolve = true;
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == first.Id);
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              launches.Count == 6 && !window.IsVisible,
+              "Association discovery failure still hands the URL to Windows Shell exactly once");
+        focus.ThrowOnResolve = false;
+        window.Show();
+        PumpBindings();
+
+        model.SelectedTab = 3;
+        var exe = Path.Combine(root, "website-handoff-app.exe");
+        File.WriteAllText(exe, "Test fixture; never executed.");
+        var application = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Application", "", exe, null);
+        model.SaveShortcut(application);
+        window.ActivateClickedShortcut(application, MouseButton.Left, ModifierKeys.None);
+        Check(launches.Count == 7 && launches[^1].Visible && !window.IsVisible &&
+              launches[^1].Plan.FileName == exe && focus.Activations.Count == 1,
+              "Non-website shortcuts retain launch-before-hide behavior and do not request browser focus");
     }
 
     private static void CheckHotkeyPunctuation(string root)

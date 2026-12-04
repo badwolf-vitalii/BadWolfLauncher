@@ -28,11 +28,13 @@ public partial class MainWindow : Window, IDisposable
     private readonly MainViewModel _model;
     private readonly LaunchPlanner _planner;
     private readonly Func<LaunchPlan, bool> _launch;
+    private readonly WebsiteForegroundHandoff? _websiteFocus;
     private readonly Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>> _recentDocuments;
     private readonly WindowsStartup _startup = new();
     private GlobalHotkey? _hotkey;
     private WindowsKeyHook? _windowsKey;
     private WindowsKeyDiagnostics? _winDiagnostics;
+    private WebsiteFocusTrace? _websiteFocusTrace;
     private Forms.NotifyIcon? _tray;
     private System.Drawing.Icon? _trayIcon;
     private Forms.ContextMenuStrip? _menu;
@@ -55,10 +57,14 @@ public partial class MainWindow : Window, IDisposable
     internal bool IsLoadingRecentFiles => _loadingRecentFiles;
 
     internal MainWindow(MainViewModel model, Func<LaunchPlan, bool>? launch = null,
-        Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>>? recentDocuments = null)
+        Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>>? recentDocuments = null,
+        WebsiteForegroundHandoff? websiteFocus = null)
     {
         _model = model;
         _launch = launch ?? WindowsLauncher.Launch;
+        // Injected launch delegates in smoke tests must not activate a real
+        // browser. Production uses the native adapter.
+        _websiteFocus = websiteFocus ?? (launch is null ? new WebsiteForegroundHandoff(new NativeWebsiteFocusApi()) : null);
         _recentDocuments = recentDocuments ?? RecentDocuments.Read;
         _planner = new LaunchPlanner(new WindowsLauncher(() => _model.Settings));
         ThemeManager.Apply(_model.Settings.Theme);
@@ -100,6 +106,8 @@ public partial class MainWindow : Window, IDisposable
         var diagnosticPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "BadWolfLauncher", "windows-key-diagnostics.log");
         _winDiagnostics = new WindowsKeyDiagnostics(diagnosticPath);
+        _websiteFocusTrace = new WebsiteFocusTrace(Dispatcher,
+            NativeWebsiteFocusApi.DescribeForeground, TraceWebsiteFocus);
         _winDiagnostics.Write($"START build={typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion} " +
             $"pid={Environment.ProcessId} OS={Environment.OSVersion.Version} main=0x{handle.ToInt64():X} " +
             $"keyboardBackend=WH_KEYBOARD_LL modifierHotkey={_model.Settings.EnableModifierHotkey}");
@@ -296,6 +304,7 @@ public partial class MainWindow : Window, IDisposable
             CancelFilterFocus();
             return;
         }
+        _websiteFocusTrace?.Stop("launcher reopened");
         // Every newly shown launcher starts with an empty filter.
         _model.Filter = "";
         RequestFilterFocus();
@@ -792,11 +801,16 @@ public partial class MainWindow : Window, IDisposable
             return false;
 
         var fromFilter = ReferenceEquals(focusedElement, FilterBox);
-        // The filter's Enter action is independent of the current selection.
-        // VisibleRows is already in display order and excludes hidden matches.
-        var entry = fromFilter
-            ? _model.VisibleRows.FirstOrDefault(row => row.IsShortcut)?.Shortcut
-            : _model.SelectedEntry;
+        // A selected visible shortcut takes precedence even when the filter
+        // has focus. Without a shortcut selection, fall back to the first
+        // visible shortcut only when launching from the filter.
+        var entry = _model.SelectedEntry;
+        if (fromFilter)
+        {
+            var selectedId = entry?.Id;
+            entry = _model.VisibleRows.FirstOrDefault(row => row.IsShortcut && row.Id == selectedId)?.Shortcut
+                ?? _model.VisibleRows.FirstOrDefault(row => row.IsShortcut)?.Shortcut;
+        }
         if (entry is null) return fromFilter;
 
         // A held Enter must not repeatedly launch a target, including after
@@ -1028,13 +1042,73 @@ public partial class MainWindow : Window, IDisposable
         TryOperation(() =>
         {
             var plan = _planner.Create(entry, _model.ModeForLaunch(entry), elevated);
-            if (LaunchAndRecord(entry, plan)) HideLauncher();
+            if (entry.Kind == ShortcutKind.Websites)
+                LaunchWebsite(entry, plan);
+            else if (LaunchAndRecord(entry, plan))
+                HideLauncher();
         });
     }
+
+    internal void LaunchWebsite(Shortcut entry, LaunchPlan plan)
+    {
+        // Keep the initiating window in the foreground until Shell accepts
+        // the URL. Hiding it first can lose the right to activate a browser.
+        // Transfer foreground before hiding or writing launch history.
+        var generation = _visibilityGeneration;
+        _websiteFocusTrace?.Stop("next website launch");
+        CancelFilterFocus();
+        Action? complete = null;
+        FirefoxRemoteFocusRecovery? recovery = null;
+        try
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            complete = _websiteFocus?.Prepare(handle, plan.FileName, TraceWebsiteFocus, value => recovery = value);
+        }
+        catch (Exception ex) { TraceWebsiteFocus("WEB preparation failed: " + ex.GetType().Name); }
+
+        var accepted = false;
+        TraceWebsiteFocus($"UI website handoff begin visible={IsVisible} {_windowsKey?.WindowState}");
+        _websiteFocusTrace?.Mark("before Shell");
+        try { accepted = _launch(plan); }
+        finally
+        {
+            TraceWebsiteFocus($"UI website Shell returned accepted={accepted} visible={IsVisible} {_windowsKey?.WindowState}");
+            _websiteFocusTrace?.Mark("after Shell");
+        }
+        if (!accepted) return; // Filter, selection and focus remain unchanged.
+
+        // Do not hide or activate anything on behalf of an earlier session
+        // if the user explicitly hid/reopened the launcher during ShellExecute.
+        if (generation == _visibilityGeneration && IsVisible && !_disposed && !_exiting)
+        {
+            try { complete?.Invoke(); }
+            catch (Exception ex) { TraceWebsiteFocus("WEB activation failed: " + ex.GetType().Name); }
+            _websiteFocusTrace?.Mark("after activation request");
+            if (generation == _visibilityGeneration && IsVisible && !_disposed && !_exiting)
+                HideLauncher();
+            else
+                recovery = null;
+        }
+        else recovery = null;
+        TraceWebsiteFocus($"UI website handoff end visible={IsVisible} {_windowsKey?.WindowState}");
+        _websiteFocusTrace?.Mark("after hide");
+        RecordAcceptedLaunch(entry);
+        _websiteFocusTrace?.Mark("after history write");
+        if (!IsVisible && !_disposed && !_exiting)
+            _websiteFocusTrace?.Start(recovery is null ? null : recovery.Observe);
+    }
+
+    private void TraceWebsiteFocus(string message) => _winDiagnostics?.Write(message);
 
     private bool LaunchAndRecord(Shortcut entry, LaunchPlan plan)
     {
         if (!_launch(plan)) return false;
+        RecordAcceptedLaunch(entry);
+        return true;
+    }
+
+    private void RecordAcceptedLaunch(Shortcut entry)
+    {
         try { _model.RecordLaunch(entry.Id); }
         catch (Exception ex)
         {
@@ -1046,7 +1120,6 @@ public partial class MainWindow : Window, IDisposable
             else
                 System.Diagnostics.Trace.TraceWarning(message);
         }
-        return true;
     }
 
     private void Add_Click(object sender, RoutedEventArgs e) => ExecuteLibraryAction(LibraryAction.AddShortcut);
@@ -1266,6 +1339,7 @@ public partial class MainWindow : Window, IDisposable
         _model.Error -= ShowError;
         _model.PropertyChanged -= Model_PropertyChanged;
         _windowsKey?.Dispose();
+        _websiteFocusTrace?.Dispose();
         _winDiagnostics?.Write("END");
         _winDiagnostics?.Dispose();
         _hotkey?.Dispose();
