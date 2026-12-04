@@ -176,8 +176,14 @@ internal sealed class WindowsKeyHook : IDisposable
             if (modifierActivate)
             {
                 _diagnostics?.Write("HOOK modifier-only chord completed");
-                try { _activate?.Invoke(); }
-                catch (Exception ex) { System.Diagnostics.Trace.TraceError("Could not queue modifier shortcut: " + ex.Message); }
+                // Only open or activate the launcher if it is not already the
+                // foreground main window. The captured Win-first gesture
+                // inside that window remains reserved.
+                if (GetForegroundWindow() != _window)
+                {
+                    try { _activate?.Invoke(); }
+                    catch (Exception ex) { System.Diagnostics.Trace.TraceError("Could not queue modifier shortcut: " + ex.Message); }
+                }
             }
             var isWin = key is WindowsKeyGesture.LeftWin or WindowsKeyGesture.RightWin;
             // Remappers, remote desktops and accessibility tools can send

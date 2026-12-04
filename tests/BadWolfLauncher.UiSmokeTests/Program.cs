@@ -947,6 +947,8 @@ internal static class Program
             try
             {
                 window.EnsureWindowsKeyHook();
+                Check(model.Settings.EnableModifierHotkey && !HasRegisteredKeyboardRawInput(),
+                      "Production shared hook enables Ctrl+Alt+Win without registering keyboard Raw Input");
                 var toggles = 0;
                 model.PropertyChanged += (_, e) =>
                 {
@@ -969,6 +971,44 @@ internal static class Program
                 Tap(WindowsKeyGesture.LeftWin, 1);
                 window.EnsureWindowsKeyHook();
                 Tap(WindowsKeyGesture.RightWin, 2);
+
+                window.Hide();
+                PumpUntil(() => NativeForegroundWindow() != hwnd);
+                void SendChord(bool extra)
+                {
+                    var before = Volatile.Read(ref forwarded);
+                    var inputs = new List<NativeInput>
+                    {
+                        NativeInput.Win(0xA2, false, marker),
+                        NativeInput.Win(0xA4, false, marker),
+                        NativeInput.Win(WindowsKeyGesture.LeftWin, false, marker)
+                    };
+                    if (extra)
+                    {
+                        inputs.Add(NativeInput.Win(0x78, false, marker));
+                        inputs.Add(NativeInput.Win(0x78, true, marker));
+                    }
+                    inputs.Add(NativeInput.Win(WindowsKeyGesture.LeftWin, true, marker));
+                    inputs.Add(NativeInput.Win(0xA4, true, marker));
+                    inputs.Add(NativeInput.Win(0xA2, true, marker));
+                    var task = System.Threading.Tasks.Task.Run(() =>
+                        NativeSendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<NativeInput>()));
+                    PumpUntil(() => task.IsCompleted);
+                    Check(task.GetAwaiter().GetResult() == (uint)inputs.Count,
+                          "Native modifier chord submits every edge");
+                    PumpUntil(() => Volatile.Read(ref forwarded) >= before + inputs.Count);
+                    Check(Volatile.Read(ref forwarded) == before + inputs.Count,
+                          "Shared hook passes the hidden-window chord through to the next hook");
+                    PumpBindings();
+                }
+                SendChord(true);
+                Check(!window.IsVisible, "A native chord with an extra key leaves the launcher hidden");
+                SendChord(false);
+                PumpUntil(() => window.IsVisible);
+                Check(window.IsVisible && toggles == 2 && !model.SortByRecent,
+                      "Native Ctrl+Alt+Win still opens the hidden launcher without changing the order");
+                Check(!HasRegisteredKeyboardRawInput(),
+                      "Opening from the modifier-only shortcut does not register keyboard Raw Input");
             }
             finally
             {
@@ -991,7 +1031,9 @@ internal static class Program
             Type = 1,
             Data = new NativeInputUnion { Mouse = new NativeMouseInput(), Keyboard = new NativeKeyboardInput
             {
-                VirtualKey = key, Scan = 0, Flags = up ? 3u : 1u, Time = 0, ExtraInfo = new UIntPtr((uint)marker)
+                VirtualKey = key, Scan = 0,
+                Flags = (key is 0x5B or 0x5C or 0xA3 or 0xA5 ? 1u : 0u) | (up ? 2u : 0u),
+                Time = 0, ExtraInfo = new UIntPtr((uint)marker)
             }}
         };
     }
@@ -1040,6 +1082,32 @@ internal static class Program
     private static extern IntPtr NativeForegroundWindow();
     [DllImport("user32.dll", EntryPoint = "SendInput", SetLastError = true)]
     private static extern uint NativeSendInput(uint count, [In] NativeInput[] inputs, int size);
+
+    private static bool HasRegisteredKeyboardRawInput()
+    {
+        uint count = 0;
+        var size = (uint)(IntPtr.Size == 8 ? 16 : 12);
+        var result = NativeRegisteredRawInputDevices(IntPtr.Zero, ref count, size);
+        Check(result != uint.MaxValue && count <= 4096, "Query registered Raw Input device count");
+        if (count == 0) return false;
+        var buffer = Marshal.AllocHGlobal(checked((int)(count * size)));
+        try
+        {
+            result = NativeRegisteredRawInputDevices(buffer, ref count, size);
+            Check(result != uint.MaxValue && result <= count, "Read registered Raw Input devices");
+            for (var i = 0; i < (int)result; i++)
+            {
+                var offset = i * (int)size;
+                if (Marshal.ReadInt16(buffer, offset) == 1 && Marshal.ReadInt16(buffer, offset + 2) == 6)
+                    return true;
+            }
+            return false;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    [DllImport("user32.dll", EntryPoint = "GetRegisteredRawInputDevices", SetLastError = true)]
+    private static extern uint NativeRegisteredRawInputDevices(IntPtr devices, ref uint count, uint size);
 
     private static void CheckRecentOrder(string root)
     {
