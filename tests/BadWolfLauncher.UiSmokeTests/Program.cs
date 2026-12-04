@@ -70,7 +70,7 @@ internal static class Program
             var list = (ListBox)window.FindName("LibraryList");
             var a = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Parent");
             var b = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Child", ParentId: a.Id);
-            var entry = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Example folder", "Description", root, b.Id);
+            var entry = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Example folder", "Description", root, b.Id, Tags: "unique-tag");
             model.SaveGroup(a);
             model.SaveGroup(b);
             model.SaveShortcut(entry);
@@ -96,6 +96,11 @@ internal static class Program
             model.Filter = "example";
             Check(model.VisibleRows.Count == 3 && model.VisibleRows[0].Expanded && model.IsFiltering,
                 "Filter reveals matching descendants and their ancestors");
+            model.Filter = "DESCRIPTION";
+            Check(model.VisibleRows.Count == 3 && model.VisibleRows.Last().Id == entry.Id, "Description search reveals nested shortcuts");
+            model.Filter = "UNIQUE-TAG";
+            Check(model.VisibleRows.Count == 3 && model.VisibleRows.Last().Id == entry.Id, "Tag search reveals nested shortcuts");
+            model.Filter = "example";
             PumpBindings();
             var filterBox = (TextBox)window.FindName("FilterBox");
             Check(window.TryFocusFilter(Key.F3, ModifierKeys.None) &&
@@ -450,6 +455,7 @@ internal static class Program
             CheckFilterAndKeyboardLaunch(root);
             CheckArrowNavigation(root);
             CheckRecentOrder(root);
+            CheckAltTabAndTags(root);
             CheckConfiguredWinHotkey();
             CheckWindowsKeyGesture(root);
             CheckWindowsKeyDiagnostics(root);
@@ -475,6 +481,79 @@ internal static class Program
             Console.WriteLine("All BadWolfLauncher WPF smoke tests passed.");
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    private static void CheckAltTabAndTags(string root)
+    {
+        var gesture = new AltTabGesture();
+        Check(!gesture.Update(true, false, false, false, true, false), "Plain Tab does not hide the launcher");
+        Check(!gesture.Update(true, true, false, false, true, false), "A repeated Tab does not start a new gesture");
+        Check(!gesture.Update(false, true, false, false, true, false), "Tab release does not hide");
+        Check(gesture.Update(true, true, false, false, true, false), "Foreground Alt+Tab notifies the main window");
+        Check(!gesture.Update(true, true, false, false, true, false), "Held Alt+Tab notifies only once");
+        gesture.Update(false, false, false, false, false, false);
+        Check(!gesture.Update(true, true, false, false, false, false), "Alt+Tab in another app does not hide the launcher");
+        gesture.Reset(false);
+        Check(!gesture.Update(true, true, true, false, true, false), "Ctrl+Alt+Tab is not intercepted");
+        gesture.Reset(false);
+        Check(!gesture.Update(true, true, false, true, true, false), "Win chords are not Alt+Tab");
+        gesture.Reset(false);
+        Check(!gesture.Update(true, true, false, false, true, true), "A suppressed Win chord does not notify Alt+Tab");
+        gesture.Reset(true);
+        Check(!gesture.Update(true, true, false, false, true, false), "Hook refresh while Tab is held does not duplicate notification");
+
+        var store = new SettingsStore(Path.Combine(root, "alt-tab-settings.json"));
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "alt-tab.db")), store);
+        using var window = new MainWindow(model) { ShowActivated = false, Left = -10000, Top = -10000 };
+        window.Show();
+        Check(!window.TryHideOnAltTab() && window.IsVisible, "Disabled Alt+Tab option leaves the main window visible");
+        model.SaveSettings(model.Settings with { HideOnAltTab = true });
+        Check(window.TryHideOnAltTab() && !window.IsVisible, "Enabled Alt+Tab option hides the main window without closing the app");
+        Check(!window.TryHideOnAltTab(), "Alt+Tab does nothing when already hidden");
+        window.Show();
+        var owned = new Window { Owner = window, ShowActivated = false, Left = -10000, Top = -10000 };
+        owned.Show();
+        try { Check(!window.TryHideOnAltTab() && window.IsVisible && owned.IsVisible, "Alt+Tab does not dismiss an open editor"); }
+        finally { owned.Close(); }
+        window.Hide();
+
+        var editor = new SettingsEditor(model.Settings, store.Save) { ShowActivated = false, Left = -10000, Top = -10000 };
+        var checkbox = LogicalDescendants(editor).OfType<CheckBox>().Single(x => x.Name == "HideOnAltTabCheckBox");
+        Check(checkbox.IsChecked == true, "Settings editor shows the current Alt+Tab preference");
+        checkbox.IsChecked = false;
+        var save = LogicalDescendants(editor).OfType<Button>().Single(x => Equals(x.Content, "Save"));
+        editor.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
+        Check(editor.ShowDialog() == true && !store.Load().HideOnAltTab, "Settings editor persists the changed Alt+Tab preference");
+
+        foreach (var kind in Enum.GetValues<ShortcutKind>())
+        {
+            var target = kind switch
+            {
+                ShortcutKind.Folders => root,
+                ShortcutKind.Websites => "https://example.com",
+                ShortcutKind.Applications => Path.Combine(root, "app.exe"),
+                _ => Path.Combine(root, "test.txt")
+            };
+            var entry = new Shortcut(Guid.NewGuid(), kind, "Tags example", "Description", target, null, Tags: "old, keyword");
+            var add = new EntryEditor(kind, null, Array.Empty<ShortcutGroup>());
+            Check(LogicalDescendants(add).OfType<TextBox>().Single(x => x.Name == "TagsBox").Text == "",
+                $"New {kind} shortcut exposes an empty tags field");
+            add.Close();
+            var copy = new EntryEditor(kind, entry, Array.Empty<ShortcutGroup>(), copy: true);
+            Check(LogicalDescendants(copy).OfType<TextBox>().Single(x => x.Name == "TagsBox").Text == entry.Tags,
+                $"Copy {kind} shortcut preserves tags");
+            copy.Close();
+            var edit = new EntryEditor(kind, entry, Array.Empty<ShortcutGroup>()) { ShowActivated = false, Left = -10000, Top = -10000 };
+            var tags = LogicalDescendants(edit).OfType<TextBox>().Single(x => x.Name == "TagsBox");
+            Check(tags.Text == entry.Tags, $"Edit {kind} shortcut loads saved tags");
+            tags.Text = "  new, updated  ";
+            var saveEntry = LogicalDescendants(edit).OfType<Button>().Single(x => Equals(x.Content, "Save"));
+            edit.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                saveEntry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
+            Check(edit.ShowDialog() == true && edit.Result?.Id == entry.Id && edit.Result.Tags == "new, updated",
+                $"Edit {kind} shortcut saves trimmed tags with the same identity");
+        }
     }
 
     private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent)
@@ -1719,8 +1798,8 @@ internal static class Program
             x.ToolTip is string tip && tip.Contains("Ctrl+Shift+N", StringComparison.Ordinal));
         Check(groupButton.Content is string groupLabel && groupLabel is "+ Group" or "+ Subgroup",
               "Group button displays only its action name");
-        var filter = controls.OfType<TextBlock>().Single(x => x.Text == "Filter by name");
-        CheckLabel(filter, "Filter by name", "F3", filter.Text);
+        var filter = controls.OfType<TextBlock>().Single(x => x.Text == "Filter");
+        CheckLabel(filter, "Filter", "F3", filter.Text);
         var filterBox = (TextBox)window.FindName("FilterBox");
         Check(filterBox.ToolTip is string filterHint && filterHint.Contains("F3"),
               "Filter input exposes its keyboard shortcut");

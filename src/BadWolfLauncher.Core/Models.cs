@@ -40,7 +40,7 @@ public static class LaunchModes
 
 public sealed record Shortcut(Guid Id, ShortcutKind Kind, string Name, string Description, string Target, Guid? GroupId,
     int SortOrder = 0, LaunchMode? PreferredMode = null, string? LaunchArguments = null,
-    long? LastLaunchUtcTicks = null)
+    long? LastLaunchUtcTicks = null, string? Tags = null)
 {
     [JsonIgnore]
     public LaunchMode EffectiveMode => PreferredMode ?? LaunchModes.DefaultFor(Kind);
@@ -246,10 +246,16 @@ public sealed record LauncherState(IReadOnlyList<ShortcutGroup> Groups, IReadOnl
         return string.Join(" / ", names);
     }
 
-    public IEnumerable<Shortcut> Filter(ShortcutKind kind, string? name) =>
-        Shortcuts.Where(x => x.Kind == kind &&
-            (string.IsNullOrWhiteSpace(name) || x.Name.Contains(name.Trim(), StringComparison.OrdinalIgnoreCase)))
+    public IEnumerable<Shortcut> Filter(ShortcutKind kind, string? query)
+    {
+        var term = query?.Trim() ?? "";
+        return Shortcuts.Where(x => x.Kind == kind &&
+            (term.Length == 0 ||
+             x.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             x.Description.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             x.Tags?.Contains(term, StringComparison.OrdinalIgnoreCase) == true))
             .OrderBy(x => x.SortOrder).ThenBy(x => x.Id);
+    }
 
     public void Validate()
     {
@@ -339,6 +345,7 @@ public sealed record LauncherSettings
     public int ZoomPercent { get; init; } = LauncherZoom.Default;
     public bool StartWithWindows { get; init; } = true;
     public bool EnableModifierHotkey { get; init; } = true;
+    public bool HideOnAltTab { get; init; }
     public HotkeySettings Hotkey { get; init; } = new();
     public Dictionary<LaunchMode, string> ProgramPaths { get; init; } = new();
 }

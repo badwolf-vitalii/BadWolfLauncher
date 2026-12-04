@@ -252,8 +252,8 @@
                         BorderThickness="1" CornerRadius="8" Padding="7,5">
                     <StackPanel>
                         <WrapPanel VerticalAlignment="Center">
-                            <TextBlock Text="Filter by name" ToolTip="Focus name filter (F3). Down selects the first visible shortcut; Enter opens it; Shift+Enter opens it as administrator where applicable." FontSize="12" VerticalAlignment="Center" Margin="0,0,7,3" Foreground="{DynamicResource Muted}"/>
-                            <TextBox x:Name="FilterBox" Width="210" Margin="0,0,5,3" Style="{StaticResource CompactFilter}" AutomationProperties.Name="Filter by name" AutomationProperties.AcceleratorKey="F3" ToolTip="Focus name filter (F3). Down selects the first visible shortcut; Enter opens it; Shift+Enter opens it as administrator where applicable."
+                            <TextBlock Text="Filter" ToolTip="Search by name, description or tags (F3). Down selects the first visible shortcut; Enter opens it; Shift+Enter opens it as administrator where applicable." FontSize="12" VerticalAlignment="Center" Margin="0,0,7,3" Foreground="{DynamicResource Muted}"/>
+                            <TextBox x:Name="FilterBox" Width="210" Margin="0,0,5,3" Style="{StaticResource CompactFilter}" AutomationProperties.Name="Filter" AutomationProperties.AcceleratorKey="F3" ToolTip="Search by name, description or tags (F3). Down selects the first visible shortcut; Enter opens it; Shift+Enter opens it as administrator where applicable."
                                      Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"/>
                             <Button Style="{StaticResource CompactButton}" Content="Clear" Click="ClearFilter_Click"/>
                             <Button x:Name="SortOrderButton" Style="{StaticResource CompactButton}" Content="{Binding SortModeLabel}"
@@ -357,7 +357,7 @@
                                 <Setter Property="Text" Value="Drag to either side of a card to reorder; drop in the middle of a group to move inside it."/>
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsFiltering}" Value="True">
-                                        <Setter Property="Text" Value="Clear the name filter to reorder or drag items."/>
+                                        <Setter Property="Text" Value="Clear the filter to reorder or drag items."/>
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding SortByRecent}" Value="True">
                                         <Setter Property="Text" Value="Last opened first; Windows key restores the custom group order."/>
@@ -452,7 +452,7 @@
                         <TextBlock Text="+" FontSize="34" Foreground="{DynamicResource AccentInk}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <TextBlock Text="No shortcuts to display" FontSize="21" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                    <TextBlock Text="Add a shortcut or group, or change the name filter." Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
+                    <TextBlock Text="Add a shortcut or group, or change the filter." Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
                 </StackPanel>
             </Grid>
         </Grid>

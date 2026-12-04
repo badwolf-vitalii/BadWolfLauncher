@@ -12,7 +12,7 @@
     <!-- WPF owns the process and sets DPI awareness in its manifest;
          WinForms is used only for the tray icon. -->
     <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <AssemblyName>BadWolfLauncher</AssemblyName>
     <RootNamespace>BadWolfLauncher</RootNamespace>
   </PropertyGroup>
