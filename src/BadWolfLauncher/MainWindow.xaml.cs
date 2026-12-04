@@ -172,7 +172,8 @@ public partial class MainWindow : Window, IDisposable
                 _windowsKey = new WindowsKeyHook(handle, () => Dispatcher.BeginInvoke(
                     DispatcherPriority.Input, new Action(() =>
                     {
-                        if (IsActive && IsVisible && !_disposed && !_exiting) ToggleRecentOrder();
+                        if (_windowsKey?.IsForegroundWindow == true && IsVisible && !_disposed && !_exiting)
+                            ToggleRecentOrder();
                     })));
             }
             else
@@ -183,6 +184,8 @@ public partial class MainWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
+            _windowsKey?.Dispose();
+            _windowsKey = null;
             SortOrderButton.ToolTip = "Windows key interception unavailable: " + ex.Message +
                 " Click to toggle the order, or reactivate the launcher to retry.";
             throw;

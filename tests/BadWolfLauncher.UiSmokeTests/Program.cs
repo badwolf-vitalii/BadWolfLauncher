@@ -968,9 +968,9 @@ internal static class Program
         public static NativeInput Win(ushort key, bool up, int marker) => new()
         {
             Type = 1,
-            Data = new NativeInputUnion { Keyboard = new NativeKeyboardInput
+            Data = new NativeInputUnion { Mouse = new NativeMouseInput(), Keyboard = new NativeKeyboardInput
             {
-                VirtualKey = key, Flags = up ? 3u : 1u, ExtraInfo = new UIntPtr((uint)marker)
+                VirtualKey = key, Scan = 0, Flags = up ? 3u : 1u, Time = 0, ExtraInfo = new UIntPtr((uint)marker)
             }}
         };
     }
@@ -997,6 +997,13 @@ internal static class Program
         public int X, Y;
         public uint MouseData, Flags, Time;
         public UIntPtr ExtraInfo;
+
+        public NativeMouseInput()
+        {
+            X = Y = 0;
+            MouseData = Flags = Time = 0;
+            ExtraInfo = UIntPtr.Zero;
+        }
     }
 
     [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW", SetLastError = true)]

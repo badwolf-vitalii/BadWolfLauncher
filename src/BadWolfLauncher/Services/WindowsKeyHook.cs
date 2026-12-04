@@ -67,11 +67,14 @@ internal sealed class WindowsKeyHook : IDisposable
 
     internal bool IsCapturing => _capturing;
     internal int HookThreadId => _thread.ManagedThreadId;
+    internal bool IsForegroundWindow => GetForegroundWindow() == _window;
 
     internal void Refresh()
     {
         if (_disposed) return;
-        _dispatcher.Invoke(InstallOrRefresh, DispatcherPriority.Send);
+        if (!_thread.IsAlive || _dispatcher.HasShutdownStarted)
+            throw new InvalidOperationException("The Windows-key hook thread is no longer running.");
+        _dispatcher.Invoke(InstallOrRefresh, DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(2));
     }
 
     private void InstallOrRefresh()
