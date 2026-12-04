@@ -50,6 +50,7 @@ public partial class MainWindow : Window, IDisposable
     private bool _disposed;
     private bool _loadingRecentFiles;
     private bool _discardRecentFiles;
+    private bool _restoringWebsiteLaunch;
     private int _visibilityGeneration;
 
     internal bool IsLoadingRecentFiles => _loadingRecentFiles;
@@ -296,6 +297,9 @@ public partial class MainWindow : Window, IDisposable
             CancelFilterFocus();
             return;
         }
+        // A failed website launch restores the same visible session rather
+        // than starting a fresh one and losing the user's search/selection.
+        if (_restoringWebsiteLaunch) return;
         // Every newly shown launcher starts with an empty filter.
         _model.Filter = "";
         RequestFilterFocus();
@@ -1033,8 +1037,49 @@ public partial class MainWindow : Window, IDisposable
         TryOperation(() =>
         {
             var plan = _planner.Create(entry, _model.ModeForLaunch(entry), elevated);
-            if (LaunchAndRecord(entry, plan)) HideLauncher();
+            if (entry.Kind == ShortcutKind.Websites)
+                LaunchWebsite(entry, plan);
+            else if (LaunchAndRecord(entry, plan))
+                HideLauncher();
         });
+    }
+
+    internal void LaunchWebsite(Shortcut entry, LaunchPlan plan)
+    {
+        // Hide before handing the URL to the default browser. Hiding an
+        // active WPF window after ShellExecute (especially after recording
+        // history) can interrupt the foreground handoff to an existing
+        // browser window. Let Windows and the browser handle activation;
+        // never guess a browser HWND or steal focus with a delayed retry.
+        var wasVisible = IsVisible;
+        var focused = FocusManager.GetFocusedElement(this) as UIElement;
+        if (wasVisible) HideLauncher();
+        _winDiagnostics?.Write($"UI website handoff begin visible={IsVisible} {_windowsKey?.WindowState}");
+        var accepted = false;
+        try
+        {
+            accepted = LaunchAndRecord(entry, plan);
+        }
+        finally
+        {
+            _winDiagnostics?.Write($"UI website handoff end accepted={accepted} visible={IsVisible} {_windowsKey?.WindowState}");
+            // Restore on cancellation or exception before TryOperation
+            // reports an error. On success there is no second Hide/Activate,
+            // even if the user explicitly reopened us during ShellExecute.
+            if (!accepted && wasVisible && !IsVisible && !_disposed && !_exiting)
+            {
+                _restoringWebsiteLaunch = true;
+                try
+                {
+                    Show();
+                    Activate();
+                    if (focused is not { IsVisible: true, IsEnabled: true, Focusable: true } ||
+                        !focused.Focus())
+                        FocusFilter();
+                }
+                finally { _restoringWebsiteLaunch = false; }
+            }
+        }
     }
 
     private bool LaunchAndRecord(Shortcut entry, LaunchPlan plan)

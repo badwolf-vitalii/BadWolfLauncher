@@ -453,6 +453,7 @@ internal static class Program
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
+            CheckWebsiteFocusHandoff(root);
             CheckArrowNavigation(root);
             CheckRecentOrder(root);
             CheckAltTabAndTags(root);
@@ -1697,6 +1698,88 @@ internal static class Program
         Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
               launched.Count == launchCount + 1 && launched[^1].FileName == url && !window.IsVisible,
               "Successful keyboard launch hides the launcher just like a double click");
+    }
+
+    private static void CheckWebsiteFocusHandoff(string root)
+    {
+        var store = new ShortcutStore(Path.Combine(root, "website-handoff.db"));
+        var model = new MainViewModel(store, new SettingsStore(Path.Combine(root, "website-handoff-settings.json")));
+        var launches = new List<(LaunchPlan Plan, bool Visible)>();
+        var accept = false;
+        var fail = false;
+        var reopen = false;
+        MainWindow? target = null;
+        using var window = new MainWindow(model, launch: plan =>
+        {
+            launches.Add((plan, target!.IsVisible));
+            if (fail) throw new InvalidOperationException("Simulated website launch failure");
+            if (reopen) target.Show();
+            return accept;
+        });
+        target = window;
+        window.ShowActivated = false;
+        window.Left = -10000;
+        window.Top = -10000;
+        window.Show();
+        model.SelectedTab = 2;
+        var first = new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "First site", "", "https://example.com/", null);
+        var selected = new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Second site", "", "https://example.org/", null);
+        model.SaveShortcut(first);
+        model.SaveShortcut(selected);
+        model.Filter = "site";
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == selected.Id);
+        PumpBindings();
+        var filter = (TextBox)window.FindName("FilterBox");
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              launches.Count == 1 && launches[0].Plan.FileName == selected.Target &&
+              !launches[0].Visible && window.IsVisible &&
+              model.Filter == "site" && model.SelectedEntry?.Id == selected.Id &&
+              store.Load().Shortcuts.All(x => x.LastLaunchUtcTicks is null),
+              "A rejected website launch hides before ShellExecute, then restores filter and selection without recording history");
+        PumpBindings();
+        Check(ReferenceEquals(FocusManager.GetFocusedElement(window), filter),
+              "A rejected website launch restores filter focus");
+
+        fail = true;
+        var plan = new LaunchPlanner(new WindowsLauncher(() => model.Settings)).Create(selected, false);
+        var threw = false;
+        try { window.LaunchWebsite(selected, plan); }
+        catch (InvalidOperationException ex) when (ex.Message == "Simulated website launch failure") { threw = true; }
+        Check(threw && launches.Count == 2 && !launches[^1].Visible && window.IsVisible &&
+              model.Filter == "site" && model.SelectedEntry?.Id == selected.Id &&
+              store.Load().Shortcuts.All(x => x.LastLaunchUtcTicks is null),
+              "A thrown website launch restores the launcher before reporting the original error");
+        fail = false;
+        accept = true;
+        window.ActivateClickedShortcut(selected, MouseButton.Left, ModifierKeys.None);
+        Check(launches.Count == 3 && !launches[^1].Visible && !window.IsVisible &&
+              launches[^1].Plan.FileName == selected.Target &&
+              store.Load().Shortcuts.Single(x => x.Id == selected.Id).LastLaunchUtcTicks is not null,
+              "Mouse website launch hands off only after hiding and records the accepted launch once");
+
+        window.Show();
+        PumpBindings();
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == first.Id);
+        reopen = true;
+        window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter);
+        Check(launches.Count == 4 && !launches[^1].Visible && window.IsVisible,
+              "An explicit reopen during a website handoff is not undone by a late hide");
+        reopen = false;
+        window.Hide();
+        window.Show();
+        PumpBindings();
+
+        model.SelectedTab = 3;
+        var exe = Path.Combine(root, "website-handoff-app.exe");
+        File.WriteAllText(exe, "Test fixture; never executed.");
+        var application = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Application", "", exe, null);
+        model.SaveShortcut(application);
+        window.ActivateClickedShortcut(application, MouseButton.Left, ModifierKeys.None);
+        Check(launches.Count == 5 && launches[^1].Visible && !window.IsVisible &&
+              launches[^1].Plan.FileName == exe,
+              "Non-website shortcuts retain launch-before-hide behavior");
     }
 
     private static void CheckHotkeyPunctuation(string root)
