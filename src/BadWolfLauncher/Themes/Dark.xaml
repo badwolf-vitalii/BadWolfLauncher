@@ -16,6 +16,7 @@
     <SolidColorBrush x:Key="DisabledSurface" Color="#242E40"/>
     <SolidColorBrush x:Key="GroupSurface" Color="#25334A"/>
     <SolidColorBrush x:Key="IconSurface" Color="#2A384E"/>
+    <Color x:Key="WebsiteIconBackdrop">#FFF1F4FA</Color>
     <SolidColorBrush x:Key="DangerInk" Color="#FF9BAB"/>
     <SolidColorBrush x:Key="ScrollGrip" Color="#64748B"/>
     <SolidColorBrush x:Key="ScrollHover" Color="#879AB5"/>

@@ -457,6 +457,7 @@ internal static class Program
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
+            CheckWebsiteIconContrast(root);
             CheckWebsiteFavicons(root);
             CheckWebsiteFocusPolicy();
             CheckFirefoxRemoteFocusRecovery();
@@ -1755,6 +1756,98 @@ internal static class Program
             _requests.Enqueue(request.RequestUri!.AbsoluteUri);
             return send(request, cancellationToken);
         }
+    }
+
+    private static void CheckWebsiteIconContrast(string root)
+    {
+        const int size = 32;
+        var backing = Color.FromRgb(241, 244, 250);
+        // Dark circular mark with an inner transparent cut-out connected
+        // to the exterior, similar to the GitHub favicon.
+        BitmapSource MakeIcon(Color color, bool opaque = false)
+        {
+            var data = new byte[size * size * 4];
+            for (var y = 0; y < size; y++)
+            for (var x = 0; x < size; x++)
+            {
+                var dx = x - 15.5;
+                var dy = y - 15.5;
+                var circle = dx * dx + dy * dy <= 12 * 12;
+                var cutout = dx * dx + (y - 14) * (y - 14) <= 5 * 5 ||
+                    (x >= 13 && x <= 18 && y >= 14);
+                if (!opaque && (!circle || cutout)) continue;
+                var i = (y * size + x) * 4;
+                data[i] = color.B; data[i + 1] = color.G; data[i + 2] = color.R; data[i + 3] = 255;
+            }
+            var bitmap = BitmapSource.Create(size, size, 96, 96, PixelFormats.Pbgra32, null, data, size * 4);
+            bitmap.Freeze();
+            return bitmap;
+        }
+
+        static Color Pixel(BitmapSource image, int x, int y)
+        {
+            var pixel = new byte[4];
+            image.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+            return Color.FromArgb(pixel[3], pixel[2], pixel[1], pixel[0]);
+        }
+
+        var original = MakeIcon(Color.FromRgb(24, 28, 33));
+        var enhanced = WebsiteIconContrast.Create(original, backing);
+        Check(enhanced.IsFrozen && !ReferenceEquals(enhanced, original) &&
+              Pixel(enhanced, 15, 14) == backing && Pixel(enhanced, 15, 23) == backing &&
+              Pixel(enhanced, 0, 0).A == 0 && Pixel(enhanced, 31, 31).A == 0,
+              "Dark favicon fills internal transparent cut-outs, including an open notch, without an opaque square");
+        Check(Pixel(enhanced, 9, 15) == Pixel(original, 9, 15) &&
+              Pixel(original, 15, 14).A == 0 && Pixel(original, 15, 23).A == 0,
+              "Backing preserves opaque brand pixels and the immutable original");
+        var bright = MakeIcon(Colors.White);
+        var opaque = MakeIcon(Colors.Black, opaque: true);
+        Check(ReferenceEquals(WebsiteIconContrast.Create(bright, backing), bright) &&
+              ReferenceEquals(WebsiteIconContrast.Create(opaque, backing), opaque) &&
+              ReferenceEquals(WebsiteIconContrast.Create(original, Colors.Transparent), original),
+              "Bright logos, opaque favicons and the light theme keep their original image");
+
+        var converter = new WebsiteIconContrastConverter();
+        var first = converter.Convert(new object[] { original, backing }, typeof(ImageSource), null!, CultureInfo.InvariantCulture);
+        var second = converter.Convert(new object[] { original, backing }, typeof(ImageSource), null!, CultureInfo.InvariantCulture);
+        Check(ReferenceEquals(first, second) &&
+              ReferenceEquals(converter.Convert(new object[] { original, Colors.Transparent }, typeof(ImageSource), null!, CultureInfo.InvariantCulture), original),
+              "Theme-specific variants are reused without changing the source bitmap");
+
+        // Test the actual WPF card and dynamic theme resource, not merely
+        // the pixel helper. No real network requests are needed.
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "favicon-theme.db")),
+            new SettingsStore(Path.Combine(root, "favicon-theme-settings.json")));
+        model.SelectedTab = 2;
+        model.SaveShortcut(new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Dark website icon", "", "https://example.test/", null));
+        using var window = new MainWindow(model, launch: _ => false)
+        {
+            ShowActivated = false, Left = -10000, Top = -10000
+        };
+        ThemeManager.Apply(LauncherTheme.Light);
+        window.Show();
+        var row = model.VisibleRows.Single(x => x.IsShortcut);
+        row.WebsiteIcon = original;
+        window.UpdateLayout();
+        PumpBindings();
+        var list = (ListBox)window.FindName("LibraryList");
+        Image CardImage() => VisualDescendants(list).OfType<Image>().Single(image => ReferenceEquals(image.DataContext, row));
+        var cardImage = CardImage();
+        Check(ReferenceEquals(cardImage.Source, original), "Light-theme website card displays original favicon");
+        ThemeManager.Apply(LauncherTheme.Dark);
+        PumpBindings();
+        window.UpdateLayout();
+        Check(CardImage().Source is BitmapSource displayed && Pixel(displayed, 15, 14) == backing &&
+              Pixel(displayed, 0, 0).A == 0 && ReferenceEquals(row.WebsiteIcon, original),
+              "Switching to dark theme updates existing favicon cards with silhouette backing");
+        ThemeManager.Apply(LauncherTheme.Light);
+        PumpBindings();
+        Check(ReferenceEquals(CardImage().Source, original),
+              "Switching back to light theme restores the original without downloading again");
+        row.WebsiteIcon = null;
+        PumpBindings();
+        Check(CardImage().Source is not null, "Missing website favicon still uses the existing shell fallback");
+        ThemeManager.Apply(model.Settings.Theme);
     }
 
     private static void CheckWebsiteFavicons(string root)
