@@ -34,6 +34,7 @@ public partial class MainWindow : Window, IDisposable
     private GlobalHotkey? _hotkey;
     private WindowsKeyHook? _windowsKey;
     private WindowsKeyDiagnostics? _winDiagnostics;
+    private WebsiteFocusTrace? _websiteFocusTrace;
     private Forms.NotifyIcon? _tray;
     private System.Drawing.Icon? _trayIcon;
     private Forms.ContextMenuStrip? _menu;
@@ -105,6 +106,8 @@ public partial class MainWindow : Window, IDisposable
         var diagnosticPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "BadWolfLauncher", "windows-key-diagnostics.log");
         _winDiagnostics = new WindowsKeyDiagnostics(diagnosticPath);
+        _websiteFocusTrace = new WebsiteFocusTrace(Dispatcher,
+            NativeWebsiteFocusApi.DescribeForeground, TraceWebsiteFocus);
         _winDiagnostics.Write($"START build={typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion} " +
             $"pid={Environment.ProcessId} OS={Environment.OSVersion.Version} main=0x{handle.ToInt64():X} " +
             $"keyboardBackend=WH_KEYBOARD_LL modifierHotkey={_model.Settings.EnableModifierHotkey}");
@@ -301,6 +304,7 @@ public partial class MainWindow : Window, IDisposable
             CancelFilterFocus();
             return;
         }
+        _websiteFocusTrace?.Stop("launcher reopened");
         // Every newly shown launcher starts with an empty filter.
         _model.Filter = "";
         RequestFilterFocus();
@@ -1051,6 +1055,7 @@ public partial class MainWindow : Window, IDisposable
         // the URL. Hiding it first can lose the right to activate a browser.
         // Transfer foreground before hiding or writing launch history.
         var generation = _visibilityGeneration;
+        _websiteFocusTrace?.Stop("next website launch");
         CancelFilterFocus();
         Action? complete = null;
         try
@@ -1062,8 +1067,13 @@ public partial class MainWindow : Window, IDisposable
 
         var accepted = false;
         TraceWebsiteFocus($"UI website handoff begin visible={IsVisible} {_windowsKey?.WindowState}");
+        _websiteFocusTrace?.Mark("before Shell");
         try { accepted = _launch(plan); }
-        finally { TraceWebsiteFocus($"UI website Shell returned accepted={accepted} visible={IsVisible} {_windowsKey?.WindowState}"); }
+        finally
+        {
+            TraceWebsiteFocus($"UI website Shell returned accepted={accepted} visible={IsVisible} {_windowsKey?.WindowState}");
+            _websiteFocusTrace?.Mark("after Shell");
+        }
         if (!accepted) return; // Filter, selection and focus remain unchanged.
 
         // Do not hide or activate anything on behalf of an earlier session
@@ -1072,11 +1082,16 @@ public partial class MainWindow : Window, IDisposable
         {
             try { complete?.Invoke(); }
             catch (Exception ex) { TraceWebsiteFocus("WEB activation failed: " + ex.GetType().Name); }
+            _websiteFocusTrace?.Mark("after activation request");
             if (generation == _visibilityGeneration && IsVisible && !_disposed && !_exiting)
                 HideLauncher();
         }
         TraceWebsiteFocus($"UI website handoff end visible={IsVisible} {_windowsKey?.WindowState}");
+        _websiteFocusTrace?.Mark("after hide");
         RecordAcceptedLaunch(entry);
+        _websiteFocusTrace?.Mark("after history write");
+        if (!IsVisible && !_disposed && !_exiting)
+            _websiteFocusTrace?.Start();
     }
 
     private void TraceWebsiteFocus(string message) => _winDiagnostics?.Write(message);
@@ -1320,6 +1335,7 @@ public partial class MainWindow : Window, IDisposable
         _model.Error -= ShowError;
         _model.PropertyChanged -= Model_PropertyChanged;
         _windowsKey?.Dispose();
+        _websiteFocusTrace?.Dispose();
         _winDiagnostics?.Write("END");
         _winDiagnostics?.Dispose();
         _hotkey?.Dispose();

@@ -454,6 +454,7 @@ internal static class Program
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
             CheckWebsiteFocusPolicy();
+            CheckWebsiteFocusTrace();
             CheckWebsiteFocusHandoff(root);
             CheckArrowNavigation(root);
             CheckRecentOrder(root);
@@ -1796,6 +1797,30 @@ internal static class Program
         Check(api.Activations.Count == 2, "Recheck foreground after refreshing the browser candidates");
         Check(logs.All(line => !line.Contains("https://", StringComparison.Ordinal)),
               "Focus diagnostics contain no website URLs");
+    }
+
+    private static void CheckWebsiteFocusTrace()
+    {
+        var lines = new List<string>();
+        var state = "foreground=0x101 exe=firefox.exe focus=0x101";
+        using var trace = new WebsiteFocusTrace(Dispatcher.CurrentDispatcher, () => state, lines.Add,
+            TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(160));
+        trace.Mark("before Shell");
+        trace.Start();
+        Check(trace.IsRunning && lines.Any(x => x.Contains("watch +0ms") && x.Contains("firefox.exe")),
+              "Website focus trace starts with an immediate native-style snapshot");
+        state = "foreground=0x202 exe=explorer.exe focus=0x0";
+        PumpUntil(() => !trace.IsRunning);
+        Check(lines.Any(x => x.Contains("watch +") && x.Contains("explorer.exe")) &&
+              lines.Any(x => x.Contains("end (completed)")),
+              "Website focus trace records subsequent focus changes and stops after the observation period");
+        trace.Start();
+        trace.Stop("launcher reopened");
+        Check(!trace.IsRunning && lines[^1].Contains("end (launcher reopened)"),
+              "Reopening the launcher stops the previous observation immediately");
+        var snapshot = NativeWebsiteFocusApi.DescribeForeground();
+        Check(snapshot.StartsWith("foreground", StringComparison.Ordinal),
+              "Native foreground observation reads GUI state without changing the active window");
     }
 
     private static void CheckWebsiteFocusHandoff(string root)

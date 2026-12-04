@@ -96,6 +96,37 @@ internal sealed class WebsiteForegroundHandoff(IWebsiteFocusApi api)
 internal sealed class NativeWebsiteFocusApi : IWebsiteFocusApi
 {
     public IntPtr Foreground => GetForegroundWindow();
+
+    // Foreground HWND alone does not establish keyboard focus. Inspect the
+    // foreground GUI thread without attaching input queues or changing focus.
+    internal static string DescribeForeground()
+    {
+        var foreground = GetForegroundWindow();
+        if (foreground == IntPtr.Zero) return "foreground=0x0 focus=unknown";
+        var thread = GetWindowThreadProcessId(foreground, out var pid);
+        var state = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+        var ok = thread != 0 && GetGUIThreadInfo(thread, ref state);
+        var error = ok ? 0 : Marshal.GetLastWin32Error();
+        var next = GetForegroundWindow();
+        if (next != foreground)
+            return $"foreground transition=0x{foreground.ToInt64():X}->0x{next.ToInt64():X}";
+        var executable = Path.GetFileName(ReadExecutable(pid)) ?? "unknown";
+        var description = $"foreground=0x{foreground.ToInt64():X} pid={pid} exe={executable} thread={thread} class={WindowClass(foreground)}";
+        if (!ok) return description + $" focus=unknown guiError={error}";
+        var root = state.Focus == IntPtr.Zero ? IntPtr.Zero : GetAncestor(state.Focus, 2);
+        _ = GetWindowThreadProcessId(state.Focus, out var focusPid);
+        return description + $" active=0x{state.Active.ToInt64():X} focus=0x{state.Focus.ToInt64():X} " +
+            $"focusRoot=0x{root.ToInt64():X} focusPid={focusPid} focusClass={WindowClass(state.Focus)} " +
+            $"capture=0x{state.Capture.ToInt64():X} menu=0x{state.MenuOwner.ToInt64():X} flags=0x{state.Flags:X}";
+    }
+
+    private static string WindowClass(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return "-";
+        var value = new StringBuilder(256);
+        return GetClassName(hwnd, value, value.Capacity) > 0 ? value.ToString() : "unknown";
+    }
+
     public string? ResolveExecutable(string url) => WindowsLauncher.ResolveWebsiteExecutable(url);
 
     public IReadOnlyList<WebsiteWindow> FindWindows(string executable)
@@ -159,6 +190,21 @@ internal sealed class NativeWebsiteFocusApi : IWebsiteFocusApi
         if (foreground == target.Handle) return true;
         return foreground == source && SetForegroundWindow(target.Handle);
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public uint Size, Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public Rect CaretRect;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetClassNameW")]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder className, int size);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect { public int Left, Top, Right, Bottom; }
