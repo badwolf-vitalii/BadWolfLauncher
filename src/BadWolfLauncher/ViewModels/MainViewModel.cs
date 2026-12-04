@@ -42,6 +42,7 @@ internal sealed class MainViewModel : NotifyModel
     private readonly string _backupDirectory;
     private LauncherState _state;
     private int _selectedTab;
+    private bool _sortByRecent;
     private string _filter = "";
     private IReadOnlyList<TreeRowViewModel> _visibleRows = Array.Empty<TreeRowViewModel>();
     private TreeRowViewModel? _selectedRow;
@@ -98,6 +99,30 @@ internal sealed class MainViewModel : NotifyModel
     }
 
     public bool IsFiltering => !string.IsNullOrWhiteSpace(Filter);
+    public bool SortByRecent => _sortByRecent;
+    public string SortModeLabel => SortByRecent ? "Order: Recent" : "Order: Custom";
+    public bool CanArrange => !IsFiltering && !SortByRecent;
+
+    public void ToggleRecentOrder()
+    {
+        var selected = SelectedRow?.Id;
+        var mode = CurrentMode;
+        _sortByRecent = !_sortByRecent;
+        Changed(nameof(SortByRecent));
+        Changed(nameof(SortModeLabel));
+        Refresh(selected);
+        if (selected is Guid id && SelectedRow?.Id == id) CurrentMode = mode;
+    }
+
+    public void RecordLaunch(Guid id, long? utcTicks = null)
+    {
+        var ticks = utcTicks ?? DateTime.UtcNow.Ticks;
+        var next = _state.RecordLaunch(id, ticks);
+        // A single SQL update avoids rewriting the entire library on launch.
+        _store.RecordLaunch(id, ticks);
+        _state = next;
+        if (SortByRecent) Refresh(SelectedRow?.Id);
+    }
     public bool ShowModes => Kind is ShortcutKind.Folders or ShortcutKind.Files;
     public IReadOnlyList<ModeOption> Modes => LaunchModes.Available(Kind)
         .Select(x => new ModeOption(x, WindowsLauncher.DisplayName(x))).ToArray();
@@ -160,7 +185,7 @@ internal sealed class MainViewModel : NotifyModel
     public Shortcut? SelectedEntry => SelectedRow?.Shortcut;
     public bool HasSelection => SelectedRow is not null;
     public bool HasShortcutSelection => SelectedEntry is not null;
-    public bool CanReorder => HasSelection && !IsFiltering;
+    public bool CanReorder => HasSelection && CanArrange;
     public string AddGroupLabel => SelectedRow?.IsGroup == true ? "+ Subgroup" : "+ Group";
     public Guid? SelectedParent => SelectedRow is { } row ? row.IsGroup ? row.Id : row.Item.ParentId : null;
     public IReadOnlyList<ShortcutGroup> Groups => _state.Groups.Where(x => x.Kind == Kind)
@@ -177,7 +202,7 @@ internal sealed class MainViewModel : NotifyModel
 
     public void ToggleGroup(Guid id)
     {
-        if (IsFiltering) return;
+        if (!CanArrange) return;
         try
         {
             var group = _state.Groups.Single(x => x.Id == id);
@@ -195,7 +220,7 @@ internal sealed class MainViewModel : NotifyModel
 
     public bool CanDrop(Guid id, Guid? targetId, DropPlacement placement)
     {
-        if (IsFiltering) return false;
+        if (!CanArrange) return false;
         try
         {
             if (_state.Find(id).Kind != Kind) return false;
@@ -207,7 +232,7 @@ internal sealed class MainViewModel : NotifyModel
 
     public void Drop(Guid id, Guid? targetId, DropPlacement placement)
     {
-        if (IsFiltering || _state.Find(id).Kind != Kind) return;
+        if (!CanArrange || _state.Find(id).Kind != Kind) return;
         var next = _state.Drop(id, targetId, placement);
         var destination = next.Find(id).ParentId;
         Commit(ExpandAncestors(next, destination), id);
@@ -292,6 +317,17 @@ internal sealed class MainViewModel : NotifyModel
     private void Refresh(Guid? select = null)
     {
         SelectedRow = null;
+        if (SortByRecent)
+        {
+            var recent = _state.InRecentOrder(Kind, Filter).Select(entry =>
+                new TreeRowViewModel(new TreeItem(entry.Id, entry.Kind, entry.GroupId, entry.SortOrder, false),
+                    entry, null, 0, false)).ToArray();
+            VisibleRows = recent;
+            SelectedRow = recent.FirstOrDefault(row => row.Id == select);
+            Changed(nameof(CanArrange));
+            Changed(nameof(CanReorder));
+            return;
+        }
         var filtering = IsFiltering;
         var groups = _state.Groups.Where(x => x.Kind == Kind).ToDictionary(x => x.Id);
         var shortcuts = _state.Shortcuts.Where(x => x.Kind == Kind).ToDictionary(x => x.Id);
@@ -310,6 +346,7 @@ internal sealed class MainViewModel : NotifyModel
         AddRows(null, 0);
         VisibleRows = rows;
         SelectedRow = rows.FirstOrDefault(x => x.Id == select);
+        Changed(nameof(CanArrange));
         Changed(nameof(CanReorder));
 
         void AddRows(Guid? parent, int depth)

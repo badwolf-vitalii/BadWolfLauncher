@@ -43,7 +43,7 @@
             <Grid Margin="10,4">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Button Content="{Binding Chevron}" Click="ToggleGroup_Click" Width="28" Height="28" Padding="0" Margin="0"
-                        MinHeight="0" FontSize="18" VerticalAlignment="Center" ToolTip="Expand or collapse group"/>
+                        MinHeight="0" FontSize="18" VerticalAlignment="Center" ToolTip="Expand or collapse group (Left to collapse, Right to expand)"/>
                 <Viewbox Grid.Column="1" Width="22" Height="22" VerticalAlignment="Center">
                     <Path Data="M 0,4 L 0,20 L 24,20 L 24,6 L 11,6 L 9,3 L 1,3 Z" Fill="{DynamicResource FolderInk}" Stretch="Uniform"/>
                 </Viewbox>
@@ -252,10 +252,12 @@
                         BorderThickness="1" CornerRadius="8" Padding="7,5">
                     <StackPanel>
                         <WrapPanel VerticalAlignment="Center">
-                            <TextBlock Text="Filter by name" ToolTip="Focus name filter (F3). Down selects the first visible shortcut." FontSize="12" VerticalAlignment="Center" Margin="0,0,7,3" Foreground="{DynamicResource Muted}"/>
-                            <TextBox x:Name="FilterBox" Width="210" Margin="0,0,5,3" Style="{StaticResource CompactFilter}" AutomationProperties.Name="Filter by name" AutomationProperties.AcceleratorKey="F3" ToolTip="Focus name filter (F3). Down selects the first visible shortcut."
+                            <TextBlock Text="Filter by name" ToolTip="Focus name filter (F3). Down selects the first visible shortcut; Enter opens it; Shift+Enter opens it as administrator where applicable." FontSize="12" VerticalAlignment="Center" Margin="0,0,7,3" Foreground="{DynamicResource Muted}"/>
+                            <TextBox x:Name="FilterBox" Width="210" Margin="0,0,5,3" Style="{StaticResource CompactFilter}" AutomationProperties.Name="Filter by name" AutomationProperties.AcceleratorKey="F3" ToolTip="Focus name filter (F3). Down selects the first visible shortcut; Enter opens it; Shift+Enter opens it as administrator where applicable."
                                      Text="{Binding Filter, UpdateSourceTrigger=PropertyChanged}"/>
                             <Button Style="{StaticResource CompactButton}" Content="Clear" Click="ClearFilter_Click"/>
+                            <Button x:Name="SortOrderButton" Style="{StaticResource CompactButton}" Content="{Binding SortModeLabel}"
+                                    Click="SortOrder_Click" ToolTip="Toggle custom/recent launch order (Windows key)."/>
                             <Button x:Name="AddShortcutButton" Content="+ Shortcut" Click="Add_Click" Style="{StaticResource CompactPrimaryButton}"
                                     ToolTip="Add shortcut (Ctrl+N)" AutomationProperties.AcceleratorKey="Ctrl+N"/>
                             <Button Style="{StaticResource CompactButton}" Content="Edit" Click="Edit_Click" ToolTip="Edit selected shortcut or group (F2)" AutomationProperties.AcceleratorKey="F2" IsEnabled="{Binding HasSelection}"/>
@@ -336,8 +338,11 @@
                                     <Setter Property="Background" Value="{DynamicResource SelectedSurface}"/>
                                     <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
                                 </Trigger>
-                                <DataTrigger Binding="{Binding IsFiltering}" Value="True">
+                                <DataTrigger Binding="{Binding CanArrange}" Value="False">
                                     <Setter Property="Opacity" Value="0.65"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding SortByRecent}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
@@ -353,6 +358,9 @@
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding IsFiltering}" Value="True">
                                         <Setter Property="Text" Value="Clear the name filter to reorder or drag items."/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding SortByRecent}" Value="True">
+                                        <Setter Property="Text" Value="Last opened first; Windows key restores the custom group order."/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -458,7 +466,7 @@
                            TextWrapping="Wrap" Margin="0,0,18,0" VerticalAlignment="Center"/>
                 <TextBlock x:Name="FooterKeyboardHint" Grid.Column="1"
                            Text="Zoom: 100%"
-                           ToolTip="Down from filter: select first shortcut; arrow keys: navigate cards; Enter: open selected shortcut; Shift+Enter: open as administrator; Alt+Enter or Alt+double left-click: recent files (Applications); Ctrl+1–4: switch tabs; F2: edit; F3: filter; F10: settings; Ctrl+N: add shortcut; Ctrl+Shift+N: add group; Del: delete; Ctrl+C: copy shortcut; Ctrl+Left/Right: reorder; Alt+number: Open with; Ctrl+mouse wheel: zoom; Ctrl+0: reset zoom; Esc: hide."
+                           ToolTip="Windows key: toggle recent/custom order; Down from filter: select first shortcut; arrow keys: navigate cards; Left/Right on group: collapse/expand; Enter: open first visible shortcut from filter or selected shortcut from library; Shift+Enter: open as administrator; Alt+Enter or Alt+double left-click: recent files (Applications); Ctrl+1–4: switch tabs; F2: edit; F3: filter; F10: settings; Ctrl+N: add shortcut; Ctrl+Shift+N: add group; Del: delete; Ctrl+C: copy shortcut; Ctrl+Left/Right: reorder; Alt+number: Open with; Ctrl+mouse wheel: zoom; Ctrl+0: reset zoom; Esc: hide."
                            Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Right"
                            VerticalAlignment="Center"/>
             </Grid>

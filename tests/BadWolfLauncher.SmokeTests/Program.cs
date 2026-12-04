@@ -55,6 +55,7 @@ try
     CheckApplicationArguments(root, exe, file);
     CheckGitExtensions(root);
     CheckSettingsArchive(root, exe);
+    CheckRecentLaunchOrder(root, folder, file, exe);
 
     var settingsPath = Path.Combine(root, "settings.json");
     var settingsStore = new SettingsStore(settingsPath);
@@ -189,6 +190,66 @@ static void CheckGitExtensions(string root)
           "Git Extensions preference survives export and import");
 }
 
+static void CheckRecentLaunchOrder(string root, string folder, string file, string exe)
+{
+    var dbPath = Path.Combine(root, "recent-order.db");
+    var store = new ShortcutStore(dbPath);
+    var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Closed group", false);
+    var a = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Never used", "", folder, null);
+    var b = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Recently used", "", folder, group.Id);
+    var c = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Older used", "", folder, null);
+    var other = new Shortcut(Guid.NewGuid(), ShortcutKind.Files, "File", "", file, null);
+    var state = LauncherState.Empty.SaveGroup(group).SaveShortcut(a).SaveShortcut(b).SaveShortcut(c).SaveShortcut(other);
+    store.Save(state);
+    // Simulate a genuine schema 3 database without recency data.
+    using (var connection = new SqliteConnection("Data Source=" + dbPath + ";Pooling=False"))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; PRAGMA user_version=3;";
+        command.ExecuteNonQuery();
+    }
+    store = new ShortcutStore(dbPath);
+    var migrated = store.Load();
+    Check(migrated.Shortcuts.OrderBy(x => x.Id).SequenceEqual(state.Shortcuts.OrderBy(x => x.Id)) &&
+          migrated.Groups.SequenceEqual(state.Groups), "Schema 4 migration preserves all previous shortcuts and groups");
+    var now = DateTime.UtcNow.Ticks;
+    store.RecordLaunch(c.Id, now - 10);
+    store.RecordLaunch(b.Id, now);
+    store.RecordLaunch(other.Id, now + 10);
+    var loaded = store.Load();
+    Check(loaded.InRecentOrder(ShortcutKind.Folders, "").Select(x => x.Id).SequenceEqual(new[] { b.Id, c.Id, a.Id }),
+          "Recent order is newest first across collapsed groups, never-used last, and scoped to the current tab");
+    Check(loaded.InRecentOrder(ShortcutKind.Folders, "used").Select(x => x.Id).SequenceEqual(new[] { b.Id, c.Id, a.Id }),
+          "Recent order honors the name filter");
+    Check(loaded.InRecentOrder(ShortcutKind.Folders, "older").Single().Id == c.Id,
+          "Filtering skips nonmatching recent entries");
+    Check(loaded.Children(ShortcutKind.Folders, null).Select(x => x.Id)
+              .SequenceEqual(state.Children(ShortcutKind.Folders, null).Select(x => x.Id)) &&
+          !loaded.Groups.Single().IsExpanded, "Recording launches never changes custom order or group expansion");
+    var updated = loaded.SaveShortcut(b with { Name = "Renamed" });
+    Check(updated.Shortcuts.Single(x => x.Id == b.Id).LastLaunchUtcTicks == now,
+          "Editing a shortcut preserves its launch history");
+    store.Save(updated);
+    Check(store.Load().Shortcuts.Single(x => x.Id == b.Id).LastLaunchUtcTicks == now,
+          "Normal library writes preserve recency");
+    var archive = Path.Combine(root, "recent-order.json");
+    ShortcutExchange.Export(archive, store.Load(), new LauncherSettings());
+    Check(ShortcutExchange.Import(archive).Data.Shortcuts.Single(x => x.Id == b.Id).LastLaunchUtcTicks == now,
+          "The existing archive format round-trips optional recency data");
+    var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(archive))!;
+    foreach (var item in json["Data"]!["Shortcuts"]!.AsArray())
+        item!.AsObject().Remove("LastLaunchUtcTicks");
+    File.WriteAllText(archive, json.ToJsonString());
+    Check(ShortcutExchange.Import(archive).Data.Shortcuts.All(x => x.LastLaunchUtcTicks is null),
+          "Older archives without recency remain compatible");
+    Throws<ArgumentOutOfRangeException>(() => store.RecordLaunch(b.Id, -1));
+    Throws<InvalidOperationException>(() => store.RecordLaunch(Guid.NewGuid(), now));
+    store.RecordLaunch(a.Id, now + 20);
+    Check(store.Load().InRecentOrder(ShortcutKind.Folders, "").First().Id == a.Id,
+          "A subsequent successful launch moves an item to the front");
+}
+
 static void CheckSettingsArchive(string root, string exe)
 {
     var archivePath = Path.Combine(root, "full-backup.json");
@@ -279,7 +340,7 @@ static void CheckApplicationArguments(string root, string exe, string file)
     {
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN launch_arguments; PRAGMA user_version=2;";
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; ALTER TABLE shortcuts DROP COLUMN launch_arguments; PRAGMA user_version=2;";
         command.ExecuteNonQuery();
     }
     store = new ShortcutStore(dbPath);
@@ -345,7 +406,7 @@ static void CheckLaunchPreferences(string root, string folder, string file, stri
     {
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN launch_arguments; ALTER TABLE shortcuts DROP COLUMN preferred_mode; PRAGMA user_version=1;";
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; ALTER TABLE shortcuts DROP COLUMN launch_arguments; ALTER TABLE shortcuts DROP COLUMN preferred_mode; PRAGMA user_version=1;";
         command.ExecuteNonQuery();
     }
     store = new ShortcutStore(dbPath);

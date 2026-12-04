@@ -419,29 +419,27 @@ internal static class Program
                   !Release(ctrl) && !Release(alt) && Release(win),
                   "A cancellation without a key-up does not poison future gestures");
 
-            Check(ModifierHotkey.NormalizeKey(0x11, 0x1D, 0) == ctrl &&
-                  ModifierHotkey.NormalizeKey(0x11, 0x1D, 2) == 0xA3 &&
-                  ModifierHotkey.NormalizeKey(0x12, 0x38, 0) == alt &&
-                  ModifierHotkey.NormalizeKey(0x12, 0x38, 2) == 0xA5,
-                  "Raw Input normalizes left and right Ctrl/Alt independently");
-            Check(ModifierHotkey.NormalizeKey(0x10, 0x36, 0) == 0xA1 &&
-                  ModifierHotkey.NormalizeKey(0x11, 0x1D, 4) == 0x13 &&
-                  ModifierHotkey.NormalizeKey(f9, 0x43, 0) == f9,
-                  "Raw Input preserves cancellation keys and does not mistake Pause for Ctrl");
+            Check(WindowsKeyHook.NormalizeKey(0x11, 0x1D, 0) == ctrl &&
+                  WindowsKeyHook.NormalizeKey(0x11, 0x1D, 1) == 0xA3 &&
+                  WindowsKeyHook.NormalizeKey(0x12, 0x38, 0) == alt &&
+                  WindowsKeyHook.NormalizeKey(0x12, 0x38, 1) == 0xA5,
+                  "Low-level hook normalizes left and right Ctrl/Alt independently");
+            Check(WindowsKeyHook.NormalizeKey(0x10, 0x36, 0) == 0xA1 &&
+                  WindowsKeyHook.NormalizeKey(0x13, 0x45, 0) == 0x13 &&
+                  WindowsKeyHook.NormalizeKey(f9, 0x43, 0) == f9,
+                  "Low-level hook preserves cancellation keys and Pause");
 
-            // Register only against a temporary HWND; never inject or send
-            // real keyboard events during automated tests.
             using (var inputWindow = new System.Windows.Interop.HwndSource(
-                new System.Windows.Interop.HwndSourceParameters("BadWolfLauncher raw input smoke test")
+                new System.Windows.Interop.HwndSourceParameters("BadWolfLauncher shared hook smoke test")
                 { Width = 1, Height = 1, WindowStyle = 0 }))
-            using (var modifierMonitor = new ModifierHotkey(inputWindow, () => { }))
+            using (var modifierMonitor = new WindowsKeyHook(inputWindow.Handle, () => { }))
             {
-                modifierMonitor.SetEnabled(true);
-                Check(modifierMonitor.Enabled, "Raw Input registration succeeds");
-                modifierMonitor.SetEnabled(false);
-                Check(!modifierMonitor.Enabled, "Raw Input registration can be removed");
-                modifierMonitor.SetEnabled(true);
-                Check(modifierMonitor.Enabled, "Raw Input can be re-enabled");
+                modifierMonitor.SetModifierEnabled(true);
+                Check(modifierMonitor.ModifierEnabled, "Shared hook can enable modifier-only shortcut");
+                modifierMonitor.SetModifierEnabled(false);
+                Check(!modifierMonitor.ModifierEnabled, "Shared hook disables modifier shortcut independently");
+                modifierMonitor.SetModifierEnabled(true);
+                Check(modifierMonitor.ModifierEnabled, "Shared hook can re-enable modifier-only shortcut");
             }
 
             CheckHotkeyPunctuation(root);
@@ -451,6 +449,10 @@ internal static class Program
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
             CheckArrowNavigation(root);
+            CheckRecentOrder(root);
+            CheckConfiguredWinHotkey();
+            CheckWindowsKeyGesture(root);
+            CheckWindowsKeyDiagnostics(root);
             CheckRecentFiles(root);
             CheckLibraryAndSettingsImport(root);
             var settingsEditor = new SettingsEditor(new LauncherSettings { EnableModifierHotkey = false, ZoomPercent = 130 }, _ => { });
@@ -677,7 +679,8 @@ internal static class Program
         string? queriedTarget = null;
         using var releaseRead = new ManualResetEventSlim(true);
         using var readStarted = new ManualResetEventSlim(false);
-        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "recent-files.db")),
+        var recentStore = new ShortcutStore(Path.Combine(root, "recent-files.db"));
+        var model = new MainViewModel(recentStore,
             new SettingsStore(Path.Combine(root, "recent-files-settings.json")));
         using var window = new MainWindow(model, plan => { launches.Add(plan); return true; }, entry =>
         {
@@ -719,7 +722,7 @@ internal static class Program
               "The indicator stays visible while the dispatcher processes events");
         window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false);
         window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt);
-        window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false);
+        window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, null);
         window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.None);
         Check(Volatile.Read(ref reads) == 1 && launches.Count == 0,
               "Additional Recent and launch requests are ignored while busy");
@@ -786,6 +789,8 @@ internal static class Program
         OpenRecentDocument(() => window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false), ModifierKeys.Shift);
         Check(reads == 3 && launches.Count == 1 && launches[0].Elevated && launches[0].Arguments.Last() == firstPath &&
               !window.IsVisible, "Alt+Enter opens the modal Recent dialog and successful launch hides the launcher");
+        Check(recentStore.Load().Shortcuts.Single(x => x.Id == entry.Id).LastLaunchUtcTicks is not null,
+              "A successful Recent Files launch also records its parent application in recent order");
 
         window.Show();
         OpenRecentDocument(() => window.ActivateClickedShortcut(entry, MouseButton.Left, ModifierKeys.Alt), ModifierKeys.None);
@@ -832,9 +837,466 @@ internal static class Program
               "Alt+double left-click outside Applications preserves normal launching");
     }
 
+    private static void CheckConfiguredWinHotkey()
+    {
+        var registration = new RegisteredHotkey(0xC0, 8);
+        var gesture = new ConfiguredHotkeyGesture();
+        gesture.Reset(Array.Empty<int>(), registration);
+        bool Update(int key, bool down) => gesture.Update(key, down, registration);
+        Check(!Update(0x5B, true) && Update(0xC0, true) &&
+              !Update(0xC0, true) && !Update(0xC0, false) && !Update(0x5B, false),
+              "Win+grave matches the registered OEM key once, even when Win is suppressed");
+        Check(!Update(0x5C, true) && !Update(0xA0, true) &&
+              !Update(0xC0, true) && !Update(0xC0, false) &&
+              !Update(0xA0, false) && Update(0xC0, true) &&
+              !Update(0xC0, false) && !Update(0x5C, false),
+              "Right Win works, while unconfigured extra modifiers do not match");
+        Check(!Update(0xC0, true) && !Update(0xC0, false),
+              "Ordinary grave input cannot open the launcher");
+        var other = new RegisteredHotkey(0xC0, 0x0B);
+        gesture.Reset(Array.Empty<int>(), other);
+        Check(!gesture.Update(0xA2, true, other) && !gesture.Update(0xA5, true, other) &&
+              !gesture.Update(0x5C, true, other) && gesture.Update(0xC0, true, other),
+              "Configured Ctrl+Alt+Win+grave requires the exact modifier combination");
+        gesture.Reset(new[] { 0x5B, 0xC0 }, registration);
+        Check(!Update(0xC0, true) && !Update(0xC0, false) && Update(0xC0, true),
+              "Refreshing during a held hotkey does not activate on autorepeat");
+        var nonWin = new RegisteredHotkey(0x20, 3);
+        gesture.Reset(new[] { 0xA2, 0xA4 }, nonWin);
+        Check(!gesture.Update(0x20, true, nonWin), "Non-Win hotkeys stay on native RegisterHotKey");
+        registration.NoteHookPress(1000);
+        Check(registration.ConsumeHookPress(1001) && !registration.ConsumeHookPress(1001),
+              "A native WM_HOTKEY duplicate is consumed once");
+        registration.NoteHookPress(2000);
+        Check(!registration.ConsumeHookPress(1999) && registration.ConsumeHookPress(2000),
+              "A prior native message cannot consume a later hook activation");
+        registration.NoteHookPress(3000);
+        Check(!registration.ConsumeHookPress(4000), "Unrelated later native activations are not coalesced");
+    }
+
+    private static void CheckWindowsKeyDiagnostics(string root)
+    {
+        var path = Path.Combine(root, "win-diagnostic-test.log");
+        using (var diagnostics = new WindowsKeyDiagnostics(path))
+        {
+            diagnostics.Write("START test");
+            diagnostics.Write("HOOK Win L down suppress=True");
+            diagnostics.Write("HOOK Win L up suppress=True toggle=True");
+            diagnostics.Write("END");
+        }
+        var contents = File.ReadAllText(path);
+        Check(contents.Contains("START test") && contents.Contains("Win L down") &&
+              contents.Contains("toggle=True") && contents.Contains("END"),
+              "Win diagnostics asynchronously persist lifecycle and decision records before disposal");
+    }
+
+    private static void CheckWindowsKeyGesture(string root)
+    {
+        var gesture = new WindowsKeyGesture();
+        const int left = WindowsKeyGesture.LeftWin, right = WindowsKeyGesture.RightWin;
+        Check(gesture.Update(left, true, false, false) == (false, false) &&
+              gesture.Update(left, false, false, false) == (false, false),
+              "Win outside the foreground launcher passes through to Windows");
+        Check(gesture.Update(left, true, true, false) == (true, false) && gesture.IsCapturing &&
+              gesture.Update(left, true, true, false) == (true, false) &&
+              gesture.Update(left, false, true, false) == (true, true) && !gesture.IsCapturing,
+              "A solo left Win tap suppresses both edges and toggles exactly once despite repeat");
+        Check(gesture.Update(right, true, true, false) == (true, false) &&
+              gesture.Update(right, false, true, false) == (true, true),
+              "Right Win is equivalent to left Win");
+        gesture.Update(left, true, true, false);
+        Check(gesture.Update(0x52, true, true, false) == (true, false) &&
+              gesture.Update(0x52, true, true, false) == (true, false) &&
+              gesture.Update(left, false, true, false) == (true, false) &&
+              gesture.Update(0x52, false, false, false) == (true, false) && !gesture.IsCapturing,
+              "Win-first chords cancel the toggle and cannot become ordinary launcher input");
+        gesture.Update(left, true, true, false);
+        Check(gesture.Update(0x41, true, true, false, alreadyDown: true) == (false, false) &&
+              gesture.Update(left, false, true, false) == (true, false) &&
+              gesture.Update(0x41, false, true, false) == (false, false),
+              "A key already pressed before Win is not captured or left stuck");
+        Check(gesture.Update(left, true, true, true) == (false, false) &&
+              gesture.Update(left, false, true, false) == (false, false),
+              "Modifier-first system chords pass through without toggling");
+        gesture.Update(left, true, true, false);
+        gesture.Cancel();
+        Check(gesture.Update(left, false, false, false) == (true, false) && !gesture.IsCapturing,
+              "Focus loss cancels the toggle but consumes the matching captured release");
+        gesture.Update(left, true, false, false);
+        Check(gesture.Update(left, true, true, false) == (false, false) &&
+              gesture.Update(left, false, true, false) == (false, false),
+              "A Win key initially pressed outside remains on the Windows path");
+        gesture.Update(left, true, true, false);
+        gesture.Update(right, true, true, false);
+        Check(gesture.Update(left, false, true, false) == (true, false) &&
+              gesture.Update(right, false, true, false) == (true, false),
+              "Pressing both Win keys does not toggle the order");
+
+        using var source = new System.Windows.Interop.HwndSource(
+            new System.Windows.Interop.HwndSourceParameters("BadWolfLauncher Win key hook test")
+            { Width = 1, Height = 1, WindowStyle = 0 });
+        using var hook = new WindowsKeyHook(source.Handle, () => { });
+        Check(!hook.IsCapturing && hook.HookThreadId != Environment.CurrentManagedThreadId,
+              "Native low-level hook installs on its own message-loop thread");
+        hook.Refresh();
+        hook.CancelGesture();
+        Check(!hook.IsCapturing, "Native hook refreshes without capturing an unrelated key");
+        if (Environment.GetEnvironmentVariable("BADWOLF_TEST_NATIVE_WIN_KEY") == "1")
+            CheckNativeWindowsKey(root);
+    }
+
+    // Opt-in native delivery test, enabled only on the isolated Windows CI
+    // desktop. A lower-priority guard consumes our tagged test events if the
+    // production hook misses one, so even a regression cannot open Start.
+    private static void CheckNativeWindowsKey(string root)
+    {
+        var settingsStore = new SettingsStore(Path.Combine(root, "native-win-settings.json"));
+        settingsStore.Save(new LauncherSettings
+        {
+            Hotkey = new HotkeySettings { Key = "Oem3", Ctrl = false, Alt = false, Shift = false, Win = true }
+        });
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "native-win.db")), settingsStore);
+        using var window = new MainWindow(model)
+        {
+            Width = 1100, Height = 700, ShowActivated = true, Topmost = true,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen
+        };
+        window.Show();
+        try
+        {
+            window.Activate();
+            PumpBindings();
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            if (NativeForegroundWindow() != hwnd)
+            {
+                Console.WriteLine("SKIP: Native Win key delivery (no interactive foreground test window)");
+                return;
+            }
+
+            var forwarded = 0;
+            const int marker = 0x42574C54;
+            NativeHookProc guard = (code, message, data) =>
+            {
+                if (code >= 0 && Marshal.ReadIntPtr(data, 16) == new IntPtr(marker))
+                {
+                    Interlocked.Increment(ref forwarded);
+                    return new IntPtr(1);
+                }
+                return NativeCallNextHook(IntPtr.Zero, code, message, data);
+            };
+            var guardHandle = NativeSetHook(13, guard, NativeModule(null), 0);
+            Check(guardHandle != IntPtr.Zero, "Native test fallback hook installed");
+            try
+            {
+                // The exact Win+grave combination may already be registered
+                // by the Windows runner or another application (ERROR_HOTKEY_ALREADY_REGISTERED).
+                // Keep the production conflict check intact. Prefer the actual
+                // user-reported combination, then test another free Win chord.
+                ushort triggerKey = 0;
+                foreach (var candidate in new[] { Key.Oem3, Key.F11, Key.F10, Key.F8, Key.F7, Key.F6 })
+                {
+                    model.SaveSettings(model.Settings with
+                    {
+                        Hotkey = model.Settings.Hotkey with { Key = candidate.ToString() }
+                    });
+                    try
+                    {
+                        window.EnsureGlobalHotkey();
+                        triggerKey = checked((ushort)KeyInterop.VirtualKeyFromKey(candidate));
+                        Console.WriteLine($"Native configured hotkey: Win+{candidate}");
+                        break;
+                    }
+                    catch (InvalidOperationException ex) when (ex.InnerException is Win32Exception { NativeErrorCode: 1409 })
+                    {
+                        Console.WriteLine($"Native configured hotkey Win+{candidate} is already registered; trying another key.");
+                    }
+                }
+                Check(triggerKey != 0, "A free Win-modified hotkey can be registered");
+                window.EnsureWindowsKeyHook();
+                Check(model.Settings.EnableModifierHotkey && !HasRegisteredKeyboardRawInput(),
+                      "Production shared hook enables Ctrl+Alt+Win without registering keyboard Raw Input");
+                var toggles = 0;
+                model.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(MainViewModel.SortByRecent)) toggles++;
+                };
+                void Tap(ushort key, int expected)
+                {
+                    Check(NativeForegroundWindow() == hwnd, "Native Win test still owns foreground");
+                    var task = System.Threading.Tasks.Task.Run(() => NativeSendInput(2, new[]
+                    {
+                        NativeInput.Win(key, false, marker), NativeInput.Win(key, true, marker)
+                    }, Marshal.SizeOf<NativeInput>()));
+                    PumpUntil(() => task.IsCompleted);
+                    Check(task.GetAwaiter().GetResult() == 2, "Native test submits both Win edges");
+                    PumpUntil(() => Volatile.Read(ref toggles) >= expected || Volatile.Read(ref forwarded) != 0);
+                    Check(Volatile.Read(ref toggles) == expected && Volatile.Read(ref forwarded) == 0 &&
+                          model.SortByRecent == (expected % 2 == 1),
+                          "Native Win down/up are swallowed and toggle the actual main window exactly once");
+                }
+                Tap(WindowsKeyGesture.LeftWin, 1);
+                window.EnsureWindowsKeyHook();
+                Tap(WindowsKeyGesture.RightWin, 2);
+                // The fallback guard prevents native WM_HOTKEY delivery,
+                // reproducing the case where the shared hook alone must work.
+                void SendConfiguredWinHotkey(int expectedForwarded)
+                {
+                    var before = Volatile.Read(ref forwarded);
+                    var task = System.Threading.Tasks.Task.Run(() => NativeSendInput(4, new[]
+                    {
+                        NativeInput.Win(WindowsKeyGesture.LeftWin, false, marker),
+                        NativeInput.Win(triggerKey, false, marker),
+                        NativeInput.Win(triggerKey, true, marker),
+                        NativeInput.Win(WindowsKeyGesture.LeftWin, true, marker)
+                    }, Marshal.SizeOf<NativeInput>()));
+                    PumpUntil(() => task.IsCompleted);
+                    Check(task.GetAwaiter().GetResult() == 4, "Native configured Win hotkey submits all four edges");
+                    if (expectedForwarded != 0)
+                        PumpUntil(() => Volatile.Read(ref forwarded) >= before + expectedForwarded);
+                    PumpBindings();
+                    Check(Volatile.Read(ref forwarded) == before + expectedForwarded && toggles == 2,
+                          "Configured Win hotkey never toggles recent order; only foreground captured edges are suppressed");
+                }
+                SendConfiguredWinHotkey(0);
+                window.Hide();
+                PumpUntil(() => NativeForegroundWindow() != hwnd);
+                SendConfiguredWinHotkey(4);
+                PumpUntil(() => window.IsVisible);
+                Check(window.IsVisible && !model.SortByRecent && toggles == 2,
+                      "Registered Win hotkey opens the hidden launcher even without WM_HOTKEY");
+
+                window.Hide();
+                PumpUntil(() => NativeForegroundWindow() != hwnd);
+                void SendChord(bool extra)
+                {
+                    var before = Volatile.Read(ref forwarded);
+                    var inputs = new List<NativeInput>
+                    {
+                        NativeInput.Win(0xA2, false, marker),
+                        NativeInput.Win(0xA4, false, marker),
+                        NativeInput.Win(WindowsKeyGesture.LeftWin, false, marker)
+                    };
+                    if (extra)
+                    {
+                        inputs.Add(NativeInput.Win(0x78, false, marker));
+                        inputs.Add(NativeInput.Win(0x78, true, marker));
+                    }
+                    inputs.Add(NativeInput.Win(WindowsKeyGesture.LeftWin, true, marker));
+                    inputs.Add(NativeInput.Win(0xA4, true, marker));
+                    inputs.Add(NativeInput.Win(0xA2, true, marker));
+                    var task = System.Threading.Tasks.Task.Run(() =>
+                        NativeSendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<NativeInput>()));
+                    PumpUntil(() => task.IsCompleted);
+                    Check(task.GetAwaiter().GetResult() == (uint)inputs.Count,
+                          "Native modifier chord submits every edge");
+                    PumpUntil(() => Volatile.Read(ref forwarded) >= before + inputs.Count);
+                    Check(Volatile.Read(ref forwarded) == before + inputs.Count,
+                          "Shared hook passes the hidden-window chord through to the next hook");
+                    PumpBindings();
+                }
+                SendChord(true);
+                Check(!window.IsVisible, "A native chord with an extra key leaves the launcher hidden");
+                SendChord(false);
+                PumpUntil(() => window.IsVisible);
+                Check(window.IsVisible && toggles == 2 && !model.SortByRecent,
+                      "Native Ctrl+Alt+Win still opens the hidden launcher without changing the order");
+                Check(!HasRegisteredKeyboardRawInput(),
+                      "Opening from the modifier-only shortcut does not register keyboard Raw Input");
+            }
+            finally
+            {
+                NativeUnhook(guardHandle);
+                GC.KeepAlive(guard);
+            }
+        }
+        finally { window.Hide(); }
+    }
+
+    private delegate IntPtr NativeHookProc(int code, IntPtr message, IntPtr data);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeInput
+    {
+        public uint Type;
+        public NativeInputUnion Data;
+        public static NativeInput Win(ushort key, bool up, int marker) => new()
+        {
+            Type = 1,
+            Data = new NativeInputUnion { Mouse = new NativeMouseInput(), Keyboard = new NativeKeyboardInput
+            {
+                VirtualKey = key, Scan = 0,
+                Flags = (key is 0x5B or 0x5C or 0xA3 or 0xA5 ? 1u : 0u) | (up ? 2u : 0u),
+                Time = 0, ExtraInfo = new UIntPtr((uint)marker)
+            }}
+        };
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct NativeInputUnion
+    {
+        [FieldOffset(0)] public NativeKeyboardInput Keyboard;
+        // INPUT's native union is sized by MOUSEINPUT, not KEYBDINPUT.
+        [FieldOffset(0)] public NativeMouseInput Mouse;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeKeyboardInput
+    {
+        public ushort VirtualKey, Scan;
+        public uint Flags, Time;
+        public UIntPtr ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeMouseInput
+    {
+        public int X, Y;
+        public uint MouseData, Flags, Time;
+        public UIntPtr ExtraInfo;
+
+        public NativeMouseInput()
+        {
+            X = Y = 0;
+            MouseData = Flags = Time = 0;
+            ExtraInfo = UIntPtr.Zero;
+        }
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW", SetLastError = true)]
+    private static extern IntPtr NativeSetHook(int type, NativeHookProc callback, IntPtr module, uint threadId);
+    [DllImport("user32.dll", EntryPoint = "UnhookWindowsHookEx")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool NativeUnhook(IntPtr hook);
+    [DllImport("user32.dll", EntryPoint = "CallNextHookEx")]
+    private static extern IntPtr NativeCallNextHook(IntPtr hook, int code, IntPtr message, IntPtr data);
+    [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW", CharSet = CharSet.Unicode)]
+    private static extern IntPtr NativeModule(string? name);
+    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+    private static extern IntPtr NativeForegroundWindow();
+    [DllImport("user32.dll", EntryPoint = "SendInput", SetLastError = true)]
+    private static extern uint NativeSendInput(uint count, [In] NativeInput[] inputs, int size);
+
+    private static bool HasRegisteredKeyboardRawInput()
+    {
+        uint count = 0;
+        var size = (uint)(IntPtr.Size == 8 ? 16 : 12);
+        var result = NativeRegisteredRawInputDevices(IntPtr.Zero, ref count, size);
+        Check(result != uint.MaxValue && count <= 4096, "Query registered Raw Input device count");
+        if (count == 0) return false;
+        var buffer = Marshal.AllocHGlobal(checked((int)(count * size)));
+        try
+        {
+            result = NativeRegisteredRawInputDevices(buffer, ref count, size);
+            Check(result != uint.MaxValue && result <= count, "Read registered Raw Input devices");
+            for (var i = 0; i < (int)result; i++)
+            {
+                var offset = i * (int)size;
+                if (Marshal.ReadInt16(buffer, offset) == 1 && Marshal.ReadInt16(buffer, offset + 2) == 6)
+                    return true;
+            }
+            return false;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    [DllImport("user32.dll", EntryPoint = "GetRegisteredRawInputDevices", SetLastError = true)]
+    private static extern uint NativeRegisteredRawInputDevices(IntPtr devices, ref uint count, uint size);
+
+    private static void CheckRecentOrder(string root)
+    {
+        var store = new ShortcutStore(Path.Combine(root, "recent-view.db"));
+        var model = new MainViewModel(store, new SettingsStore(Path.Combine(root, "recent-view-settings.json")));
+        var launched = new List<LaunchPlan>();
+        var succeeds = false;
+        using var window = new MainWindow(model, plan => { launched.Add(plan); return succeeds; });
+        window.ShowActivated = false;
+        window.Left = -10000;
+        window.Top = -10000;
+        window.Show();
+        var filter = (TextBox)window.FindName("FilterBox");
+        var sortButton = (Button)window.FindName("SortOrderButton");
+        var rootDrop = (Border)window.FindName("RootDropArea");
+        var file = Path.Combine(root, "recent-view.txt");
+        var exe = Path.Combine(root, "recent-view.exe");
+        File.WriteAllText(file, "");
+        File.WriteAllText(exe, "");
+        var targets = new[] { root, file, "https://example.com/", exe };
+        var first = new Shortcut[4];
+        var second = new Shortcut[4];
+        var never = new Shortcut[4];
+        var groups = new ShortcutGroup[4];
+        for (var i = 0; i < 4; i++)
+        {
+            var kind = (ShortcutKind)i;
+            model.SelectedTab = i;
+            groups[i] = new ShortcutGroup(Guid.NewGuid(), kind, "Hidden");
+            model.SaveGroup(groups[i]);
+            first[i] = new Shortcut(Guid.NewGuid(), kind, "First used", "", targets[i], groups[i].Id);
+            second[i] = new Shortcut(Guid.NewGuid(), kind, "Second used", "", targets[i], null);
+            never[i] = new Shortcut(Guid.NewGuid(), kind, "Never used", "", targets[i], null);
+            model.SaveShortcut(first[i]);
+            model.SaveShortcut(second[i]);
+            model.SaveShortcut(never[i]);
+            model.ToggleGroup(groups[i].Id);
+            var now = DateTime.UtcNow.Ticks;
+            model.RecordLaunch(second[i].Id, now - 10);
+            model.RecordLaunch(first[i].Id, now);
+        }
+        model.SelectedTab = 0;
+        PumpBindings();
+        var normal = model.VisibleRows.Select(x => x.Id).ToArray();
+        Check(!normal.Contains(first[0].Id) && normal.Contains(groups[0].Id) &&
+              Equals(sortButton.Content, "Order: Custom"), "Normal order initially retains collapsed groups");
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        window.ToggleRecentOrder();
+        PumpBindings();
+        Check(model.SortByRecent && Equals(sortButton.Content, "Order: Recent") &&
+              rootDrop.Visibility == Visibility.Collapsed &&
+              ReferenceEquals(FocusManager.GetFocusedElement(window), filter),
+              "Recent mode is visibly indicated and preserves filter focus");
+        for (var i = 0; i < 4; i++)
+        {
+            model.SelectedTab = i;
+            PumpBindings();
+            Check(model.SortByRecent && model.VisibleRows.Select(x => x.Id)
+                      .SequenceEqual(new[] { first[i].Id, second[i].Id, never[i].Id }) &&
+                  model.VisibleRows.All(x => x.IsShortcut && x.Depth == 0),
+                  $"Recent order is flat and independent in tab {i}");
+            model.SelectedRow = model.VisibleRows[1];
+            Check(!model.CanReorder && !model.CanDrop(second[i].Id, null, DropPlacement.Root),
+                  $"Manual reordering is disabled in recent order on tab {i}");
+        }
+        model.Filter = "second";
+        PumpBindings();
+        Check(model.VisibleRows.Single().Id == second[3].Id, "Recent mode respects the name filter");
+        model.Filter = "";
+        PumpBindings();
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == never[3].Id);
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, null) &&
+              store.Load().Shortcuts.Single(x => x.Id == never[3].Id).LastLaunchUtcTicks is null,
+              "Cancelled launches do not update recent history");
+        succeeds = true;
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, null) &&
+              !window.IsVisible && store.Load().Shortcuts.Single(x => x.Id == never[3].Id).LastLaunchUtcTicks is not null,
+              "Accepted launches update persistent recency and hide the window");
+        window.Show();
+        PumpBindings();
+        Check(model.VisibleRows.First().Id == never[3].Id, "Reopening retains recent mode and the newest accepted launch is first");
+        model.SelectedTab = 0;
+        PumpBindings();
+        window.ToggleRecentOrder();
+        PumpBindings();
+        Check(!model.SortByRecent && model.VisibleRows.Select(x => x.Id).SequenceEqual(normal) &&
+              rootDrop.Visibility == Visibility.Visible &&
+              store.Load().Groups.All(x => !x.IsExpanded),
+              "Toggling back restores exact custom order and original group expansion");
+        window.Hide();
+    }
+
     private static void CheckArrowNavigation(string root)
     {
-        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "arrow-navigation.db")),
+        var store = new ShortcutStore(Path.Combine(root, "arrow-navigation.db"));
+        var model = new MainViewModel(store,
             new SettingsStore(Path.Combine(root, "arrow-navigation-settings.json")));
         var launched = new List<LaunchPlan>();
         using var window = new MainWindow(model, plan => { launched.Add(plan); return false; });
@@ -900,11 +1362,53 @@ internal static class Program
         CheckSelection(cards[0].Id, "Up selects the card above");
         Check(Arrow(Key.Left) && model.SelectedEntry?.Id == cards[0].Id,
               "Horizontal navigation stops at the row boundary");
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) && launched.Count == 1,
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, null) && launched.Count == 1,
               "Enter launches the keyboard-selected card");
+
+        void FocusGroup(Guid id)
+        {
+            var row = model.VisibleRows.Single(x => x.Id == id);
+            model.SelectedRow = row;
+            list.ScrollIntoView(row);
+            PumpLayout();
+            var header = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(row);
+            FocusManager.SetFocusedElement(window, header);
+            header.Focus();
+        }
+
+        void CheckGroup(bool expanded, string message)
+        {
+            Check(model.SelectedRow is { IsGroup: true } selected && selected.Id == group.Id &&
+                  selected.Expanded == expanded &&
+                  list.SelectedItem is TreeRowViewModel current && current.Id == group.Id &&
+                  Focused() is ListBoxItem focused && focused.DataContext is TreeRowViewModel focusedRow &&
+                  focusedRow.Id == group.Id &&
+                  model.VisibleRows.Any(x => x.Id == cards[0].Id) == expanded &&
+                  store.Load().Groups.Single(x => x.Id == group.Id).IsExpanded == expanded,
+                  message);
+        }
+
+        FocusGroup(group.Id);
+        Check(Arrow(Key.Left), "Left on an expanded group is handled");
+        PumpLayout();
+        CheckGroup(false, "Left collapses the group, persists the state and preserves header focus");
+        Check(Arrow(Key.Left), "Repeated Left on a collapsed group is consumed");
+        CheckGroup(false, "Left is idempotent and does not reopen a collapsed group");
+        Check(Arrow(Key.Right), "Right on a collapsed group is handled");
+        PumpLayout();
+        CheckGroup(true, "Right expands the group, persists the state and preserves header focus");
+        Check(Arrow(Key.Right), "Repeated Right on an expanded group is consumed");
+        CheckGroup(true, "Right is idempotent and does not collapse an expanded group");
+        Check(!Arrow(Key.Left, ModifierKeys.Control) && !Arrow(Key.Right, ModifierKeys.Shift),
+              "Modified group arrows remain available to their existing handlers");
 
         model.Filter = "Match 8";
         PumpLayout();
+        FocusGroup(group.Id);
+        Check(Arrow(Key.Left) && model.VisibleRows.Any(x => x.Id == cards[7].Id) &&
+              store.Load().Groups.Single(x => x.Id == group.Id).IsExpanded,
+              "Group arrows during filtering preserve visible matches and stored expansion");
+
         window.TryFocusFilter(Key.F3, ModifierKeys.None);
         Check(Arrow(Key.Down), "Down uses filtered results");
         CheckSelection(cards[7].Id, "Only the matching shortcut is selected");
@@ -981,7 +1485,7 @@ internal static class Program
 
         var folder = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Keyboard folder", "", root, null);
         model.SaveShortcut(folder);
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) &&
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
               launched.Count == 1 && !launched[^1].Elevated &&
               launched[^1].Arguments.SequenceEqual(new[] { root }),
               "Shift+Enter retains Explorer's non-elevated behavior");
@@ -996,43 +1500,89 @@ internal static class Program
         model.SaveShortcut(entry);
         PumpBindings();
         Check(FilterFocused(), "The filter can retain focus with a selected shortcut");
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
-              launched.Count == 2 && launched[^1].FileName == exe && !launched[^1].Elevated &&
-              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root,
-              "Enter uses the normal application launch plan even from the filter");
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) &&
-              launched.Count == 3 && launched[^1].FileName == exe && launched[^1].Elevated &&
-              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root,
-              "Shift+Enter uses the same elevated plan as a double right-click");
-        Check(window.IsVisible, "A cancelled launch leaves the launcher open");
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, true) &&
-              window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, true) &&
-              launched.Count == 3, "Held Enter does not repeat either launch");
-        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Control, false) &&
-              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Alt, false) &&
-              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift | ModifierKeys.Control, false) &&
-              launched.Count == 3, "Other Enter modifier combinations do not launch");
-
         var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Keyboard group");
         model.SaveGroup(group);
-        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
-              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) && launched.Count == 3,
-              "Enter does not launch a selected group");
+        var another = entry with { Id = Guid.NewGuid(), Name = "Keyboard second application", LaunchArguments = "--second", GroupId = group.Id };
+        model.SaveShortcut(another);
+        var hiddenGroup = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Hidden group");
+        model.SaveGroup(hiddenGroup);
+        var hidden = entry with { Id = Guid.NewGuid(), Name = "Hidden application", LaunchArguments = "--hidden", GroupId = hiddenGroup.Id };
+        model.SaveShortcut(hidden);
+        model.ToggleGroup(hiddenGroup.Id);
+        // Put the collapsed group ahead of the first ordinary card. Its
+        // hidden child must never be treated as the first visible shortcut.
+        model.MoveSelected(-1);
+        model.MoveSelected(-1);
+        Check(model.VisibleRows[0].Id == hiddenGroup.Id &&
+              !model.VisibleRows.Any(x => x.Id == hidden.Id) &&
+              model.VisibleRows.First(x => x.IsShortcut).Id == entry.Id,
+              "The launch fixture begins with a collapsed group before the first visible card");
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == another.Id);
+        PumpFocus();
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              launched.Count == 2 && launched[^1].FileName == exe && !launched[^1].Elevated &&
+              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root &&
+              model.SelectedEntry?.Id == another.Id && FilterFocused(),
+              "Enter from the filter opens the first visible shortcut even with a different selected card");
         model.SelectedRow = null;
-        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
-              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) && launched.Count == 3,
-              "Enter does not launch without a selected shortcut");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
+              launched.Count == 3 && launched[^1].FileName == exe && launched[^1].Elevated &&
+              launched[^1].RawArguments == args && launched[^1].WorkingDirectory == root,
+              "Shift+Enter from the filter opens the first visible shortcut without a selection");
+        Check(window.IsVisible, "A cancelled launch leaves the launcher open");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, true, filter) &&
+              window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, true, filter) &&
+              launched.Count == 3, "Held Enter does not repeat either launch");
+        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Control, false, filter) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Alt, false, filter) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift | ModifierKeys.Control, false, filter) &&
+              launched.Count == 3, "Other Enter modifier combinations do not launch");
+
+        var list = (ListBox)window.FindName("LibraryList");
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == group.Id);
+        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, list) && launched.Count == 3,
+              "Enter outside the filter does not launch a selected group");
+        model.SelectedRow = null;
+        Check(!window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, list) && launched.Count == 3,
+              "Enter outside the filter does not launch without a selected shortcut");
+
+        model.Filter = "second";
+        PumpFocus();
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              launched.Count == 4 && launched[^1].RawArguments == "--second",
+              "Enter uses the first matching card and skips its group header");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
+              launched.Count == 5 && launched[^1].RawArguments == "--second" && launched[^1].Elevated,
+              "Shift+Enter elevates the first filtered result");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, true, filter) &&
+              window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, true, filter) &&
+              launched.Count == 5, "Held Enter in the filter never repeats a launch");
+        model.Filter = "no matching entries";
+        PumpFocus();
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
+              launched.Count == 5 && FilterFocused(),
+              "Enter and Shift+Enter with no filter matches do nothing");
+        model.Filter = "";
+        PumpFocus();
+        model.SelectedRow = model.VisibleRows.Single(x => x.Id == another.Id);
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
+              launched.Count == 6 && launched[^1].RawArguments == "--second",
+              "Enter outside the filter still launches the selected card rather than the first card");
 
         model.SelectedTab = 2;
         PumpFocus();
         const string url = "https://example.com/";
         model.SaveShortcut(new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Keyboard website", "", url, null));
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false) && launched.Count == 3,
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) && launched.Count == 6,
               "Shift+Enter on websites is a no-op, matching the mouse");
         launchSucceeds = true;
-        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false) &&
-              launched.Count == 4 && launched[^1].FileName == url && !launched[^1].Elevated &&
-              !window.IsVisible, "Successful keyboard launch hides the launcher just like a double click");
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              launched.Count == 7 && launched[^1].FileName == url && !window.IsVisible,
+              "Successful keyboard launch hides the launcher just like a double click");
     }
 
     private static void CheckHotkeyPunctuation(string root)

@@ -39,7 +39,8 @@ public static class LaunchModes
 }
 
 public sealed record Shortcut(Guid Id, ShortcutKind Kind, string Name, string Description, string Target, Guid? GroupId,
-    int SortOrder = 0, LaunchMode? PreferredMode = null, string? LaunchArguments = null)
+    int SortOrder = 0, LaunchMode? PreferredMode = null, string? LaunchArguments = null,
+    long? LastLaunchUtcTicks = null)
 {
     [JsonIgnore]
     public LaunchMode EffectiveMode => PreferredMode ?? LaunchModes.DefaultFor(Kind);
@@ -80,8 +81,39 @@ public sealed record LauncherState(IReadOnlyList<ShortcutGroup> Groups, IReadOnl
     {
         var existing = Shortcuts.FirstOrDefault(x => x.Id == entry.Id);
         entry = entry with { SortOrder = existing is not null && existing.Kind == entry.Kind && existing.GroupId == entry.GroupId
-            ? existing.SortOrder : NextOrder(entry.Kind, entry.GroupId) };
+            ? existing.SortOrder : NextOrder(entry.Kind, entry.GroupId),
+            LastLaunchUtcTicks = existing?.LastLaunchUtcTicks ?? entry.LastLaunchUtcTicks };
         return this with { Shortcuts = Shortcuts.Where(x => x.Id != entry.Id).Append(entry).ToArray() };
+    }
+
+    // Recency is independent of manual order and group membership.
+    // Stable sorting preserves the original full tree order for equal timestamps
+    // and shortcuts that have never been launched.
+    public IEnumerable<Shortcut> InRecentOrder(ShortcutKind kind, string filter)
+    {
+        var matches = Filter(kind, filter).ToDictionary(x => x.Id);
+        var ordered = new List<Shortcut>();
+        Visit(null);
+        return ordered.OrderByDescending(x => x.LastLaunchUtcTicks);
+
+        void Visit(Guid? parent)
+        {
+            foreach (var item in Children(kind, parent))
+            {
+                if (item.IsGroup) Visit(item.Id);
+                else if (matches.TryGetValue(item.Id, out var entry)) ordered.Add(entry);
+            }
+        }
+    }
+
+    public LauncherState RecordLaunch(Guid id, long utcTicks)
+    {
+        if (utcTicks <= 0 || utcTicks > DateTime.MaxValue.Ticks)
+            throw new ArgumentOutOfRangeException(nameof(utcTicks));
+        if (!Shortcuts.Any(x => x.Id == id))
+            throw new InvalidOperationException("The launched shortcut no longer exists.");
+        return this with { Shortcuts = Shortcuts.Select(x =>
+            x.Id == id ? x with { LastLaunchUtcTicks = utcTicks } : x).ToArray() };
     }
 
     public LauncherState RemoveShortcut(Guid id) =>
@@ -227,6 +259,7 @@ public sealed record LauncherState(IReadOnlyList<ShortcutGroup> Groups, IReadOnl
             Shortcuts.Any(x => x is null || x.Id == Guid.Empty || !Enum.IsDefined(x.Kind) ||
                 string.IsNullOrWhiteSpace(x.Name) || string.IsNullOrWhiteSpace(x.Target) ||
                 x.Description is null || x.SortOrder < 0 ||
+                (x.LastLaunchUtcTicks is long ticks && (ticks <= 0 || ticks > DateTime.MaxValue.Ticks)) ||
                 (x.PreferredMode is LaunchMode mode && !LaunchModes.IsAllowed(x.Kind, mode)) ||
                 !LaunchPlanner.AreArgumentsValid(x.Kind, x.Target, x.LaunchArguments)) ||
             Groups.Select(x => x.Id).Concat(Shortcuts.Select(x => x.Id)).Distinct().Count() != Groups.Count + Shortcuts.Count)

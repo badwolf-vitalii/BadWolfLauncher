@@ -31,7 +31,8 @@ public partial class MainWindow : Window, IDisposable
     private readonly Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>> _recentDocuments;
     private readonly WindowsStartup _startup = new();
     private GlobalHotkey? _hotkey;
-    private ModifierHotkey? _modifierHotkey;
+    private WindowsKeyHook? _windowsKey;
+    private WindowsKeyDiagnostics? _winDiagnostics;
     private Forms.NotifyIcon? _tray;
     private System.Drawing.Icon? _trayIcon;
     private Forms.ContextMenuStrip? _menu;
@@ -68,6 +69,8 @@ public partial class MainWindow : Window, IDisposable
         _model.Error += ShowError;
         _model.PropertyChanged += Model_PropertyChanged;
         IsVisibleChanged += Window_IsVisibleChanged;
+        AddHandler(Keyboard.PreviewKeyUpEvent, new KeyEventHandler(ObserveWinKey), true);
+        AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler(ObserveWinKey), true);
     }
 
     internal static string VersionLabel
@@ -93,9 +96,12 @@ public partial class MainWindow : Window, IDisposable
     internal void InitializeBackground()
     {
         var handle = new WindowInteropHelper(this).EnsureHandle();
-        var source = HwndSource.FromHwnd(handle) ?? throw new InvalidOperationException("The launcher window could not be initialized.");
-        _hotkey = new GlobalHotkey(source, () => Dispatcher.BeginInvoke(new Action(ShowLauncher)));
-        _modifierHotkey = new ModifierHotkey(source, ShowLauncher);
+        var diagnosticPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "BadWolfLauncher", "windows-key-diagnostics.log");
+        _winDiagnostics = new WindowsKeyDiagnostics(diagnosticPath);
+        _winDiagnostics.Write($"START build={typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion} " +
+            $"pid={Environment.ProcessId} OS={Environment.OSVersion.Version} main=0x{handle.ToInt64():X} " +
+            $"keyboardBackend=WH_KEYBOARD_LL modifierHotkey={_model.Settings.EnableModifierHotkey}");
 
         _menu = new Forms.ContextMenuStrip();
         _menu.Items.Add("Open BadWolfLauncher", null, (_, _) => Dispatcher.BeginInvoke(new Action(ShowLauncher)));
@@ -118,10 +124,14 @@ public partial class MainWindow : Window, IDisposable
         var warnings = new System.Collections.Generic.List<string>();
         try { _startup.SetEnabled(_model.Settings.StartWithWindows); }
         catch (Exception ex) { warnings.Add("Startup: " + ex.Message); }
-        try { _hotkey.Register(_model.Settings.Hotkey); }
-        catch (Exception ex) { warnings.Add("Hotkey: " + ex.Message); }
-        try { _modifierHotkey.SetEnabled(_model.Settings.EnableModifierHotkey); }
-        catch (Exception ex) { warnings.Add("Ctrl+Alt+Win: " + ex.Message); }
+        try { EnsureGlobalHotkey(); }
+        catch (Exception ex)
+        {
+            _winDiagnostics?.Write("Configured hotkey registration failed: " + ex.Message);
+            warnings.Add("Hotkey: " + ex.Message);
+        }
+        try { EnsureWindowsKeyHook(); }
+        catch (Exception ex) { warnings.Add("Windows key: " + ex.Message); }
         if (warnings.Count != 0)
             _tray.ShowBalloonTip(8000, "BadWolfLauncher", string.Join("\n", warnings), Forms.ToolTipIcon.Warning);
     }
@@ -158,6 +168,92 @@ public partial class MainWindow : Window, IDisposable
         System.Windows.Application.Current.Shutdown();
     }
 
+    internal void EnsureGlobalHotkey()
+    {
+        var handle = new WindowInteropHelper(this).EnsureHandle();
+        var source = HwndSource.FromHwnd(handle) ?? throw new InvalidOperationException("The launcher window could not be initialized.");
+        _hotkey ??= new GlobalHotkey(source, () =>
+        {
+            _winDiagnostics?.Write("UI configured hotkey activation");
+            _ = Dispatcher.BeginInvoke(new Action(ShowLauncher));
+        });
+        _hotkey.Register(_model.Settings.Hotkey);
+    }
+
+    internal void EnsureWindowsKeyHook()
+    {
+        if (_disposed || _exiting) return;
+        try
+        {
+            if (_windowsKey is null)
+            {
+                var handle = new WindowInteropHelper(this).EnsureHandle();
+                _windowsKey = new WindowsKeyHook(handle, () => Dispatcher.BeginInvoke(
+                    DispatcherPriority.Input, new Action(() =>
+                    {
+                        var allowed = _windowsKey?.IsForegroundWindow == true && IsVisible && !_disposed && !_exiting;
+                        _winDiagnostics?.Write($"UI queued toggle allowed={allowed} active={IsActive} busy={_loadingRecentFiles} dragging={_dragging} {_windowsKey?.WindowState}");
+                        if (allowed) ToggleRecentOrder();
+                    })), _winDiagnostics, QueueModifierActivation, _model.Settings.EnableModifierHotkey,
+                    () => _hotkey?.Registration,
+                    (registration, time, forwarded) => _hotkey?.ReportHookMatch(registration, time, forwarded));
+            }
+            else
+            {
+                _windowsKey.Refresh();
+            }
+            SortOrderButton.ToolTip = "Toggle custom/recent launch order (Windows key).";
+        }
+        catch (Exception ex)
+        {
+            _winDiagnostics?.Write($"UI hook error: {ex.GetType().Name}: {ex.Message}");
+            _windowsKey?.Dispose();
+            _windowsKey = null;
+            SortOrderButton.ToolTip = "Windows key interception unavailable: " + ex.Message +
+                " Click to toggle the order, or reactivate the launcher to retry.";
+            throw;
+        }
+    }
+
+    private void QueueModifierActivation()
+    {
+        // The hook thread must never synchronously wait for the UI thread.
+        var hook = _windowsKey;
+        if (hook is null) return;
+        var generation = hook.ModifierGeneration;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (!_disposed && !_exiting && ReferenceEquals(hook, _windowsKey) &&
+                hook.ModifierEnabled && hook.ModifierGeneration == generation)
+            {
+                _winDiagnostics?.Write("UI modifier-only activation");
+                ShowLauncher();
+            }
+        }));
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        _winDiagnostics?.Write($"UI activated active={IsActive} visible={IsVisible} {_windowsKey?.WindowState}");
+        // Retry registration when returning from another window, including
+        // recovery after a failed startup or a silently removed native hook.
+        // Smoke-test windows do not install global hooks unless requested.
+        if (_tray is null && _windowsKey is null) return;
+        try { EnsureWindowsKeyHook(); }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("Windows key: " + ex.Message);
+        }
+    }
+
+    protected override void OnDeactivated(EventArgs e)
+    {
+        _winDiagnostics?.Write($"UI deactivated active={IsActive} visible={IsVisible} {_windowsKey?.WindowState}");
+        _windowsKey?.CancelGesture();
+        base.OnDeactivated(e);
+    }
+
     protected override void OnClosing(CancelEventArgs e)
     {
         if (!_exiting)
@@ -170,6 +266,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void Window_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        _winDiagnostics?.Write($"UI visibility={IsVisible} active={IsActive} {_windowsKey?.WindowState}");
         if (!IsVisible)
         {
             if (_loadingRecentFiles) _discardRecentFiles = true;
@@ -224,8 +321,21 @@ public partial class MainWindow : Window, IDisposable
         }
     }
 
+    private void ObserveWinKey(object sender, KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key is Key.LWin or Key.RWin)
+            _winDiagnostics?.Write($"WPF Win {key} {e.RoutedEvent.Name} handled={e.Handled} repeat={e.IsRepeat} active={IsActive} {_windowsKey?.WindowState}");
+    }
+
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_windowsKey?.IsCapturing == true)
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
@@ -255,7 +365,7 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        if (TryHandleLaunchShortcut(key, modifiers, e.IsRepeat))
+        if (TryHandleLaunchShortcut(key, modifiers, e.IsRepeat, Keyboard.FocusedElement as DependencyObject))
         {
             e.Handled = true;
             return;
@@ -475,6 +585,22 @@ public partial class MainWindow : Window, IDisposable
         HeaderActions.Margin = compact ? new Thickness(0, 5, 0, 0) : new Thickness(0);
     }
 
+    private void SortOrder_Click(object sender, RoutedEventArgs e) => ToggleRecentOrder();
+
+    internal void ToggleRecentOrder()
+    {
+        if (_dragging || _loadingRecentFiles || _disposed || _exiting) return;
+        var focused = FocusManager.GetFocusedElement(this) as DependencyObject;
+        var fromLibrary = ReferenceEquals(focused, LibraryList) ||
+            (focused is not null && ItemsControl.ContainerFromElement(LibraryList, focused) is ListBoxItem);
+        var fromFilter = ReferenceEquals(focused, FilterBox);
+        CancelFilterFocus();
+        _model.ToggleRecentOrder();
+        _winDiagnostics?.Write($"UI order switched recent={_model.SortByRecent}");
+        if (fromLibrary && _model.SelectedRow is TreeRowViewModel row) FocusLibraryRow(row);
+        else if (fromLibrary || fromFilter) FocusFilter();
+    }
+
     internal bool TryFocusFilter(Key key, ModifierKeys modifiers)
     {
         if (key != Key.F3 || modifiers != ModifierKeys.None) return false;
@@ -484,7 +610,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal bool TryNavigateShortcuts(Key key, ModifierKeys modifiers, DependencyObject? focusedElement)
     {
-        if (_dragging || modifiers != ModifierKeys.None ||
+        if (_dragging || _loadingRecentFiles || modifiers != ModifierKeys.None ||
             key is not (Key.Up or Key.Down or Key.Left or Key.Right))
             return false;
 
@@ -493,7 +619,25 @@ public partial class MainWindow : Window, IDisposable
 
         var focusedItem = focusedElement is null ? null :
             ItemsControl.ContainerFromElement(LibraryList, focusedElement) as ListBoxItem;
-        // Leave group headers and their expand buttons to native keyboard
+        var focusedRow = focusedItem?.DataContext as TreeRowViewModel ??
+            (ReferenceEquals(focusedElement, LibraryList) ? _model.SelectedRow : null);
+        if (!fromFilter && focusedRow is { IsGroup: true } groupRow &&
+            key is Key.Left or Key.Right)
+        {
+            // Search results always reveal matching descendants without
+            // changing the group's saved expansion state.
+            if (!_model.IsFiltering && groupRow.Expanded != (key == Key.Right))
+            {
+                _model.ToggleGroup(groupRow.Id);
+                // Toggling rebuilds the row objects and containers. Restore
+                // focus to the current header rather than the old container.
+                var refreshed = _model.VisibleRows.FirstOrDefault(row => row.Id == groupRow.Id);
+                if (refreshed is not null) FocusLibraryRow(refreshed);
+            }
+            return true;
+        }
+
+        // Leave vertical navigation from group headers to native WPF
         // navigation. Once on a shortcut, move only between visible cards.
         if (!fromFilter && !ReferenceEquals(focusedElement, LibraryList) &&
             focusedItem?.DataContext is not TreeRowViewModel { IsShortcut: true })
@@ -505,7 +649,7 @@ public partial class MainWindow : Window, IDisposable
         var current = Array.FindIndex(shortcuts, row => row.Id == _model.SelectedRow?.Id);
         if (fromFilter || current < 0)
         {
-            FocusShortcut(shortcuts[0]);
+            FocusLibraryRow(shortcuts[0]);
             return true;
         }
 
@@ -518,11 +662,11 @@ public partial class MainWindow : Window, IDisposable
                 is ListBoxItem item ? System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(item) : Rect.Empty;
 
         var next = AdaptiveLibraryPanel.FindAdjacentCard(bounds, current, key);
-        if (next >= 0) FocusShortcut(shortcuts[next]);
+        if (next >= 0) FocusLibraryRow(shortcuts[next]);
         return true;
     }
 
-    private void FocusShortcut(TreeRowViewModel row)
+    private void FocusLibraryRow(TreeRowViewModel row)
     {
         CancelFilterFocus();
         _lastClicked = null;
@@ -613,16 +757,24 @@ public partial class MainWindow : Window, IDisposable
         TryOperation(() =>
         {
             var dialog = new RecentFilesDialog(entry.Name, documents,
-                (file, elevated) => _launch(file.CreatePlan(elevated))) { Owner = this };
+                (file, elevated) => LaunchAndRecord(entry, file.CreatePlan(elevated))) { Owner = this };
             if (dialog.ShowDialog() == true) HideLauncher();
         });
     }
 
-    internal bool TryHandleLaunchShortcut(Key key, ModifierKeys modifiers, bool isRepeat)
+    internal bool TryHandleLaunchShortcut(Key key, ModifierKeys modifiers, bool isRepeat,
+        DependencyObject? focusedElement)
     {
-        if (key != Key.Enter || modifiers is not (ModifierKeys.None or ModifierKeys.Shift) ||
-            _model.SelectedEntry is not Shortcut entry)
+        if (key != Key.Enter || modifiers is not (ModifierKeys.None or ModifierKeys.Shift))
             return false;
+
+        var fromFilter = ReferenceEquals(focusedElement, FilterBox);
+        // The filter's Enter action is independent of the current selection.
+        // VisibleRows is already in display order and excludes hidden matches.
+        var entry = fromFilter
+            ? _model.VisibleRows.FirstOrDefault(row => row.IsShortcut)?.Shortcut
+            : _model.SelectedEntry;
+        if (entry is null) return fromFilter;
 
         // A held Enter must not repeatedly launch a target, including after
         // a cancelled UAC prompt. Shift+Enter on a website is also consumed.
@@ -663,7 +815,7 @@ public partial class MainWindow : Window, IDisposable
         item.Focus();
         e.Handled = true;
 
-        _dragCandidate = !activate && e.ChangedButton == MouseButton.Left && !_model.IsFiltering ? row : null;
+        _dragCandidate = !activate && e.ChangedButton == MouseButton.Left && _model.CanArrange ? row : null;
         _dragStart = e.GetPosition(this);
         if (!activate) return;
 
@@ -708,7 +860,7 @@ public partial class MainWindow : Window, IDisposable
     private void Window_PreviewMouseMove(object sender, MouseEventArgs e)
     {
         if (_dragging || _dragCandidate is not { } row) return;
-        if (e.LeftButton != MouseButtonState.Pressed || _model.IsFiltering)
+        if (e.LeftButton != MouseButtonState.Pressed || !_model.CanArrange)
         {
             _dragCandidate = null;
             return;
@@ -739,7 +891,7 @@ public partial class MainWindow : Window, IDisposable
     private bool TryGetDrag(DragEventArgs e, out Guid id)
     {
         id = Guid.Empty;
-        return _dragging && !_model.IsFiltering && e.Data.GetDataPresent(DragFormat) &&
+        return _dragging && _model.CanArrange && e.Data.GetDataPresent(DragFormat) &&
             e.Data.GetData(DragFormat) is string text && Guid.TryParse(text, out id);
     }
 
@@ -853,8 +1005,25 @@ public partial class MainWindow : Window, IDisposable
         TryOperation(() =>
         {
             var plan = _planner.Create(entry, _model.ModeForLaunch(entry), elevated);
-            if (_launch(plan)) HideLauncher();
+            if (LaunchAndRecord(entry, plan)) HideLauncher();
         });
+    }
+
+    private bool LaunchAndRecord(Shortcut entry, LaunchPlan plan)
+    {
+        if (!_launch(plan)) return false;
+        try { _model.RecordLaunch(entry.Id); }
+        catch (Exception ex)
+        {
+            // Windows accepted the launch already. Never report it as failed
+            // or encourage a second launch because history could not be saved.
+            var message = "Windows accepted the launch, but the recent launch order could not be saved. " + ex.Message;
+            if (_tray is not null)
+                _tray.ShowBalloonTip(5000, "BadWolfLauncher", message, Forms.ToolTipIcon.Warning);
+            else
+                System.Diagnostics.Trace.TraceWarning(message);
+        }
+        return true;
     }
 
     private void Add_Click(object sender, RoutedEventArgs e) => ExecuteLibraryAction(LibraryAction.AddShortcut);
@@ -994,17 +1163,23 @@ public partial class MainWindow : Window, IDisposable
     private void ApplySettings(LauncherSettings settings, Action persist)
     {
         var hotkey = _hotkey ?? throw new InvalidOperationException("Hotkey service is unavailable.");
-        var modifierHotkey = _modifierHotkey ?? throw new InvalidOperationException("Modifier hotkey service is unavailable.");
+        // A missing hook can be recovered here; changing unrelated settings
+        // still works when the modifier-only shortcut is disabled.
+        if (_windowsKey is null && settings.EnableModifierHotkey) EnsureWindowsKeyHook();
+        var modifierHotkey = _windowsKey;
         var previous = hotkey.Active;
-        var previousModifier = modifierHotkey.Enabled;
+        var previousModifier = modifierHotkey?.ModifierEnabled ?? false;
         var previousStartup = _startup.ReadRegistration();
         hotkey.Register(settings.Hotkey);
         var startupApplied = false;
         var modifierApplied = false;
         try
         {
-            modifierHotkey.SetEnabled(settings.EnableModifierHotkey);
-            modifierApplied = true;
+            if (modifierHotkey is not null)
+            {
+                modifierHotkey.SetModifierEnabled(settings.EnableModifierHotkey);
+                modifierApplied = true;
+            }
             _startup.SetEnabled(settings.StartWithWindows);
             startupApplied = true;
             persist();
@@ -1014,9 +1189,9 @@ public partial class MainWindow : Window, IDisposable
             // A settings change is not committed until both the Windows
             // registration and persistence have succeeded.
             var restoreErrors = new System.Collections.Generic.List<Exception>();
-            if (modifierApplied)
+            if (modifierApplied && modifierHotkey is not null)
             {
-                try { modifierHotkey.SetEnabled(previousModifier); }
+                try { modifierHotkey.SetModifierEnabled(previousModifier); }
                 catch (Exception ex) { restoreErrors.Add(ex); }
             }
 
@@ -1067,7 +1242,9 @@ public partial class MainWindow : Window, IDisposable
         IsVisibleChanged -= Window_IsVisibleChanged;
         _model.Error -= ShowError;
         _model.PropertyChanged -= Model_PropertyChanged;
-        _modifierHotkey?.Dispose();
+        _windowsKey?.Dispose();
+        _winDiagnostics?.Write("END");
+        _winDiagnostics?.Dispose();
         _hotkey?.Dispose();
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
         _trayIcon?.Dispose();
