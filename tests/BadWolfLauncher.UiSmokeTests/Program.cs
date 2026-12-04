@@ -457,6 +457,8 @@ internal static class Program
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
+            CheckFilterOpenWith(root);
+            CheckFilterRecentShortcut(root);
             CheckWebsiteIconContrast(root);
             CheckWebsiteFavicons(root);
             CheckWebsiteFocusPolicy();
@@ -875,9 +877,15 @@ internal static class Program
             finally { timer.Stop(); }
         }
 
-        OpenRecentDocument(() => window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false), ModifierKeys.Shift);
+        model.Filter = "Recent example";
+        PumpBindings();
+        Check(model.SelectedEntry is null && model.VisibleRows.Single(row => row.IsShortcut).Id == entry.Id,
+              "Filtered application has no explicit selection before the Recent dialog request");
+        var recentFilter = (TextBox)window.FindName("FilterBox");
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        OpenRecentDocument(() => window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false, recentFilter), ModifierKeys.Shift);
         Check(reads == 3 && launches.Count == 1 && launches[0].Elevated && launches[0].Arguments.Last() == firstPath &&
-              !window.IsVisible, "Alt+Enter opens the modal Recent dialog and successful launch hides the launcher");
+              !window.IsVisible, "Alt+Enter from the filter without selection opens the modal Recent dialog and successful launch hides the launcher");
         Check(recentStore.Load().Shortcuts.Single(x => x.Id == entry.Id).LastLaunchUtcTicks is not null,
               "A successful Recent Files launch also records its parent application in recent order");
 
@@ -1336,6 +1344,48 @@ internal static class Program
         var normal = model.VisibleRows.Select(x => x.Id).ToArray();
         Check(!normal.Contains(first[0].Id) && normal.Contains(groups[0].Id) &&
               Equals(sortButton.Content, "Order: Custom"), "Normal order initially retains collapsed groups");
+        // Matching descendants of collapsed groups must remain visible on
+        // every tab under the same query, without altering expansion state.
+        filter.Text = "first";
+        PumpBindings();
+        for (var i = 0; i < 4; i++)
+        {
+            model.SelectedTab = i;
+            PumpBindings();
+            Check(model.Filter == "first" && filter.Text == "first" && model.IsFiltering &&
+                  model.VisibleRows.Where(row => row.IsShortcut).Select(row => row.Id).SequenceEqual(new[] { first[i].Id }) &&
+                  model.VisibleRows.Any(row => row.Id == groups[i].Id) &&
+                  model.SelectedRow is null && !model.CanArrange,
+                  $"Custom order applies the shared filter only to the current tab {i}");
+            model.SelectedRow = model.VisibleRows.Single(row => row.Id == first[i].Id);
+        }
+
+        filter.Text = "no matching shortcut";
+        PumpBindings();
+        model.SelectedTab = 0;
+        PumpBindings();
+        Check(model.Filter == "no matching shortcut" && filter.Text == model.Filter &&
+              model.VisibleRows.Count == 0 && model.IsEmpty && model.SelectedRow is null,
+              "An empty filtered result remains empty when switching tabs");
+
+        // A later edit is shared in both directions. Clearing the filter
+        // restores each tab's ordinary collapsed-group visibility.
+        filter.Text = "second";
+        PumpBindings();
+        model.SelectedTab = 3;
+        PumpBindings();
+        Check(model.Filter == "second" && filter.Text == "second" &&
+              model.VisibleRows.Single(row => row.IsShortcut).Id == second[3].Id,
+              "Editing the filter on one tab updates the query used on another");
+        filter.Text = "";
+        PumpBindings();
+        model.SelectedTab = 0;
+        PumpBindings();
+        Check(model.Filter == "" && !model.IsFiltering && model.CanArrange &&
+              model.VisibleRows.Select(row => row.Id).SequenceEqual(normal) &&
+              store.Load().Groups.All(group => !group.IsExpanded),
+              "Clearing the shared filter restores the original custom order and group state");
+
         window.TryFocusFilter(Key.F3, ModifierKeys.None);
         window.ToggleRecentOrder();
         PumpBindings();
@@ -1355,9 +1405,17 @@ internal static class Program
             Check(!model.CanReorder && !model.CanDrop(second[i].Id, null, DropPlacement.Root),
                   $"Manual reordering is disabled in recent order on tab {i}");
         }
-        model.Filter = "second";
+        filter.Text = "second";
         PumpBindings();
-        Check(model.VisibleRows.Single().Id == second[3].Id, "Recent mode respects the name filter");
+        for (var i = 0; i < 4; i++)
+        {
+            model.SelectedTab = i;
+            PumpBindings();
+            Check(model.SortByRecent && model.Filter == "second" && filter.Text == "second" &&
+                  model.VisibleRows.Single().Id == second[i].Id && model.SelectedRow is null,
+                  $"Recent order applies the same shared filter on tab {i}");
+            model.SelectedRow = model.VisibleRows.Single();
+        }
         model.Filter = "";
         PumpBindings();
         model.SelectedRow = model.VisibleRows.Single(x => x.Id == never[3].Id);
@@ -1552,16 +1610,18 @@ internal static class Program
         Check(model.Filter == "" && filter.Text == "" && FilterFocused(),
               "Showing the launcher clears and focuses the filter");
 
-        model.Filter = "folders";
+        filter.Text = "folders";
+        PumpBindings();
         tabs.SetCurrentValue(TabControl.SelectedIndexProperty, 1);
         PumpFocus();
-        Check(model.SelectedTab == 1 && model.Filter == "" && filter.Text == "" && FilterFocused(),
-              "Selecting a different tab clears and focuses the filter");
-        model.Filter = "files";
+        Check(model.SelectedTab == 1 && model.Filter == "folders" && filter.Text == "folders" && FilterFocused(),
+              "Selecting a different tab preserves and focuses the shared filter");
+        filter.Text = "files";
+        PumpBindings();
         model.SelectedTab = 0;
         PumpFocus();
-        Check(model.Filter == "" && filter.Text == "" && FilterFocused(),
-              "Returning to a tab does not restore its previous filter");
+        Check(model.Filter == "files" && filter.Text == "files" && FilterFocused(),
+              "Returning to a tab uses the latest shared filter rather than an earlier tab-specific value");
         model.Filter = "keep for F3";
         PumpBindings();
         Check(window.TryFocusFilter(Key.F3, ModifierKeys.None) && filter.Text == "keep for F3" &&
@@ -1756,6 +1816,231 @@ internal static class Program
             _requests.Enqueue(request.RequestUri!.AbsoluteUri);
             return send(request, cancellationToken);
         }
+    }
+
+    private static void CheckFilterOpenWith(string root)
+    {
+        var directory = Path.Combine(root, "filter-mode-repository");
+        var git = Path.Combine(directory, ".git");
+        Directory.CreateDirectory(Path.Combine(git, "objects"));
+        Directory.CreateDirectory(Path.Combine(git, "refs"));
+        File.WriteAllText(Path.Combine(git, "HEAD"), "ref: refs/heads/main\n");
+        var otherFolder = Path.Combine(root, "filter-mode-other");
+        Directory.CreateDirectory(otherFolder);
+        var file = Path.Combine(root, "filter-mode.txt");
+        File.WriteAllText(file, "");
+        var otherFile = Path.Combine(root, "filter-mode-other.txt");
+        File.WriteAllText(otherFile, "");
+        var settingsStore = new SettingsStore(Path.Combine(root, "filter-mode-settings.json"));
+        var programPaths = new Dictionary<LaunchMode, string>();
+        foreach (var mode in new[] { LaunchMode.TotalCommander, LaunchMode.GitExtensions,
+            LaunchMode.NotepadPlusPlus, LaunchMode.Firefox, LaunchMode.VisualStudio })
+        {
+            var program = Path.Combine(root, $"filter-mode-{mode}.exe");
+            File.WriteAllText(program, "Fixture; never executed.");
+            programPaths.Add(mode, program);
+        }
+        settingsStore.Save(new LauncherSettings { ProgramPaths = programPaths });
+        var store = new ShortcutStore(Path.Combine(root, "filter-mode.db"));
+        var model = new MainViewModel(store, settingsStore);
+        var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Repositories");
+        model.SaveGroup(group);
+        var folder = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Match repository", "", directory, group.Id,
+            PreferredMode: LaunchMode.TotalCommander);
+        var other = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Other folder", "", otherFolder, null,
+            PreferredMode: LaunchMode.PowerShell);
+        model.SaveShortcut(folder);
+        model.SaveShortcut(other);
+        var fileEntry = new Shortcut(Guid.NewGuid(), ShortcutKind.Files, "Match file", "", file, null,
+            PreferredMode: LaunchMode.NotepadPlusPlus);
+        var otherFileEntry = new Shortcut(Guid.NewGuid(), ShortcutKind.Files, "Other file", "", otherFile, null,
+            PreferredMode: LaunchMode.VisualStudio);
+        model.SaveShortcut(fileEntry);
+        model.SaveShortcut(otherFileEntry);
+
+        var launches = new List<LaunchPlan>();
+        using var window = new MainWindow(model, launch: plan => { launches.Add(plan); return false; })
+        {
+            ShowActivated = false, Left = -10000, Top = -10000
+        };
+        window.Show();
+        var filter = (TextBox)window.FindName("FilterBox");
+        var list = (ListBox)window.FindName("LibraryList");
+        var resolver = new WindowsLauncher(() => model.Settings);
+        var planner = new LaunchPlanner(resolver);
+
+        void CheckPlan(Shortcut entry, LaunchMode mode, bool elevated, string message)
+        {
+            var before = launches.Count;
+            var expected = planner.Create(entry, mode, elevated);
+            Check(window.TryHandleLaunchShortcut(Key.Enter, elevated ? ModifierKeys.Shift : ModifierKeys.None, false, filter) &&
+                  launches.Count == before + 1 && launches[^1].FileName == expected.FileName &&
+                  launches[^1].Arguments.SequenceEqual(expected.Arguments) &&
+                  launches[^1].WorkingDirectory == expected.WorkingDirectory &&
+                  launches[^1].Elevated == expected.Elevated && launches[^1].RawArguments == expected.RawArguments,
+                  message);
+        }
+
+        void Query(string value)
+        {
+            filter.Text = value;
+            PumpBindings();
+            window.TryFocusFilter(Key.F3, ModifierKeys.None);
+            Check(model.Filter == value && model.SelectedEntry is null &&
+                  ReferenceEquals(FocusManager.GetFocusedElement(window), filter),
+                  $"Filter query '{value}' does not select a shortcut");
+        }
+
+        Query("Match repository");
+        Check(model.CurrentMode == LaunchMode.TotalCommander &&
+              ((RadioButton)window.FindName("FolderCommanderRadio")).IsChecked == true,
+              "Without selection the folder toolbar reflects the first result's saved preference");
+        CheckPlan(folder, LaunchMode.TotalCommander, false, "Enter without an override uses the first folder's saved mode");
+        var folderModes = LaunchModes.Available(ShortcutKind.Folders);
+        for (var i = 0; i < folderModes.Count; i++)
+        {
+            var mode = folderModes[i];
+            Check(window.TrySelectMode((Key)((int)Key.D1 + i), ModifierKeys.Alt) && model.CurrentMode == mode,
+                  $"Alt+{i + 1} selects {mode} without a folder selection");
+            CheckPlan(folder, mode, false, $"Enter from filter uses the chosen folder mode {mode}");
+            CheckPlan(folder, mode, true, $"Shift+Enter from filter uses the chosen folder mode {mode}");
+        }
+        Check(launches[^1].FileName == programPaths[LaunchMode.GitExtensions] &&
+              launches[^1].Arguments.SequenceEqual(new[] { "browse", directory }) &&
+              launches[^1].Elevated, "Alt+5 followed by Shift+Enter opens the actual Git repository in Git Extensions");
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == group.Id);
+        PumpBindings();
+        Check(window.TrySelectMode(Key.NumPad5, ModifierKeys.Alt), "Alt+numpad also overrides the fallback target");
+        CheckPlan(folder, LaunchMode.GitExtensions, false, "A selected group header still uses the first shortcut and toolbar mode");
+        Query("Other folder");
+        Check(model.CurrentMode == LaunchMode.PowerShell, "Changing the target restores its saved mode instead of a stale override");
+        CheckPlan(other, LaunchMode.PowerShell, false, "A different matching folder uses its own preference");
+        Query("Match");
+        model.SelectedTab = 1;
+        PumpBindings();
+        Check(model.Filter == "Match" && model.SelectedEntry is null &&
+              model.CurrentMode == LaunchMode.NotepadPlusPlus &&
+              ((RadioButton)window.FindName("FileNotepadRadio")).IsChecked == true,
+              "Switching tabs keeps the shared query and updates Open with to the new fallback target");
+        CheckPlan(fileEntry, LaunchMode.NotepadPlusPlus, false, "First visible file keeps its saved preference");
+        var fileModes = LaunchModes.Available(ShortcutKind.Files);
+        for (var i = 0; i < fileModes.Count; i++)
+        {
+            var mode = fileModes[i];
+            Check(window.TrySelectMode((Key)((int)Key.D1 + i), ModifierKeys.Alt) && model.CurrentMode == mode,
+                  $"Alt+{i + 1} selects {mode} without a file selection");
+            CheckPlan(fileEntry, mode, false, $"Enter from filter uses the chosen file mode {mode}");
+            // Elevating Default depends on the machine's file association;
+            // other modes have explicit, isolated executable fixtures.
+            if (mode != LaunchMode.Default)
+                CheckPlan(fileEntry, mode, true, $"Shift+Enter from filter uses the chosen file mode {mode}");
+        }
+        var radio = (RadioButton)window.FindName("FileFirefoxRadio");
+        radio.SetCurrentValue(RadioButton.IsCheckedProperty, true);
+        PumpBindings();
+        CheckPlan(fileEntry, LaunchMode.Firefox, false, "Mouse radio override also applies to the implicit keyboard target");
+        window.ToggleRecentOrder();
+        PumpBindings();
+        Check(model.CurrentMode == LaunchMode.Firefox, "Changing order preserves the override when the implicit target stays the same");
+        CheckPlan(fileEntry, LaunchMode.Firefox, true, "Recent order honors the toolbar override");
+        Query("file");
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == otherFileEntry.Id);
+        PumpBindings();
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        window.TrySelectMode(Key.D2, ModifierKeys.Alt);
+        CheckPlan(otherFileEntry, LaunchMode.NotepadPlusPlus, false, "Selected non-first file takes priority and uses the override");
+        CheckPlan(otherFileEntry, LaunchMode.NotepadPlusPlus, true, "Selected non-first file also uses the elevated override");
+        Query("no matching entry");
+        var count = launches.Count;
+        Check(window.TrySelectMode(Key.D3, ModifierKeys.Alt) &&
+              window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter) &&
+              window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
+              !window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, list) &&
+              launches.Count == count, "An opening mode does not turn an empty filter into a launch");
+        var saved = store.Load().Shortcuts;
+        Check(saved.Single(x => x.Id == folder.Id).PreferredMode == LaunchMode.TotalCommander &&
+              saved.Single(x => x.Id == fileEntry.Id).PreferredMode == LaunchMode.NotepadPlusPlus &&
+              saved.Single(x => x.Id == otherFileEntry.Id).PreferredMode == LaunchMode.VisualStudio,
+              "All toolbar overrides are temporary and do not modify stored shortcut preferences");
+        window.Hide();
+    }
+
+    private static void CheckFilterRecentShortcut(string root)
+    {
+        var executable = Path.Combine(root, "filter-recent.exe");
+        File.WriteAllText(executable, "");
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "filter-recent.db")),
+            new SettingsStore(Path.Combine(root, "filter-recent-settings.json")));
+        var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Recent group");
+        model.SaveGroup(group);
+        var first = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Match first app", "", executable, group.Id);
+        var second = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Match second app", "", executable, group.Id);
+        var hiddenGroup = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Applications, "Collapsed");
+        var hidden = new Shortcut(Guid.NewGuid(), ShortcutKind.Applications, "Hidden app", "", executable, hiddenGroup.Id);
+        model.SaveShortcut(first);
+        model.SaveShortcut(second);
+        model.SaveGroup(hiddenGroup);
+        model.SaveShortcut(hidden);
+        model.SelectedTab = 3;
+        model.ToggleGroup(hiddenGroup.Id);
+        // Keep the hidden group before the actual shortcut cards.
+        model.MoveSelected(-1);
+        model.MoveSelected(-1);
+        var queried = new System.Collections.Concurrent.ConcurrentQueue<Guid>();
+        using var window = new MainWindow(model, launch: _ => throw new InvalidOperationException("Unexpected launch"),
+            recentDocuments: entry =>
+            {
+                queried.Enqueue(entry.Id);
+                return Array.Empty<RecentDocument>();
+            }) { ShowActivated = false, Left = -10000, Top = -10000 };
+        window.Show();
+        var filter = (TextBox)window.FindName("FilterBox");
+        var list = (ListBox)window.FindName("LibraryList");
+        var count = 0;
+
+        void QueryRecent(Guid expected, string message)
+        {
+            Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false, filter) && window.IsLoadingRecentFiles,
+                  "Alt+Enter from the filter starts the Recent lookup");
+            PumpUntil(() => !window.IsLoadingRecentFiles);
+            Check(queried.Count == ++count && queried.Last() == expected && window.IsVisible &&
+                  window.OwnedWindows.Count == 0, message);
+        }
+
+        model.SelectedRow = null;
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        QueryRecent(first.Id, "Alt+Enter with no selection skips collapsed descendants and group headers");
+        model.Filter = "Match";
+        PumpBindings();
+        QueryRecent(first.Id, "Alt+Enter with no selection uses the first filtered application");
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == second.Id);
+        PumpBindings();
+        QueryRecent(second.Id, "Alt+Enter gives priority to the selected non-first application");
+        model.SelectedRow = model.VisibleRows.Single(row => row.Id == group.Id);
+        QueryRecent(first.Id, "Alt+Enter from the filter skips a selected group header");
+        model.SelectedRow = null;
+        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false, list) &&
+              !window.IsLoadingRecentFiles && queried.Count == count,
+              "Alt+Enter outside the filter requires a selected application");
+        model.Filter = "no matches";
+        PumpBindings();
+        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false, filter) &&
+              !window.IsLoadingRecentFiles && queried.Count == count, "Alt+Enter with no matching applications does nothing");
+        model.Filter = "Match";
+        model.RecordLaunch(second.Id);
+        model.ToggleRecentOrder();
+        PumpBindings();
+        Check(window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, true, filter) &&
+              !window.IsLoadingRecentFiles && queried.Count == count,
+              "Held Alt+Enter from the filter never repeats a Recent lookup");
+        QueryRecent(second.Id, "Alt+Enter respects Recent order when no application is selected");
+        Check(!window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt | ModifierKeys.Shift, false, filter) &&
+              queried.Count == count, "Only exact Alt+Enter requests Recent files");
+        model.SelectedTab = 2;
+        PumpBindings();
+        Check(!window.TryHandleRecentShortcut(Key.Enter, ModifierKeys.Alt, false, filter) && queried.Count == count,
+              "Alt+Enter fallback remains exclusive to Applications");
+        window.Hide();
     }
 
     private static void CheckWebsiteIconContrast(string root)

@@ -83,16 +83,15 @@ internal sealed class MainViewModel : NotifyModel
             if (value is < 0 or > 3 || _selectedTab == value) return;
             SelectedRow = null;
             _selectedTab = value;
-            _filter = "";
+            // Keep the shared search query when changing categories.
+            // Refresh applies it to the newly selected tab.
             _modes[value] = LaunchModes.DefaultFor((ShortcutKind)value);
             Changed();
             Changed(nameof(Kind));
-            Changed(nameof(Filter));
             Changed(nameof(Modes));
             Changed(nameof(ShowModes));
             Changed(nameof(CurrentMode));
             Changed(nameof(LaunchHint));
-            Changed(nameof(IsFiltering));
             Refresh();
         }
     }
@@ -119,12 +118,13 @@ internal sealed class MainViewModel : NotifyModel
     public void ToggleRecentOrder()
     {
         var selected = SelectedRow?.Id;
+        var target = ResolveKeyboardTarget(true)?.Id;
         var mode = CurrentMode;
         _sortByRecent = !_sortByRecent;
         Changed(nameof(SortByRecent));
         Changed(nameof(SortModeLabel));
         Refresh(selected);
-        if (selected is Guid id && SelectedRow?.Id == id) CurrentMode = mode;
+        if (target is Guid id && ResolveKeyboardTarget(true)?.Id == id) CurrentMode = mode;
     }
 
     public void RecordLaunch(Guid id, long? utcTicks = null)
@@ -151,9 +151,28 @@ internal sealed class MainViewModel : NotifyModel
         }
     }
 
-    // The toolbar is a temporary override, scoped to the currently selected shortcut.
-    public LaunchMode ModeForLaunch(Shortcut entry) =>
-        SelectedEntry?.Id == entry.Id && entry.Kind == Kind ? CurrentMode : entry.EffectiveMode;
+    // Enter, Shift+Enter and Alt+Enter resolve the same visible target.
+    // Outside the filter, never implicitly launch an unselected shortcut.
+    public Shortcut? ResolveKeyboardTarget(bool fromFilter)
+    {
+        if (!fromFilter) return SelectedEntry;
+        var selectedId = SelectedEntry?.Id;
+        return VisibleRows.FirstOrDefault(row => row.IsShortcut && row.Id == selectedId)?.Shortcut
+            ?? VisibleRows.FirstOrDefault(row => row.IsShortcut)?.Shortcut;
+    }
+
+    private void ResetCurrentMode()
+    {
+        // With no selected shortcut, the toolbar reflects the first visible
+        // shortcut's preference, i.e. the target of Enter from the filter.
+        _modes[SelectedTab] = ResolveKeyboardTarget(true)?.EffectiveMode ?? LaunchModes.DefaultFor(Kind);
+        Changed(nameof(CurrentMode));
+    }
+
+    // The toolbar is a temporary override for the selected shortcut or the
+    // implicit keyboard target. Do not apply it to unrelated mouse targets.
+    public LaunchMode ModeForLaunch(Shortcut entry, bool fromFilter = false) =>
+        entry.Kind == Kind && ResolveKeyboardTarget(fromFilter)?.Id == entry.Id ? CurrentMode : entry.EffectiveMode;
 
     public string LaunchHint => Kind == ShortcutKind.Websites
         ? "Double left-click to open in your browser."
@@ -182,10 +201,7 @@ internal sealed class MainViewModel : NotifyModel
         {
             if (ReferenceEquals(_selectedRow, value)) return;
             _selectedRow = value;
-            var mode = value?.Shortcut is Shortcut entry && entry.Kind == Kind
-                ? entry.EffectiveMode : LaunchModes.DefaultFor(Kind);
-            _modes[SelectedTab] = mode;
-            Changed(nameof(CurrentMode));
+            ResetCurrentMode();
             Changed();
             Changed(nameof(SelectedEntry));
             Changed(nameof(HasSelection));
@@ -337,6 +353,7 @@ internal sealed class MainViewModel : NotifyModel
                     entry, null, 0, false)).ToArray();
             VisibleRows = recent;
             SelectedRow = recent.FirstOrDefault(row => row.Id == select);
+            if (SelectedRow is null) ResetCurrentMode();
             Changed(nameof(CanArrange));
             Changed(nameof(CanReorder));
             return;
@@ -359,6 +376,7 @@ internal sealed class MainViewModel : NotifyModel
         AddRows(null, 0);
         VisibleRows = rows;
         SelectedRow = rows.FirstOrDefault(x => x.Id == select);
+        if (SelectedRow is null) ResetCurrentMode();
         Changed(nameof(CanArrange));
         Changed(nameof(CanReorder));
 

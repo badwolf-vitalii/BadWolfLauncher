@@ -443,7 +443,7 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        if (TryHandleRecentShortcut(key, modifiers, e.IsRepeat))
+        if (TryHandleRecentShortcut(key, modifiers, e.IsRepeat, Keyboard.FocusedElement as DependencyObject))
         {
             e.Handled = true;
             return;
@@ -765,11 +765,12 @@ public partial class MainWindow : Window, IDisposable
         item.Focus();
     }
 
-    internal bool TryHandleRecentShortcut(Key key, ModifierKeys modifiers, bool isRepeat)
+    internal bool TryHandleRecentShortcut(Key key, ModifierKeys modifiers, bool isRepeat,
+        DependencyObject? focusedElement = null)
     {
         if (key != Key.Enter || modifiers != ModifierKeys.Alt || _model.Kind != ShortcutKind.Applications)
             return false;
-        if (!isRepeat && _model.SelectedEntry is Shortcut entry)
+        if (!isRepeat && _model.ResolveKeyboardTarget(ReferenceEquals(focusedElement, FilterBox)) is Shortcut entry)
             ShowRecentFiles(entry);
         return true;
     }
@@ -853,16 +854,7 @@ public partial class MainWindow : Window, IDisposable
             return false;
 
         var fromFilter = ReferenceEquals(focusedElement, FilterBox);
-        // A selected visible shortcut takes precedence even when the filter
-        // has focus. Without a shortcut selection, fall back to the first
-        // visible shortcut only when launching from the filter.
-        var entry = _model.SelectedEntry;
-        if (fromFilter)
-        {
-            var selectedId = entry?.Id;
-            entry = _model.VisibleRows.FirstOrDefault(row => row.IsShortcut && row.Id == selectedId)?.Shortcut
-                ?? _model.VisibleRows.FirstOrDefault(row => row.IsShortcut)?.Shortcut;
-        }
+        var entry = _model.ResolveKeyboardTarget(fromFilter);
         if (entry is null) return fromFilter;
 
         // A held Enter must not repeatedly launch a target, including after
@@ -872,16 +864,16 @@ public partial class MainWindow : Window, IDisposable
             _lastClicked = null;
             _lastButton = null;
             _dragCandidate = null;
-            ActivateShortcut(entry, modifiers == ModifierKeys.Shift);
+            ActivateShortcut(entry, modifiers == ModifierKeys.Shift, fromFilter);
         }
         return true;
     }
 
-    private void ActivateShortcut(Shortcut entry, bool elevated)
+    private void ActivateShortcut(Shortcut entry, bool elevated, bool fromFilter = false)
     {
         // Keyboard and mouse share the exact same launch rules.
         if (elevated && entry.Kind == ShortcutKind.Websites) return;
-        TryLaunch(entry, elevated);
+        TryLaunch(entry, elevated, fromFilter);
     }
 
     private void Entry_MouseDown(object sender, MouseButtonEventArgs e)
@@ -1089,11 +1081,11 @@ public partial class MainWindow : Window, IDisposable
             _model.ToggleGroup(row.Id);
     }
 
-    private void TryLaunch(Shortcut entry, bool elevated)
+    private void TryLaunch(Shortcut entry, bool elevated, bool fromFilter = false)
     {
         TryOperation(() =>
         {
-            var plan = _planner.Create(entry, _model.ModeForLaunch(entry), elevated);
+            var plan = _planner.Create(entry, _model.ModeForLaunch(entry, fromFilter), elevated);
             if (entry.Kind == ShortcutKind.Websites)
                 LaunchWebsite(entry, plan);
             else if (LaunchAndRecord(entry, plan))
