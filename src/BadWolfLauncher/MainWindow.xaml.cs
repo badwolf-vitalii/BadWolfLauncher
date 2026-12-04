@@ -50,6 +50,7 @@ public partial class MainWindow : Window, IDisposable
     private bool _disposed;
     private bool _loadingRecentFiles;
     private bool _discardRecentFiles;
+    private int _visibilityGeneration;
 
     internal bool IsLoadingRecentFiles => _loadingRecentFiles;
 
@@ -196,7 +197,8 @@ public partial class MainWindow : Window, IDisposable
                         if (allowed) ToggleRecentOrder();
                     })), _winDiagnostics, QueueModifierActivation, _model.Settings.EnableModifierHotkey,
                     () => _hotkey?.Registration,
-                    (registration, time, forwarded) => _hotkey?.ReportHookMatch(registration, time, forwarded));
+                    (registration, time, forwarded) => _hotkey?.ReportHookMatch(registration, time, forwarded),
+                    QueueAltTab);
             }
             else
             {
@@ -230,6 +232,26 @@ public partial class MainWindow : Window, IDisposable
                 ShowLauncher();
             }
         }));
+    }
+
+    private void QueueAltTab()
+    {
+        // The native hook has already identified the foreground main window.
+        // Do not require IsActive here: Windows may have switched apps already.
+        var generation = Volatile.Read(ref _visibilityGeneration);
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (generation == Volatile.Read(ref _visibilityGeneration))
+                TryHideOnAltTab();
+        }));
+    }
+
+    internal bool TryHideOnAltTab()
+    {
+        if (!_model.Settings.HideOnAltTab || !IsVisible || _disposed || _exiting ||
+            OwnedWindows.Cast<Window>().Any(window => window.IsVisible)) return false;
+        HideLauncher();
+        return true;
     }
 
     protected override void OnActivated(EventArgs e)
@@ -266,6 +288,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void Window_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        Interlocked.Increment(ref _visibilityGeneration);
         _winDiagnostics?.Write($"UI visibility={IsVisible} active={IsActive} {_windowsKey?.WindowState}");
         if (!IsVisible)
         {

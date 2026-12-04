@@ -18,6 +18,8 @@ internal sealed class WindowsKeyHook : IDisposable
     private readonly IntPtr _window;
     private readonly Action _toggle;
     private readonly Action? _activate;
+    private readonly Action? _altTab;
+    private readonly AltTabGesture _altTabGesture = new();
     private readonly Func<RegisteredHotkey?>? _readHotkey;
     private readonly Action<RegisteredHotkey, uint, bool>? _activateHotkey;
     private readonly ConfiguredHotkeyGesture _configuredHotkey = new();
@@ -36,11 +38,13 @@ internal sealed class WindowsKeyHook : IDisposable
     internal WindowsKeyHook(IntPtr window, Action toggle, WindowsKeyDiagnostics? diagnostics = null,
         Action? activate = null, bool modifierEnabled = false,
         Func<RegisteredHotkey?>? readHotkey = null,
-        Action<RegisteredHotkey, uint, bool>? activateHotkey = null)
+        Action<RegisteredHotkey, uint, bool>? activateHotkey = null,
+        Action? altTab = null)
     {
         _window = window;
         _toggle = toggle;
         _activate = activate;
+        _altTab = altTab;
         _readHotkey = readHotkey;
         _activateHotkey = activateHotkey;
         _modifierEnabled = modifierEnabled;
@@ -152,6 +156,7 @@ internal sealed class WindowsKeyHook : IDisposable
             _configuredHotkey.Reset(Enumerable.Range(8, 247).Where(IsDown), registered);
         }
         _capturing = _gesture.IsCapturing;
+        _altTabGesture.Reset(IsDown(0x09));
         ResetModifierChord();
         _diagnostics?.Write($"HOOK ready state={_gesture.DiagnosticState} modifierEnabled={_modifierEnabled}");
     }
@@ -248,6 +253,15 @@ internal sealed class WindowsKeyHook : IDisposable
                 try { _activateHotkey?.Invoke(registration, unchecked((uint)Marshal.ReadInt32(data, 12)), !suppress); }
                 catch (Exception ex) { System.Diagnostics.Trace.TraceError("Could not queue configured hotkey: " + ex.Message); }
             }
+            // Observe the task-switch gesture on the native hook (WPF may not
+            // receive system-reserved Alt+Tab). Never consume it or inject input.
+            if (!_disposed && key == 0x09 && _altTabGesture.Update(pressed,
+                (flags & 0x20) != 0, IsDown(0x11),
+                IsDown(0x5B) || IsDown(0x5C), GetForegroundWindow() == _window, suppress))
+            {
+                try { _altTab?.Invoke(); }
+                catch (Exception ex) { System.Diagnostics.Trace.TraceError("Could not queue Alt+Tab action: " + ex.Message); }
+            }
             if (suppress) return new IntPtr(1);
         }
         return CallNextHookEx(_hook, code, message, data);
@@ -292,6 +306,22 @@ internal sealed class WindowsKeyHook : IDisposable
     private static extern short GetAsyncKeyState(int key);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string? name);
+}
+
+// Track only the Tab key pair, not keyboard history. Shift is allowed for
+// reverse task switching; Ctrl+Alt+Tab and Win chords are not this gesture.
+internal sealed class AltTabGesture
+{
+    private bool _tabHeld;
+
+    internal void Reset(bool tabHeld) => _tabHeld = tabHeld;
+
+    internal bool Update(bool pressed, bool altDown, bool controlDown, bool winDown, bool foreground, bool suppressed)
+    {
+        var firstPress = pressed && !_tabHeld;
+        _tabHeld = pressed;
+        return firstPress && altDown && !controlDown && !winDown && foreground && !suppressed;
+    }
 }
 
 // Pure gesture state: track only the currently suppressed key pairs, not

@@ -127,6 +127,7 @@ internal sealed class EntryEditor : EditorWindow
 {
     private readonly TextBox _name = new() { Name = "NameBox" };
     private readonly TextBox _description = new();
+    private readonly TextBox _tags = new() { Name = "TagsBox" };
     private readonly TextBox _target = new() { Name = "TargetBox" };
     private readonly TextBox _arguments = new() { Name = "ArgumentsBox" };
     private readonly ComboBox _group = new() { DisplayMemberPath = "Name" };
@@ -138,6 +139,7 @@ internal sealed class EntryEditor : EditorWindow
     {
         _name.Text = copy && existing is not null ? existing.Name + " (copy)" : existing?.Name ?? "";
         _description.Text = existing?.Description ?? "";
+        _tags.Text = existing?.Tags ?? "";
         _target.Text = existing?.Target ?? "";
         _arguments.Text = existing?.LaunchArguments ?? "";
         var isNew = existing is null && !copy;
@@ -173,6 +175,8 @@ internal sealed class EntryEditor : EditorWindow
 
         AddField("Name", _name);
         AddField("Short description (optional)", _description);
+        _tags.ToolTip = "Optional search keywords, for example: work, development, SQL.";
+        AddField("Tags (optional)", _tags);
         if (kind == ShortcutKind.Applications)
         {
             _arguments.ToolTip = "Enter the application's command-line arguments, including any required quotes. For example: --profile \"Work profile\". Existing .lnk shortcuts use their own arguments.";
@@ -247,7 +251,8 @@ internal sealed class EntryEditor : EditorWindow
             var preferredMode = modeButtons.FirstOrDefault(x => x.IsChecked == true)?.Tag is LaunchMode chosen
                 ? chosen : (LaunchMode?)null;
             Result = new Shortcut(copy ? Guid.NewGuid() : existing?.Id ?? Guid.NewGuid(), kind, name, _description.Text.Trim(),
-                target, (_group.SelectedItem as GroupChoice)?.Id, PreferredMode: preferredMode, LaunchArguments: arguments);
+                target, (_group.SelectedItem as GroupChoice)?.Id, PreferredMode: preferredMode, LaunchArguments: arguments,
+                Tags: string.IsNullOrWhiteSpace(_tags.Text) ? null : _tags.Text.Trim());
         });
         Loaded += (_, _) =>
         {
@@ -388,6 +393,15 @@ internal sealed class SettingsEditor : EditorWindow
         };
         AddField("Startup", startWithWindows);
 
+        var hideOnAltTab = new CheckBox
+        {
+            Name = "HideOnAltTabCheckBox",
+            Content = "Hide launcher when pressing Alt+Tab",
+            IsChecked = settings.HideOnAltTab,
+            ToolTip = "Hide the main window to the tray when switching apps with Alt+Tab or Alt+Shift+Tab."
+        };
+        AddField("Window behavior", hideOnAltTab);
+
         var theme = new ComboBox
         {
             Name = "ThemeChoice",
@@ -492,6 +506,7 @@ internal sealed class SettingsEditor : EditorWindow
                 Theme = theme.SelectedItem is LauncherTheme selectedTheme ? selectedTheme : settings.Theme,
                 ZoomPercent = _zoomChoice.SelectedValue is int percent ? percent : settings.ZoomPercent,
                 EnableModifierHotkey = modifierHotkey.IsChecked == true,
+                HideOnAltTab = hideOnAltTab.IsChecked == true,
                 StartWithWindows = startWithWindows.IsChecked == true
             };
             foreach (var (mode, box) in paths)

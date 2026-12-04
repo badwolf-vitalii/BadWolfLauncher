@@ -40,7 +40,8 @@ try
     Check(loaded.Groups.Single() == group, "Group persistence");
     Check(loaded.Shortcuts.Single(x => x.Id == entry.Id) == entry, "Description and shortcut persistence");
     Check(loaded.Filter(ShortcutKind.Folders, "DOC").Single() == entry, "Name filter and category isolation");
-    Check(!loaded.Filter(ShortcutKind.Folders, "description").Any(), "Filter only by name");
+    Check(loaded.Filter(ShortcutKind.Folders, "  DESCRIPTION  ").Single() == entry, "Description filter is case-insensitive and trims whitespace");
+    Check(!loaded.Filter(ShortcutKind.Files, "description").Any(), "Description filter remains scoped to the current tab");
     Throws<InvalidOperationException>(() => store.Save(state.SaveShortcut(fileEntry with { GroupId = group.Id })));
     Check(store.Load().Shortcuts.Count == 4, "Invalid write leaves database intact");
     store.Save(loaded.RemoveGroup(group.Id));
@@ -56,6 +57,7 @@ try
     CheckGitExtensions(root);
     CheckSettingsArchive(root, exe);
     CheckRecentLaunchOrder(root, folder, file, exe);
+    CheckTags(root, folder, file);
 
     var settingsPath = Path.Combine(root, "settings.json");
     var settingsStore = new SettingsStore(settingsPath);
@@ -64,6 +66,7 @@ try
     Check(settingsStore.Load().ZoomPercent == 100, "Default interface scale is 100 percent");
     Check(settingsStore.Load().EnableModifierHotkey, "Ctrl+Alt+Win enabled by default");
     Check(settingsStore.Load().StartWithWindows, "Automatic startup enabled by default");
+    Check(!settingsStore.Load().HideOnAltTab, "Alt+Tab hiding is opt-in");
     File.WriteAllText(settingsPath, "{}");
     Check(settingsStore.Load().Theme == LauncherTheme.Dark, "Existing settings without appearance use Dark");
     Check(settingsStore.Load().ZoomPercent == LauncherZoom.Default, "Historic settings without zoom retain normal size");
@@ -72,6 +75,7 @@ try
     File.WriteAllText(settingsPath, "{}");
     Check(settingsStore.Load().StartWithWindows, "Existing settings default to startup enabled");
     Check(settingsStore.Load().EnableModifierHotkey, "Existing settings enable the additional modifier hotkey");
+    Check(!settingsStore.Load().HideOnAltTab, "Older settings preserve the existing Alt+Tab behavior");
     var settings = new LauncherSettings { StartWithWindows = false, Hotkey = new() { Key = "F8", Alt = false, Shift = true } };
     settings.ProgramPaths[LaunchMode.Firefox] = exe;
     settings.ProgramPaths[LaunchMode.GitExtensions] = exe;
@@ -91,7 +95,10 @@ try
     settingsStore.Save(settings with { StartWithWindows = true, EnableModifierHotkey = false });
     Check(settingsStore.Load().StartWithWindows, "Re-enabled startup survives settings reload");
     Check(!settingsStore.Load().EnableModifierHotkey, "Disabled modifier hotkey survives settings reload");
-    settingsStore.Save(settings with { EnableModifierHotkey = true });
+    settingsStore.Save(settings with { EnableModifierHotkey = true, HideOnAltTab = true });
+    Check(settingsStore.Load().HideOnAltTab, "Alt+Tab hiding survives reload");
+    settingsStore.Save(settings with { HideOnAltTab = false });
+    Check(!settingsStore.Load().HideOnAltTab, "Alt+Tab hiding can be disabled again");
     Check(settingsStore.Load().EnableModifierHotkey && settingsStore.Load().Hotkey == settings.Hotkey,
           "Additional hotkey can be enabled without changing the configured shortcut");
 
@@ -206,7 +213,7 @@ static void CheckRecentLaunchOrder(string root, string folder, string file, stri
     {
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; PRAGMA user_version=3;";
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN tags; ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; PRAGMA user_version=3;";
         command.ExecuteNonQuery();
     }
     store = new ShortcutStore(dbPath);
@@ -250,6 +257,62 @@ static void CheckRecentLaunchOrder(string root, string folder, string file, stri
           "A subsequent successful launch moves an item to the front");
 }
 
+static void CheckTags(string root, string folder, string file)
+{
+    var dbPath = Path.Combine(root, "tags.db");
+    var store = new ShortcutStore(dbPath);
+    var group = new ShortcutGroup(Guid.NewGuid(), ShortcutKind.Folders, "Closed group", false);
+    var a = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Development", "Local source", folder, group.Id);
+    var b = new Shortcut(Guid.NewGuid(), ShortcutKind.Files, "File", "Other tab", file, null);
+    var before = LauncherState.Empty.SaveGroup(group).SaveShortcut(a).SaveShortcut(b);
+    store.Save(before);
+    using (var connection = new SqliteConnection("Data Source=" + dbPath + ";Pooling=False"))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN tags; PRAGMA user_version=4;";
+        command.ExecuteNonQuery();
+    }
+    store = new ShortcutStore(dbPath);
+    var migrated = store.Load();
+    Check(migrated.Shortcuts.OrderBy(x => x.Id).SequenceEqual(before.Shortcuts.OrderBy(x => x.Id)) &&
+          migrated.Groups.SequenceEqual(before.Groups), "Schema 5 migration preserves existing records and leaves tags empty");
+    const string tags = "SQL, AEP, українська";
+    var updated = migrated.SaveShortcut(a with { Tags = tags }).SaveShortcut(b with { Tags = "SQL" });
+    store.Save(updated);
+    store.RecordLaunch(a.Id, DateTime.UtcNow.Ticks);
+    var loaded = new ShortcutStore(dbPath).Load();
+    var saved = loaded.Shortcuts.Single(x => x.Id == a.Id);
+    Check(saved.Tags == tags && saved.LastLaunchUtcTicks is not null, "Tags and recency persist independently");
+    Check(loaded.Filter(ShortcutKind.Folders, "sql").Single().Id == a.Id &&
+          loaded.Filter(ShortcutKind.Files, "sql").Single().Id == b.Id, "Tag search is case-insensitive and scoped to the tab");
+    Check(loaded.Filter(ShortcutKind.Folders, "  УКРАЇНСЬКА ").Single().Id == a.Id, "Unicode tags and trimmed queries work");
+    Check(loaded.Filter(ShortcutKind.Folders, "local source").Single().Id == a.Id &&
+          loaded.Filter(ShortcutKind.Folders, "development").Single().Id == a.Id, "Description and name search work alongside tags");
+    Check(!loaded.Filter(ShortcutKind.Folders, "not a match").Any() &&
+          loaded.Filter(ShortcutKind.Folders, " ").Single().Id == a.Id, "Nonmatches and blank queries behave as before");
+    Check(loaded.InRecentOrder(ShortcutKind.Folders, "aep").Single().Id == a.Id &&
+          !loaded.Groups.Single().IsExpanded, "Recent mode uses tag search without changing group state");
+    var archive = Path.Combine(root, "tags.json");
+    ShortcutExchange.Export(archive, loaded, new LauncherSettings { HideOnAltTab = true });
+    var restored = ShortcutExchange.Import(archive);
+    Check(restored.Data.Shortcuts.Single(x => x.Id == a.Id).Tags == tags && restored.Settings?.HideOnAltTab == true,
+          "Tags and Alt+Tab preference round-trip through JSON");
+    Check(LauncherState.Empty.Merge(restored.Data).Shortcuts.Any(x => x.Tags == tags && x.Id != a.Id),
+          "Merge imports tags and assigns new identities");
+    var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(archive))!;
+    foreach (var item in json["Data"]!["Shortcuts"]!.AsArray())
+        item!.AsObject().Remove("Tags");
+    json["Settings"]!.AsObject().Remove("HideOnAltTab");
+    File.WriteAllText(archive, json.ToJsonString());
+    var legacy = ShortcutExchange.Import(archive);
+    Check(legacy.Data.Shortcuts.All(x => x.Tags is null) && legacy.Settings?.HideOnAltTab == false,
+          "Older JSON without new optional fields stays compatible");
+    store.Save(loaded.SaveShortcut(saved with { Tags = null }));
+    Check(store.Load().Shortcuts.Single(x => x.Id == a.Id).Tags is null &&
+          !store.Load().Filter(ShortcutKind.Folders, "aep").Any(), "Clearing tags removes them from search");
+}
+
 static void CheckSettingsArchive(string root, string exe)
 {
     var archivePath = Path.Combine(root, "full-backup.json");
@@ -259,6 +322,7 @@ static void CheckSettingsArchive(string root, string exe)
         ZoomPercent = 140,
         StartWithWindows = false,
         EnableModifierHotkey = false,
+        HideOnAltTab = true,
         Hotkey = new HotkeySettings { Key = "F12", Ctrl = false, Alt = true, Shift = true, Win = true }
     };
     var variable = "BADWOLF_ARCHIVE_TEST_" + Guid.NewGuid().ToString("N");
@@ -285,7 +349,8 @@ static void CheckSettingsArchive(string root, string exe)
         var restored = imported.Settings ?? throw new InvalidOperationException("Missing imported settings");
         Check(imported.Version == 3 && restored.Theme == settings.Theme &&
               restored.ZoomPercent == settings.ZoomPercent && restored.StartWithWindows == settings.StartWithWindows &&
-              restored.EnableModifierHotkey == settings.EnableModifierHotkey && restored.Hotkey == settings.Hotkey,
+              restored.EnableModifierHotkey == settings.EnableModifierHotkey && restored.Hotkey == settings.Hotkey &&
+              restored.HideOnAltTab == settings.HideOnAltTab,
               "All general settings and hotkey modifiers round-trip");
         Check(restored.ProgramPaths.Count == 2 &&
               restored.ProgramPaths[LaunchMode.Firefox] == exe &&
@@ -340,7 +405,7 @@ static void CheckApplicationArguments(string root, string exe, string file)
     {
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; ALTER TABLE shortcuts DROP COLUMN launch_arguments; PRAGMA user_version=2;";
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN tags; ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; ALTER TABLE shortcuts DROP COLUMN launch_arguments; PRAGMA user_version=2;";
         command.ExecuteNonQuery();
     }
     store = new ShortcutStore(dbPath);
@@ -406,7 +471,7 @@ static void CheckLaunchPreferences(string root, string folder, string file, stri
     {
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; ALTER TABLE shortcuts DROP COLUMN launch_arguments; ALTER TABLE shortcuts DROP COLUMN preferred_mode; PRAGMA user_version=1;";
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN tags; ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; ALTER TABLE shortcuts DROP COLUMN launch_arguments; ALTER TABLE shortcuts DROP COLUMN preferred_mode; PRAGMA user_version=1;";
         command.ExecuteNonQuery();
     }
     store = new ShortcutStore(dbPath);
