@@ -123,14 +123,7 @@ public partial class MainWindow : Window, IDisposable
         catch (Exception ex) { warnings.Add("Hotkey: " + ex.Message); }
         try { _modifierHotkey.SetEnabled(_model.Settings.EnableModifierHotkey); }
         catch (Exception ex) { warnings.Add("Ctrl+Alt+Win: " + ex.Message); }
-        try
-        {
-            _windowsKey = new WindowsKeyHook(handle, () => Dispatcher.BeginInvoke(
-                DispatcherPriority.Input, new Action(() =>
-                {
-                    if (IsActive && IsVisible && !_disposed && !_exiting) ToggleRecentOrder();
-                })));
-        }
+        try { EnsureWindowsKeyHook(); }
         catch (Exception ex) { warnings.Add("Windows key: " + ex.Message); }
         if (warnings.Count != 0)
             _tray.ShowBalloonTip(8000, "BadWolfLauncher", string.Join("\n", warnings), Forms.ToolTipIcon.Warning);
@@ -166,6 +159,48 @@ public partial class MainWindow : Window, IDisposable
     {
         _exiting = true;
         System.Windows.Application.Current.Shutdown();
+    }
+
+    internal void EnsureWindowsKeyHook()
+    {
+        if (_disposed || _exiting) return;
+        try
+        {
+            if (_windowsKey is null)
+            {
+                var handle = new WindowInteropHelper(this).EnsureHandle();
+                _windowsKey = new WindowsKeyHook(handle, () => Dispatcher.BeginInvoke(
+                    DispatcherPriority.Input, new Action(() =>
+                    {
+                        if (IsActive && IsVisible && !_disposed && !_exiting) ToggleRecentOrder();
+                    })));
+            }
+            else
+            {
+                _windowsKey.Refresh();
+            }
+            SortOrderButton.ToolTip = "Toggle custom/recent launch order (Windows key).";
+        }
+        catch (Exception ex)
+        {
+            SortOrderButton.ToolTip = "Windows key interception unavailable: " + ex.Message +
+                " Click to toggle the order, or reactivate the launcher to retry.";
+            throw;
+        }
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        // Retry registration when returning from another window, including
+        // recovery after a failed startup or a silently removed native hook.
+        // Smoke-test windows do not install global hooks unless requested.
+        if (_tray is null && _windowsKey is null) return;
+        try { EnsureWindowsKeyHook(); }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("Windows key: " + ex.Message);
+        }
     }
 
     protected override void OnDeactivated(EventArgs e)

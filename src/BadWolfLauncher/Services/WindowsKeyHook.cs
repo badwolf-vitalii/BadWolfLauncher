@@ -2,6 +2,9 @@ using System;
 using System.ComponentModel;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Threading;
 
 namespace BadWolfLauncher.Services;
 
@@ -14,24 +17,88 @@ internal sealed class WindowsKeyHook : IDisposable
     private readonly IntPtr _window;
     private readonly Action _toggle;
     private readonly HookProc _callback;
-    private readonly WindowsKeyGesture _gesture = new();
+    private WindowsKeyGesture _gesture = new();
+    private readonly Thread _thread;
+    private readonly Dispatcher _dispatcher;
     private IntPtr _hook;
+    private volatile bool _capturing;
+    private volatile bool _disposed;
 
     internal WindowsKeyHook(IntPtr window, Action toggle)
     {
         _window = window;
         _toggle = toggle;
         _callback = Callback;
-        // A key already held before installation belongs to Windows.
-        foreach (var key in new[] { WindowsKeyGesture.LeftWin, WindowsKeyGesture.RightWin })
-            if (IsDown(key)) _gesture.Update(key, true, false, false);
-        _hook = SetWindowsHookEx(13, _callback, GetModuleHandle(null), 0);
-        if (_hook == IntPtr.Zero)
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "The Windows-key shortcut could not be installed.");
+        // WH_KEYBOARD_LL callbacks execute on the installing thread. A busy
+        // WPF dispatcher (layout, Shell COM, modal operations, debugging) can
+        // exceed LowLevelHooksTimeout and Windows silently removes the hook.
+        // Keep all native hook operations on a dedicated message-loop thread.
+        var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _thread = new Thread(() =>
+        {
+            try
+            {
+                var dispatcher = Dispatcher.CurrentDispatcher;
+                InstallOrRefresh();
+                ready.SetResult(dispatcher);
+                Dispatcher.Run();
+            }
+            catch (Exception ex)
+            {
+                if (!ready.TrySetException(ex))
+                    System.Diagnostics.Trace.TraceError("Windows-key hook thread: " + ex.Message);
+            }
+            finally
+            {
+                if (_hook != IntPtr.Zero) UnhookWindowsHookEx(_hook);
+                _hook = IntPtr.Zero;
+                _capturing = false;
+                GC.KeepAlive(_callback);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "BadWolfLauncher Windows key"
+        };
+        _thread.SetApartmentState(ApartmentState.STA);
+        _thread.Start();
+        _dispatcher = ready.Task.GetAwaiter().GetResult();
     }
 
-    internal bool IsCapturing => _gesture.IsCapturing;
-    internal void CancelGesture() => _gesture.Cancel();
+    internal bool IsCapturing => _capturing;
+    internal int HookThreadId => _thread.ManagedThreadId;
+
+    internal void Refresh()
+    {
+        if (_disposed) return;
+        _dispatcher.Invoke(InstallOrRefresh, DispatcherPriority.Send);
+    }
+
+    private void InstallOrRefresh()
+    {
+        // Refresh on activation because Windows has no API to query whether a
+        // low-level hook was silently removed. Install the replacement before
+        // releasing the old one; preserve any in-progress captured key pair.
+        var next = SetWindowsHookEx(13, _callback, GetModuleHandle(null), 0);
+        if (next == IntPtr.Zero)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "The Windows-key shortcut could not be installed.");
+        if (_hook != IntPtr.Zero) UnhookWindowsHookEx(_hook);
+        _hook = next;
+        if (!_gesture.IsCapturing)
+        {
+            _gesture = new WindowsKeyGesture();
+            // A key already held before installation belongs to Windows.
+            foreach (var key in new[] { WindowsKeyGesture.LeftWin, WindowsKeyGesture.RightWin })
+                if (IsDown(key)) _gesture.Update(key, true, false, false);
+        }
+        _capturing = _gesture.IsCapturing;
+    }
+
+    internal void CancelGesture()
+    {
+        if (!_disposed && !_dispatcher.HasShutdownStarted)
+            _ = _dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() => _gesture.Cancel()));
+    }
 
     private IntPtr Callback(int code, IntPtr message, IntPtr data)
     {
@@ -41,19 +108,27 @@ internal sealed class WindowsKeyHook : IDisposable
             var key = Marshal.ReadInt32(data);
             var flags = Marshal.ReadInt32(data, 8);
             var isWin = key is WindowsKeyGesture.LeftWin or WindowsKeyGesture.RightWin;
-            if ((flags & 0x10) == 0 && (isWin || _gesture.IsCapturing)) // LLKHF_INJECTED
+            // Remappers, remote desktops and accessibility tools can send
+            // legitimate Win presses marked LLKHF_INJECTED. Treat them exactly
+            // like physical Win presses, with the same foreground restriction.
+            if (!_disposed && (isWin || _gesture.IsCapturing))
             {
                 var foreground = GetForegroundWindow() == _window;
                 var pressed = (flags & 0x80) == 0; // LLKHF_UP
                 var modifiers = isWin && (IsDown(0x10) || IsDown(0x11) || IsDown(0x12));
                 var decision = _gesture.Update(key, pressed, foreground, modifiers,
                     alreadyDown: !isWin && pressed && IsDown(key));
+                _capturing = _gesture.IsCapturing;
                 if (decision.Toggle)
                 {
                     // The callback only queues UI work; never query SQLite or
                     // rebuild the library from inside a low-level keyboard hook.
                     try { _toggle(); }
-                    catch (InvalidOperationException) { /* Dispatcher shutting down. */ }
+                    catch (Exception ex)
+                    {
+                        // Never let managed exceptions escape a native callback.
+                        System.Diagnostics.Trace.TraceError("Could not queue Windows-key action: " + ex.Message);
+                    }
                 }
                 if (decision.Suppress) return new IntPtr(1);
             }
@@ -65,10 +140,12 @@ internal sealed class WindowsKeyHook : IDisposable
 
     public void Dispose()
     {
-        if (_hook == IntPtr.Zero) return;
-        UnhookWindowsHookEx(_hook);
-        _hook = IntPtr.Zero;
-        GC.KeepAlive(_callback);
+        if (_disposed) return;
+        _disposed = true;
+        if (!_dispatcher.HasShutdownStarted)
+            _dispatcher.BeginInvokeShutdown(DispatcherPriority.Send);
+        if (Thread.CurrentThread != _thread)
+            _thread.Join(TimeSpan.FromSeconds(2));
     }
 
     private delegate IntPtr HookProc(int code, IntPtr message, IntPtr data);

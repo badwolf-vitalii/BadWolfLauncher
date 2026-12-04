@@ -883,8 +883,135 @@ internal static class Program
             new System.Windows.Interop.HwndSourceParameters("BadWolfLauncher Win key hook test")
             { Width = 1, Height = 1, WindowStyle = 0 });
         using var hook = new WindowsKeyHook(source.Handle, () => { });
-        Check(!hook.IsCapturing, "Native low-level hook installs and disposes without injecting input");
+        Check(!hook.IsCapturing && hook.HookThreadId != Environment.CurrentManagedThreadId,
+              "Native low-level hook installs on its own message-loop thread");
+        hook.Refresh();
+        hook.CancelGesture();
+        Check(!hook.IsCapturing, "Native hook refreshes without capturing an unrelated key");
+        if (Environment.GetEnvironmentVariable("BADWOLF_TEST_NATIVE_WIN_KEY") == "1")
+            CheckNativeWindowsKey();
     }
+
+    // Opt-in native delivery test, enabled only on the isolated Windows CI
+    // desktop. A lower-priority guard consumes our tagged test events if the
+    // production hook misses one, so even a regression cannot open Start.
+    private static void CheckNativeWindowsKey()
+    {
+        var window = new Window
+        {
+            Title = "BadWolfLauncher native Win key test",
+            Width = 260, Height = 140, ShowActivated = true, Topmost = true,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen
+        };
+        window.Show();
+        try
+        {
+            window.Activate();
+            PumpBindings();
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            if (NativeForegroundWindow() != hwnd)
+            {
+                Console.WriteLine("SKIP: Native Win key delivery (no interactive foreground test window)");
+                return;
+            }
+
+            var forwarded = 0;
+            const int marker = 0x42574C54;
+            NativeHookProc guard = (code, message, data) =>
+            {
+                if (code >= 0 && Marshal.ReadIntPtr(data, 16) == new IntPtr(marker))
+                {
+                    Interlocked.Increment(ref forwarded);
+                    return new IntPtr(1);
+                }
+                return NativeCallNextHook(IntPtr.Zero, code, message, data);
+            };
+            var guardHandle = NativeSetHook(13, guard, NativeModule(null), 0);
+            Check(guardHandle != IntPtr.Zero, "Native test fallback hook installed");
+            try
+            {
+                var toggles = 0;
+                using var hook = new WindowsKeyHook(hwnd, () => Interlocked.Increment(ref toggles));
+                void Tap(ushort key, int expected)
+                {
+                    Check(NativeForegroundWindow() == hwnd, "Native Win test still owns foreground");
+                    var task = System.Threading.Tasks.Task.Run(() => NativeSendInput(2, new[]
+                    {
+                        NativeInput.Win(key, false, marker), NativeInput.Win(key, true, marker)
+                    }, Marshal.SizeOf<NativeInput>()));
+                    PumpUntil(() => task.IsCompleted);
+                    Check(task.GetAwaiter().GetResult() == 2, "Native test submits both Win edges");
+                    PumpUntil(() => Volatile.Read(ref toggles) >= expected || Volatile.Read(ref forwarded) != 0);
+                    Check(Volatile.Read(ref toggles) == expected && Volatile.Read(ref forwarded) == 0,
+                          "Native Win down/up are swallowed and toggle exactly once");
+                }
+                Tap(WindowsKeyGesture.LeftWin, 1);
+                hook.Refresh();
+                Tap(WindowsKeyGesture.RightWin, 2);
+            }
+            finally
+            {
+                NativeUnhook(guardHandle);
+                GC.KeepAlive(guard);
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    private delegate IntPtr NativeHookProc(int code, IntPtr message, IntPtr data);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeInput
+    {
+        public uint Type;
+        public NativeInputUnion Data;
+        public static NativeInput Win(ushort key, bool up, int marker) => new()
+        {
+            Type = 1,
+            Data = new NativeInputUnion { Keyboard = new NativeKeyboardInput
+            {
+                VirtualKey = key, Flags = up ? 3u : 1u, ExtraInfo = new UIntPtr((uint)marker)
+            }}
+        };
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct NativeInputUnion
+    {
+        [FieldOffset(0)] public NativeKeyboardInput Keyboard;
+        // INPUT's native union is sized by MOUSEINPUT, not KEYBDINPUT.
+        [FieldOffset(0)] public NativeMouseInput Mouse;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeKeyboardInput
+    {
+        public ushort VirtualKey, Scan;
+        public uint Flags, Time;
+        public UIntPtr ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeMouseInput
+    {
+        public int X, Y;
+        public uint MouseData, Flags, Time;
+        public UIntPtr ExtraInfo;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW", SetLastError = true)]
+    private static extern IntPtr NativeSetHook(int type, NativeHookProc callback, IntPtr module, uint threadId);
+    [DllImport("user32.dll", EntryPoint = "UnhookWindowsHookEx")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool NativeUnhook(IntPtr hook);
+    [DllImport("user32.dll", EntryPoint = "CallNextHookEx")]
+    private static extern IntPtr NativeCallNextHook(IntPtr hook, int code, IntPtr message, IntPtr data);
+    [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW", CharSet = CharSet.Unicode)]
+    private static extern IntPtr NativeModule(string? name);
+    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+    private static extern IntPtr NativeForegroundWindow();
+    [DllImport("user32.dll", EntryPoint = "SendInput", SetLastError = true)]
+    private static extern uint NativeSendInput(uint count, [In] NativeInput[] inputs, int size);
 
     private static void CheckRecentOrder(string root)
     {
