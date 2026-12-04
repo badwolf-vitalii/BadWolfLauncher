@@ -31,7 +31,6 @@ public partial class MainWindow : Window, IDisposable
     private readonly Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>> _recentDocuments;
     private readonly WindowsStartup _startup = new();
     private GlobalHotkey? _hotkey;
-    private ModifierHotkey? _modifierHotkey;
     private WindowsKeyHook? _windowsKey;
     private WindowsKeyDiagnostics? _winDiagnostics;
     private Forms.NotifyIcon? _tray;
@@ -104,12 +103,7 @@ public partial class MainWindow : Window, IDisposable
         _winDiagnostics = new WindowsKeyDiagnostics(diagnosticPath);
         _winDiagnostics.Write($"START build={typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion} " +
             $"pid={Environment.ProcessId} OS={Environment.OSVersion.Version} main=0x{handle.ToInt64():X} " +
-            $"rawModifierHotkey={_model.Settings.EnableModifierHotkey}");
-        _modifierHotkey = new ModifierHotkey(source, ShowLauncher, (key, pressed, flags) =>
-        {
-            if (IsVisible)
-                _winDiagnostics?.Write($"RAW Win {(key == 0x5B ? "L" : "R")} {(pressed ? "down" : "up")} flags=0x{flags:X} active={IsActive} {_windowsKey?.WindowState}");
-        });
+            $"keyboardBackend=WH_KEYBOARD_LL modifierHotkey={_model.Settings.EnableModifierHotkey}");
 
         _menu = new Forms.ContextMenuStrip();
         _menu.Items.Add("Open BadWolfLauncher", null, (_, _) => Dispatcher.BeginInvoke(new Action(ShowLauncher)));
@@ -134,8 +128,6 @@ public partial class MainWindow : Window, IDisposable
         catch (Exception ex) { warnings.Add("Startup: " + ex.Message); }
         try { _hotkey.Register(_model.Settings.Hotkey); }
         catch (Exception ex) { warnings.Add("Hotkey: " + ex.Message); }
-        try { _modifierHotkey.SetEnabled(_model.Settings.EnableModifierHotkey); }
-        catch (Exception ex) { warnings.Add("Ctrl+Alt+Win: " + ex.Message); }
         try { EnsureWindowsKeyHook(); }
         catch (Exception ex) { warnings.Add("Windows key: " + ex.Message); }
         if (warnings.Count != 0)
@@ -188,7 +180,7 @@ public partial class MainWindow : Window, IDisposable
                         var allowed = _windowsKey?.IsForegroundWindow == true && IsVisible && !_disposed && !_exiting;
                         _winDiagnostics?.Write($"UI queued toggle allowed={allowed} active={IsActive} busy={_loadingRecentFiles} dragging={_dragging} {_windowsKey?.WindowState}");
                         if (allowed) ToggleRecentOrder();
-                    })), _winDiagnostics);
+                    })), _winDiagnostics, QueueModifierActivation, _model.Settings.EnableModifierHotkey);
             }
             else
             {
@@ -205,6 +197,23 @@ public partial class MainWindow : Window, IDisposable
                 " Click to toggle the order, or reactivate the launcher to retry.";
             throw;
         }
+    }
+
+    private void QueueModifierActivation()
+    {
+        // The hook thread must never synchronously wait for the UI thread.
+        var hook = _windowsKey;
+        if (hook is null) return;
+        var generation = hook.ModifierGeneration;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (!_disposed && !_exiting && ReferenceEquals(hook, _windowsKey) &&
+                hook.ModifierEnabled && hook.ModifierGeneration == generation)
+            {
+                _winDiagnostics?.Write("UI modifier-only activation");
+                ShowLauncher();
+            }
+        }));
     }
 
     protected override void OnActivated(EventArgs e)
@@ -1138,17 +1147,23 @@ public partial class MainWindow : Window, IDisposable
     private void ApplySettings(LauncherSettings settings, Action persist)
     {
         var hotkey = _hotkey ?? throw new InvalidOperationException("Hotkey service is unavailable.");
-        var modifierHotkey = _modifierHotkey ?? throw new InvalidOperationException("Modifier hotkey service is unavailable.");
+        // A missing hook can be recovered here; changing unrelated settings
+        // still works when the modifier-only shortcut is disabled.
+        if (_windowsKey is null && settings.EnableModifierHotkey) EnsureWindowsKeyHook();
+        var modifierHotkey = _windowsKey;
         var previous = hotkey.Active;
-        var previousModifier = modifierHotkey.Enabled;
+        var previousModifier = modifierHotkey?.ModifierEnabled ?? false;
         var previousStartup = _startup.ReadRegistration();
         hotkey.Register(settings.Hotkey);
         var startupApplied = false;
         var modifierApplied = false;
         try
         {
-            modifierHotkey.SetEnabled(settings.EnableModifierHotkey);
-            modifierApplied = true;
+            if (modifierHotkey is not null)
+            {
+                modifierHotkey.SetModifierEnabled(settings.EnableModifierHotkey);
+                modifierApplied = true;
+            }
             _startup.SetEnabled(settings.StartWithWindows);
             startupApplied = true;
             persist();
@@ -1158,9 +1173,9 @@ public partial class MainWindow : Window, IDisposable
             // A settings change is not committed until both the Windows
             // registration and persistence have succeeded.
             var restoreErrors = new System.Collections.Generic.List<Exception>();
-            if (modifierApplied)
+            if (modifierApplied && modifierHotkey is not null)
             {
-                try { modifierHotkey.SetEnabled(previousModifier); }
+                try { modifierHotkey.SetModifierEnabled(previousModifier); }
                 catch (Exception ex) { restoreErrors.Add(ex); }
             }
 
@@ -1212,7 +1227,6 @@ public partial class MainWindow : Window, IDisposable
         _model.Error -= ShowError;
         _model.PropertyChanged -= Model_PropertyChanged;
         _windowsKey?.Dispose();
-        _modifierHotkey?.Dispose();
         _winDiagnostics?.Write("END");
         _winDiagnostics?.Dispose();
         _hotkey?.Dispose();

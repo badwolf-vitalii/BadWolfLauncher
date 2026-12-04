@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,6 +17,10 @@ internal sealed class WindowsKeyHook : IDisposable
 {
     private readonly IntPtr _window;
     private readonly Action _toggle;
+    private readonly Action? _activate;
+    private readonly ModifierChord _modifierChord = new();
+    private volatile bool _modifierEnabled;
+    private int _modifierGeneration;
     private readonly HookProc _callback;
     private readonly WindowsKeyDiagnostics? _diagnostics;
     private WindowsKeyGesture _gesture = new();
@@ -25,10 +30,13 @@ internal sealed class WindowsKeyHook : IDisposable
     private volatile bool _capturing;
     private volatile bool _disposed;
 
-    internal WindowsKeyHook(IntPtr window, Action toggle, WindowsKeyDiagnostics? diagnostics = null)
+    internal WindowsKeyHook(IntPtr window, Action toggle, WindowsKeyDiagnostics? diagnostics = null,
+        Action? activate = null, bool modifierEnabled = false)
     {
         _window = window;
         _toggle = toggle;
+        _activate = activate;
+        _modifierEnabled = modifierEnabled;
         _diagnostics = diagnostics;
         _callback = Callback;
         // WH_KEYBOARD_LL callbacks execute on the installing thread. A busy
@@ -73,6 +81,8 @@ internal sealed class WindowsKeyHook : IDisposable
     }
 
     internal bool IsCapturing => _capturing;
+    internal bool ModifierEnabled => _modifierEnabled;
+    internal int ModifierGeneration => Volatile.Read(ref _modifierGeneration);
     internal int HookThreadId => _thread.ManagedThreadId;
     internal bool IsForegroundWindow => GetForegroundWindow() == _window;
     internal string WindowState => $"main=0x{_window.ToInt64():X} foreground=0x{GetForegroundWindow().ToInt64():X} visible={IsWindowVisible(_window)} capturing={_capturing}";
@@ -83,6 +93,30 @@ internal sealed class WindowsKeyHook : IDisposable
         if (!_thread.IsAlive || _dispatcher.HasShutdownStarted)
             throw new InvalidOperationException("The Windows-key hook thread is no longer running.");
         _dispatcher.Invoke(InstallOrRefresh, DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(2));
+    }
+
+    internal void SetModifierEnabled(bool enabled)
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(WindowsKeyHook));
+        if (!_thread.IsAlive || _dispatcher.HasShutdownStarted)
+            throw new InvalidOperationException("The Windows-key hook thread is no longer running.");
+        _dispatcher.Invoke(() =>
+        {
+            if (_modifierEnabled == enabled) return;
+            _modifierEnabled = enabled;
+            ResetModifierChord();
+            _diagnostics?.Write($"HOOK modifier-only shortcut enabled={enabled}");
+        }, DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(2));
+    }
+
+    private void ResetModifierChord()
+    {
+        Interlocked.Increment(ref _modifierGeneration);
+        // Ignore mouse buttons and generic aliases. A chord already held
+        // during installation or settings changes cannot activate on release.
+        _modifierChord.Reset(_modifierEnabled
+            ? Enumerable.Range(8, 247).Where(key => key is not (0x10 or 0x11 or 0x12 or 0x13) && IsDown(key))
+            : Array.Empty<int>());
     }
 
     private void InstallOrRefresh()
@@ -109,7 +143,8 @@ internal sealed class WindowsKeyHook : IDisposable
                 if (IsDown(key)) _gesture.Update(key, true, false, false);
         }
         _capturing = _gesture.IsCapturing;
-        _diagnostics?.Write($"HOOK ready state={_gesture.DiagnosticState}");
+        ResetModifierChord();
+        _diagnostics?.Write($"HOOK ready state={_gesture.DiagnosticState} modifierEnabled={_modifierEnabled}");
     }
 
     internal void CancelGesture()
@@ -123,8 +158,27 @@ internal sealed class WindowsKeyHook : IDisposable
         if (code >= 0)
         {
             // KBDLLHOOKSTRUCT: vkCode, scanCode, flags, time, dwExtraInfo.
-            var key = Marshal.ReadInt32(data);
             var flags = Marshal.ReadInt32(data, 8);
+            var key = NormalizeKey(Marshal.ReadInt32(data), Marshal.ReadInt32(data, 4), flags);
+            var pressed = (flags & 0x80) == 0;
+            // Do not register keyboard Raw Input in this process. On some
+            // Windows versions a process that registers it can miss its own
+            // low-level hook callbacks while foreground. One hook observes
+            // both shortcuts, without logging ordinary key identities.
+            var modifierActivate = false;
+            if (!_disposed && _modifierEnabled && key is > 0 and < 0xFF)
+            {
+                if (key == 0x13 || (key is 0xA0 or 0xA1 && (flags & 1) != 0))
+                    _modifierChord.Cancel();
+                else
+                    modifierActivate = _modifierChord.Update(key, pressed);
+            }
+            if (modifierActivate)
+            {
+                _diagnostics?.Write("HOOK modifier-only chord completed");
+                try { _activate?.Invoke(); }
+                catch (Exception ex) { System.Diagnostics.Trace.TraceError("Could not queue modifier shortcut: " + ex.Message); }
+            }
             var isWin = key is WindowsKeyGesture.LeftWin or WindowsKeyGesture.RightWin;
             // Remappers, remote desktops and accessibility tools can send
             // legitimate Win presses marked LLKHF_INJECTED. Treat them exactly
@@ -133,7 +187,6 @@ internal sealed class WindowsKeyHook : IDisposable
             {
                 var foregroundHandle = GetForegroundWindow();
                 var foreground = foregroundHandle == _window;
-                var pressed = (flags & 0x80) == 0; // LLKHF_UP
                 var shift = isWin && IsDown(0x10);
                 var control = isWin && IsDown(0x11);
                 var alt = isWin && IsDown(0x12);
@@ -167,6 +220,15 @@ internal sealed class WindowsKeyHook : IDisposable
         }
         return CallNextHookEx(_hook, code, message, data);
     }
+
+    // LLKHF_EXTENDED is bit 0 (unlike the Raw Input RI_KEY_E0 bit).
+    internal static int NormalizeKey(int key, int scanCode, int flags) => key switch
+    {
+        0x11 => (flags & 1) != 0 ? 0xA3 : 0xA2,
+        0x12 => (flags & 1) != 0 ? 0xA5 : 0xA4,
+        0x10 => scanCode == 0x36 ? 0xA1 : 0xA0,
+        _ => key
+    };
 
     private static bool IsDown(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
 

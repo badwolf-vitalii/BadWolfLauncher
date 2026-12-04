@@ -419,29 +419,27 @@ internal static class Program
                   !Release(ctrl) && !Release(alt) && Release(win),
                   "A cancellation without a key-up does not poison future gestures");
 
-            Check(ModifierHotkey.NormalizeKey(0x11, 0x1D, 0) == ctrl &&
-                  ModifierHotkey.NormalizeKey(0x11, 0x1D, 2) == 0xA3 &&
-                  ModifierHotkey.NormalizeKey(0x12, 0x38, 0) == alt &&
-                  ModifierHotkey.NormalizeKey(0x12, 0x38, 2) == 0xA5,
-                  "Raw Input normalizes left and right Ctrl/Alt independently");
-            Check(ModifierHotkey.NormalizeKey(0x10, 0x36, 0) == 0xA1 &&
-                  ModifierHotkey.NormalizeKey(0x11, 0x1D, 4) == 0x13 &&
-                  ModifierHotkey.NormalizeKey(f9, 0x43, 0) == f9,
-                  "Raw Input preserves cancellation keys and does not mistake Pause for Ctrl");
+            Check(WindowsKeyHook.NormalizeKey(0x11, 0x1D, 0) == ctrl &&
+                  WindowsKeyHook.NormalizeKey(0x11, 0x1D, 1) == 0xA3 &&
+                  WindowsKeyHook.NormalizeKey(0x12, 0x38, 0) == alt &&
+                  WindowsKeyHook.NormalizeKey(0x12, 0x38, 1) == 0xA5,
+                  "Low-level hook normalizes left and right Ctrl/Alt independently");
+            Check(WindowsKeyHook.NormalizeKey(0x10, 0x36, 0) == 0xA1 &&
+                  WindowsKeyHook.NormalizeKey(0x13, 0x45, 0) == 0x13 &&
+                  WindowsKeyHook.NormalizeKey(f9, 0x43, 0) == f9,
+                  "Low-level hook preserves cancellation keys and Pause");
 
-            // Register only against a temporary HWND; never inject or send
-            // real keyboard events during automated tests.
             using (var inputWindow = new System.Windows.Interop.HwndSource(
-                new System.Windows.Interop.HwndSourceParameters("BadWolfLauncher raw input smoke test")
+                new System.Windows.Interop.HwndSourceParameters("BadWolfLauncher shared hook smoke test")
                 { Width = 1, Height = 1, WindowStyle = 0 }))
-            using (var modifierMonitor = new ModifierHotkey(inputWindow, () => { }))
+            using (var modifierMonitor = new WindowsKeyHook(inputWindow.Handle, () => { }))
             {
-                modifierMonitor.SetEnabled(true);
-                Check(modifierMonitor.Enabled, "Raw Input registration succeeds");
-                modifierMonitor.SetEnabled(false);
-                Check(!modifierMonitor.Enabled, "Raw Input registration can be removed");
-                modifierMonitor.SetEnabled(true);
-                Check(modifierMonitor.Enabled, "Raw Input can be re-enabled");
+                modifierMonitor.SetModifierEnabled(true);
+                Check(modifierMonitor.ModifierEnabled, "Shared hook can enable modifier-only shortcut");
+                modifierMonitor.SetModifierEnabled(false);
+                Check(!modifierMonitor.ModifierEnabled, "Shared hook disables modifier shortcut independently");
+                modifierMonitor.SetModifierEnabled(true);
+                Check(modifierMonitor.ModifierEnabled, "Shared hook can re-enable modifier-only shortcut");
             }
 
             CheckHotkeyPunctuation(root);
