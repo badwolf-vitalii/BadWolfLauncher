@@ -83,16 +83,15 @@ internal sealed class MainViewModel : NotifyModel
             if (value is < 0 or > 3 || _selectedTab == value) return;
             SelectedRow = null;
             _selectedTab = value;
-            _filter = "";
+            // Keep the shared search query when changing categories.
+            // Refresh applies it to the newly selected tab.
             _modes[value] = LaunchModes.DefaultFor((ShortcutKind)value);
             Changed();
             Changed(nameof(Kind));
-            Changed(nameof(Filter));
             Changed(nameof(Modes));
             Changed(nameof(ShowModes));
             Changed(nameof(CurrentMode));
             Changed(nameof(LaunchHint));
-            Changed(nameof(IsFiltering));
             Refresh();
         }
     }

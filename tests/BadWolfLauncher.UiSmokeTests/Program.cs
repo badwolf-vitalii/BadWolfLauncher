@@ -1336,6 +1336,48 @@ internal static class Program
         var normal = model.VisibleRows.Select(x => x.Id).ToArray();
         Check(!normal.Contains(first[0].Id) && normal.Contains(groups[0].Id) &&
               Equals(sortButton.Content, "Order: Custom"), "Normal order initially retains collapsed groups");
+        // Matching descendants of collapsed groups must remain visible on
+        // every tab under the same query, without altering expansion state.
+        filter.Text = "first";
+        PumpBindings();
+        for (var i = 0; i < 4; i++)
+        {
+            model.SelectedTab = i;
+            PumpBindings();
+            Check(model.Filter == "first" && filter.Text == "first" && model.IsFiltering &&
+                  model.VisibleRows.Where(row => row.IsShortcut).Select(row => row.Id).SequenceEqual(new[] { first[i].Id }) &&
+                  model.VisibleRows.Any(row => row.Id == groups[i].Id) &&
+                  model.SelectedRow is null && !model.CanArrange,
+                  $"Custom order applies the shared filter only to the current tab {i}");
+            model.SelectedRow = model.VisibleRows.Single(row => row.Id == first[i].Id);
+        }
+
+        filter.Text = "no matching shortcut";
+        PumpBindings();
+        model.SelectedTab = 0;
+        PumpBindings();
+        Check(model.Filter == "no matching shortcut" && filter.Text == model.Filter &&
+              model.VisibleRows.Count == 0 && model.IsEmpty && model.SelectedRow is null,
+              "An empty filtered result remains empty when switching tabs");
+
+        // A later edit is shared in both directions. Clearing the filter
+        // restores each tab's ordinary collapsed-group visibility.
+        filter.Text = "second";
+        PumpBindings();
+        model.SelectedTab = 3;
+        PumpBindings();
+        Check(model.Filter == "second" && filter.Text == "second" &&
+              model.VisibleRows.Single(row => row.IsShortcut).Id == second[3].Id,
+              "Editing the filter on one tab updates the query used on another");
+        filter.Text = "";
+        PumpBindings();
+        model.SelectedTab = 0;
+        PumpBindings();
+        Check(model.Filter == "" && !model.IsFiltering && model.CanArrange &&
+              model.VisibleRows.Select(row => row.Id).SequenceEqual(normal) &&
+              store.Load().Groups.All(group => !group.IsExpanded),
+              "Clearing the shared filter restores the original custom order and group state");
+
         window.TryFocusFilter(Key.F3, ModifierKeys.None);
         window.ToggleRecentOrder();
         PumpBindings();
@@ -1355,9 +1397,17 @@ internal static class Program
             Check(!model.CanReorder && !model.CanDrop(second[i].Id, null, DropPlacement.Root),
                   $"Manual reordering is disabled in recent order on tab {i}");
         }
-        model.Filter = "second";
+        filter.Text = "second";
         PumpBindings();
-        Check(model.VisibleRows.Single().Id == second[3].Id, "Recent mode respects the name filter");
+        for (var i = 0; i < 4; i++)
+        {
+            model.SelectedTab = i;
+            PumpBindings();
+            Check(model.SortByRecent && model.Filter == "second" && filter.Text == "second" &&
+                  model.VisibleRows.Single().Id == second[i].Id && model.SelectedRow is null,
+                  $"Recent order applies the same shared filter on tab {i}");
+            model.SelectedRow = model.VisibleRows.Single();
+        }
         model.Filter = "";
         PumpBindings();
         model.SelectedRow = model.VisibleRows.Single(x => x.Id == never[3].Id);
@@ -1552,16 +1602,18 @@ internal static class Program
         Check(model.Filter == "" && filter.Text == "" && FilterFocused(),
               "Showing the launcher clears and focuses the filter");
 
-        model.Filter = "folders";
+        filter.Text = "folders";
+        PumpBindings();
         tabs.SetCurrentValue(TabControl.SelectedIndexProperty, 1);
         PumpFocus();
-        Check(model.SelectedTab == 1 && model.Filter == "" && filter.Text == "" && FilterFocused(),
-              "Selecting a different tab clears and focuses the filter");
-        model.Filter = "files";
+        Check(model.SelectedTab == 1 && model.Filter == "folders" && filter.Text == "folders" && FilterFocused(),
+              "Selecting a different tab preserves and focuses the shared filter");
+        filter.Text = "files";
+        PumpBindings();
         model.SelectedTab = 0;
         PumpFocus();
-        Check(model.Filter == "" && filter.Text == "" && FilterFocused(),
-              "Returning to a tab does not restore its previous filter");
+        Check(model.Filter == "files" && filter.Text == "files" && FilterFocused(),
+              "Returning to a tab uses the latest shared filter rather than an earlier tab-specific value");
         model.Filter = "keep for F3";
         PumpBindings();
         Check(window.TryFocusFilter(Key.F3, ModifierKeys.None) && filter.Text == "keep for F3" &&
