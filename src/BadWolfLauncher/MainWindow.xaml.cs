@@ -314,7 +314,7 @@ public partial class MainWindow : Window, IDisposable
         if (!IsVisible)
         {
             if (_loadingRecentFiles) _discardRecentFiles = true;
-            _gitFetchCancellation?.Cancel();
+            CancelGitFetch();
             _model.FetchBeforeOpen = false;
             CancelFilterFocus();
             return;
@@ -1158,14 +1158,43 @@ public partial class MainWindow : Window, IDisposable
         {
             // Resolve and start Git off the dispatcher, and wait for its
             // exit before opening Git Extensions. Fetch is never elevated.
-            await Task.Run(() => _fetchGit(repository, cancellation.Token), cancellation.Token);
+            await Task.Run(() => _fetchGit(repository, cancellation.Token), cancellation.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception ex) { error = ex; }
 
+        // Do not depend on the caller's ambient synchronization context.
+        // Busy state, validation and the subsequent launch all belong to
+        // the WPF dispatcher, including when called by a test or adapter.
+        try
+        {
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+            await Dispatcher.InvokeAsync(() =>
+                CompleteGitFetch(entry, plan, fromFilter, generation, cancellation, error),
+                DispatcherPriority.Normal).Task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("Git fetch completion: " + ex.GetType().Name);
+        }
+        finally { cancellation.Dispose(); }
+    }
+
+    private void CancelGitFetch()
+    {
+        // Shutdown can abort the dispatcher's pending completion after the
+        // worker has already disposed its cancellation source.
+        try { _gitFetchCancellation?.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void CompleteGitFetch(Shortcut entry, LaunchPlan plan, bool fromFilter, int generation,
+        CancellationTokenSource cancellation, Exception? error)
+    {
+        if (!ReferenceEquals(_gitFetchCancellation, cancellation)) return;
         var cancelled = cancellation.IsCancellationRequested;
         _gitFetchCancellation = null;
-        cancellation.Dispose();
         if (_disposed || _exiting) return;
         SetBusyOverlay(false, "Fetching Git repository…");
 
@@ -1173,7 +1202,7 @@ public partial class MainWindow : Window, IDisposable
         // Never open a stale repository or display a stale failure dialog.
         var target = _model.ResolveKeyboardTarget(fromFilter);
         if (cancelled || !IsVisible || generation != _visibilityGeneration ||
-            target?.Id != entry.Id || target.Target != entry.Target ||
+            target is null || target.Id != entry.Id || target.Target != entry.Target ||
             !_model.ShouldFetchGit(entry, fromFilter))
         {
             if (IsVisible) RequestFilterFocus();
@@ -1480,7 +1509,8 @@ public partial class MainWindow : Window, IDisposable
         if (_disposed) return;
         _disposed = true;
         _favicons?.Dispose();
-        _gitFetchCancellation?.Cancel();
+        CancelGitFetch();
+        _gitFetchCancellation = null;
         SetRecentBusy(false);
         CancelFilterFocus();
         IsVisibleChanged -= Window_IsVisibleChanged;

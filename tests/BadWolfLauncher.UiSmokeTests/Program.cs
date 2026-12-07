@@ -2063,7 +2063,15 @@ internal static class Program
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         string? fetchedRoot = null;
         using var window = new MainWindow(model,
-            launch: plan => { launches.Add(plan); events.Enqueue("open"); return acceptsLaunch; },
+            launch: plan =>
+            {
+                Check(Thread.CurrentThread.GetApartmentState() == ApartmentState.STA &&
+                      System.Windows.Application.Current.Dispatcher.CheckAccess(),
+                      "Git Extensions launches on the WPF dispatcher");
+                launches.Add(plan);
+                events.Enqueue("open");
+                return acceptsLaunch;
+            },
             fetchGit: async (repository, token) =>
             {
                 fetchedRoot = repository;
@@ -2161,13 +2169,15 @@ internal static class Program
         Check(fetches == 1 && launches.Count == 0, "Duplicate keyboard and mouse launches are suppressed while fetching");
         gate.TrySetResult(true);
         PumpUntil(() => !window.IsFetchingGit);
-        Check(events.ToArray().SequenceEqual(new[] { "fetch", "fetched", "open" }) &&
-              launches.Count == 1 && launches[0].FileName == executable && launches[0].Elevated &&
+        Check(events.ToArray().SequenceEqual(new[] { "fetch", "fetched", "open" }) && launches.Count == 1,
+              "Fetch completion precedes exactly one launch");
+        Check(launches[0].FileName == executable && launches[0].Elevated &&
               launches[0].GitRepositoryRoot == directory &&
-              launches[0].Arguments.SequenceEqual(new[] { "browse", directory }) &&
-              overlay.Visibility == Visibility.Collapsed && !progress.IsIndeterminate &&
+              launches[0].Arguments.SequenceEqual(new[] { "browse", directory }),
+              "The requested elevated Git Extensions launch keeps the captured repository plan");
+        Check(overlay.Visibility == Visibility.Collapsed && !progress.IsIndeterminate &&
               store.Load().Shortcuts.Single(x => x.Id == first.Id).LastLaunchUtcTicks is null,
-              "Fetch completion precedes the requested elevated launch; a rejected launch does not update history");
+              "A rejected fetched launch closes the overlay without updating history");
 
         fail = true;
         gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
