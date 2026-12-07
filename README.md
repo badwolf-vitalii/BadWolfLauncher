@@ -4,7 +4,7 @@ BadWolfLauncher is a customizable Windows desktop launcher that provides quick a
 
 It is designed to run in the background in the Windows system tray and to be accessible at any time using a configurable global keyboard shortcut.
 
-> **Project status:** v0.4.1 release candidate. Version v0.4.0 is available on [GitHub Releases](https://github.com/badwolf-vitalii/BadWolfLauncher/releases). This update shares the search query across all four tabs and fixes keyboard opening-mode overrides and Recent Files lookup for implicit filter targets.
+> **Project status:** v0.4.2 release candidate. Version v0.4.1 is available on [GitHub Releases](https://github.com/badwolf-vitalii/BadWolfLauncher/releases). This update adds forward and backward cyclic tab navigation using Ctrl+Tab and Ctrl+Shift+Tab while preserving the shared filter and restoring its focus.
 
 ## General behavior
 
@@ -293,4 +293,6 @@ The interface uses custom Light and Dark WPF palettes, indigo navigation and pri
 - [x] Publish v0.4.0.
 - [x] Preserve a shared filter across tab switches in both order modes.
 - [x] Fix Open with overrides and Alt+Enter for implicit filter targets.
-- [ ] Complete v0.4.1 manual Windows acceptance checks and publish the maintenance update.
+- [x] Publish v0.4.1.
+- [x] Implement forward and backward cyclic tab navigation with Ctrl+Tab and Ctrl+Shift+Tab.
+- [ ] Complete v0.4.2 manual Windows acceptance checks and publish the maintenance update.
