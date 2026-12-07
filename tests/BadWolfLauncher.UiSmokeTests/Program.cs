@@ -1344,6 +1344,38 @@ internal static class Program
         var normal = model.VisibleRows.Select(x => x.Id).ToArray();
         Check(!normal.Contains(first[0].Id) && normal.Contains(groups[0].Id) &&
               Equals(sortButton.Content, "Order: Custom"), "Normal order initially retains collapsed groups");
+
+        var tabs = (TabControl)window.FindName("Tabs");
+        void PumpTabFocus()
+        {
+            window.UpdateLayout();
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+        }
+
+        void CheckTabSwitch(Key key, ModifierKeys modifiers, int expected, string query, Shortcut[] matches)
+        {
+            // Start with a selected card, not merely an empty filter.
+            model.SelectedRow = model.VisibleRows.Single(row => row.Id == matches[model.SelectedTab].Id);
+            Check(window.TrySwitchTab(key, modifiers), "The tab shortcut is handled");
+            PumpTabFocus();
+            Check(model.SelectedTab == expected && tabs.SelectedIndex == expected &&
+                  model.Filter == query && filter.Text == query &&
+                  model.SelectedRow is null &&
+                  model.VisibleRows.Where(row => row.IsShortcut).Select(row => row.Id)
+                      .SequenceEqual(new[] { matches[expected].Id }) &&
+                  ReferenceEquals(FocusManager.GetFocusedElement(window), filter),
+                  $"{(model.SortByRecent ? "Recent" : "Custom")} tab shortcut {modifiers}+{key} selects tab {expected}, preserves the filter and restores its focus");
+        }
+
+        void CheckCycles(string query, Shortcut[] matches)
+        {
+            // Both loops start at Applications (3), wrap in opposite
+            // directions, and visit all four tabs exactly once.
+            foreach (var expected in new[] { 0, 1, 2, 3 })
+                CheckTabSwitch(Key.Tab, ModifierKeys.Control, expected, query, matches);
+            foreach (var expected in new[] { 2, 1, 0, 3 })
+                CheckTabSwitch(Key.Tab, ModifierKeys.Control | ModifierKeys.Shift, expected, query, matches);
+        }
         // Matching descendants of collapsed groups must remain visible on
         // every tab under the same query, without altering expansion state.
         filter.Text = "first";
@@ -1360,8 +1392,40 @@ internal static class Program
             model.SelectedRow = model.VisibleRows.Single(row => row.Id == first[i].Id);
         }
 
+        CheckCycles("first", first);
+
+        // Verify the existing numbered shortcuts still share this path,
+        // including the numeric keypad and exact modifier matching.
+        for (var i = 0; i < 4; i++)
+            CheckTabSwitch((Key)((int)Key.D1 + i), ModifierKeys.Control, i, "first", first);
+        for (var i = 0; i < 4; i++)
+            CheckTabSwitch((Key)((int)Key.NumPad1 + i), ModifierKeys.Control, i, "first", first);
+        Check(!window.TrySwitchTab(Key.Tab, ModifierKeys.None) &&
+              !window.TrySwitchTab(Key.Tab, ModifierKeys.Shift) &&
+              !window.TrySwitchTab(Key.Tab, ModifierKeys.Alt) &&
+              !window.TrySwitchTab(Key.Tab, ModifierKeys.Control | ModifierKeys.Alt) &&
+              !window.TrySwitchTab(Key.Tab, ModifierKeys.Control | ModifierKeys.Shift | ModifierKeys.Alt) &&
+              !window.TrySwitchTab(Key.D1, ModifierKeys.None) &&
+              !window.TrySwitchTab(Key.D1, ModifierKeys.Control | ModifierKeys.Shift) &&
+              !window.TrySwitchTab(Key.D5, ModifierKeys.Control) && model.SelectedTab == 3,
+              "Normal Tab traversal, Alt+Tab, other modifier combinations and unavailable tab numbers are not consumed");
+
+        // Start a real card-navigation gesture and then switch tabs.
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        Check(window.TryNavigateShortcuts(Key.Down, ModifierKeys.None, filter) &&
+              model.SelectedEntry?.Id == first[3].Id,
+              "Down selects a matching card before cyclic navigation");
+        CheckTabSwitch(Key.Tab, ModifierKeys.Control, 0, "first", first);
+
         filter.Text = "no matching shortcut";
         PumpBindings();
+        Check(window.TrySwitchTab(Key.Tab, ModifierKeys.Control | ModifierKeys.Shift),
+              "Reverse tab switching works even with no matches");
+        PumpTabFocus();
+        Check(model.SelectedTab == 3 && tabs.SelectedIndex == 3 &&
+              model.Filter == "no matching shortcut" && filter.Text == model.Filter &&
+              model.VisibleRows.Count == 0 && ReferenceEquals(FocusManager.GetFocusedElement(window), filter),
+              "An empty shared filter result still allows cyclic navigation and restores focus");
         model.SelectedTab = 0;
         PumpBindings();
         Check(model.Filter == "no matching shortcut" && filter.Text == model.Filter &&
@@ -1416,6 +1480,7 @@ internal static class Program
                   $"Recent order applies the same shared filter on tab {i}");
             model.SelectedRow = model.VisibleRows.Single();
         }
+        CheckCycles("second", second);
         model.Filter = "";
         PumpBindings();
         model.SelectedRow = model.VisibleRows.Single(x => x.Id == never[3].Id);
