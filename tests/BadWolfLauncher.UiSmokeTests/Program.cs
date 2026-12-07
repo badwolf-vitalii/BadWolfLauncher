@@ -2270,33 +2270,46 @@ internal static class Program
             if (process.ExitCode != 0) throw new Exception("Local Git fixture failed: " + details);
             return result;
         }
-        Run(remote, "init", "--bare", "--initial-branch=main");
-        Run(writer, "init", "--initial-branch=main");
-        Run(writer, "-c", "user.name=Smoke test", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false",
-            "commit", "--allow-empty", "-m", "initial");
-        Run(writer, "remote", "add", "origin", remote);
-        Run(writer, "push", "-u", "origin", "main");
-        Run(repo, "clone", remote, ".");
-        var initial = Run(repo, "rev-parse", "HEAD");
-        Run(writer, "-c", "user.name=Smoke test", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false",
-            "commit", "--allow-empty", "-m", "next");
-        Run(writer, "push", "origin", "main");
-        var next = Run(writer, "rev-parse", "HEAD");
-        GitFetchService.FetchAsync(repo, CancellationToken.None).GetAwaiter().GetResult();
-        Check(initial != next && Run(repo, "rev-parse", "refs/remotes/origin/main") == next &&
-              Run(repo, "rev-parse", "HEAD") == initial && Run(repo, "status", "--porcelain") == "",
-              "Real git fetch updates remote-tracking refs from a local remote without changing HEAD or the working tree");
-        Run(repo, "remote", "set-url", "origin", Path.Combine(root, "missing-local-remote.git"));
-        var failed = false;
-        try { GitFetchService.FetchAsync(repo, CancellationToken.None).GetAwaiter().GetResult(); }
-        catch (InvalidOperationException ex) { failed = ex.Message.Contains("Git fetch failed (exit code"); }
-        Check(failed, "A real Git process failure is reported rather than silently treated as success");
-        using var cancel = new CancellationTokenSource();
-        cancel.Cancel();
-        var cancelled = false;
-        try { GitFetchService.FetchAsync(repo, cancel.Token).GetAwaiter().GetResult(); }
-        catch (OperationCanceledException) { cancelled = true; }
-        Check(cancelled, "A cancelled fetch request does not start Git");
+        try
+        {
+            Run(remote, "init", "--bare", "--initial-branch=main");
+            Run(writer, "init", "--initial-branch=main");
+            Run(writer, "-c", "user.name=Smoke test", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false",
+                "commit", "--allow-empty", "-m", "initial");
+            Run(writer, "remote", "add", "origin", remote);
+            Run(writer, "push", "-u", "origin", "main");
+            Run(repo, "clone", remote, ".");
+            var initial = Run(repo, "rev-parse", "HEAD");
+            Run(writer, "-c", "user.name=Smoke test", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false",
+                "commit", "--allow-empty", "-m", "next");
+            Run(writer, "push", "origin", "main");
+            var next = Run(writer, "rev-parse", "HEAD");
+            GitFetchService.FetchAsync(repo, CancellationToken.None).GetAwaiter().GetResult();
+            Check(initial != next && Run(repo, "rev-parse", "refs/remotes/origin/main") == next &&
+                  Run(repo, "rev-parse", "HEAD") == initial && Run(repo, "status", "--porcelain") == "",
+                  "Real git fetch updates remote-tracking refs from a local remote without changing HEAD or the working tree");
+            Run(repo, "remote", "set-url", "origin", Path.Combine(root, "missing-local-remote.git"));
+            var failed = false;
+            try { GitFetchService.FetchAsync(repo, CancellationToken.None).GetAwaiter().GetResult(); }
+            catch (InvalidOperationException ex) { failed = ex.Message.Contains("Git fetch failed (exit code"); }
+            Check(failed, "A real Git process failure is reported rather than silently treated as success");
+            using var cancel = new CancellationTokenSource();
+            cancel.Cancel();
+            var cancelled = false;
+            try { GitFetchService.FetchAsync(repo, cancel.Token).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { cancelled = true; }
+            Check(cancelled, "A cancelled fetch request does not start Git");
+        }
+        finally
+        {
+            // Git for Windows marks loose objects read-only. Clear that
+            // attribute only inside these isolated test repositories so the
+            // suite's existing temporary-directory cleanup can succeed.
+            foreach (var directory in new[] { remote, writer, repo })
+                foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+                    if ((File.GetAttributes(file) & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+        }
     }
 
     private static void CheckFilterRecentShortcut(string root)
