@@ -458,6 +458,8 @@ internal static class Program
             CheckZoom(window, model, root);
             CheckFilterAndKeyboardLaunch(root);
             CheckFilterOpenWith(root);
+            CheckGitFetch(root);
+            CheckGitFetchProcess(root);
             CheckFilterRecentShortcut(root);
             CheckWebsiteIconContrast(root);
             CheckWebsiteFavicons(root);
@@ -2028,6 +2030,286 @@ internal static class Program
               saved.Single(x => x.Id == otherFileEntry.Id).PreferredMode == LaunchMode.VisualStudio,
               "All toolbar overrides are temporary and do not modify stored shortcut preferences");
         window.Hide();
+    }
+
+    private static void CheckGitFetch(string root)
+    {
+        var directory = Path.Combine(root, "fetch repository");
+        var git = Path.Combine(directory, ".git");
+        Directory.CreateDirectory(Path.Combine(git, "objects"));
+        Directory.CreateDirectory(Path.Combine(git, "refs"));
+        File.WriteAllText(Path.Combine(git, "HEAD"), "ref: refs/heads/main\n");
+        var nested = Directory.CreateDirectory(Path.Combine(directory, "nested")).FullName;
+        var ordinary = Directory.CreateDirectory(Path.Combine(root, "fetch ordinary")).FullName;
+        var executable = Path.Combine(root, "fetch-gitextensions.exe");
+        File.WriteAllText(executable, "Fixture; never executed.");
+        var settings = new SettingsStore(Path.Combine(root, "fetch-settings.json"));
+        settings.Save(new LauncherSettings { ProgramPaths = new() { [LaunchMode.GitExtensions] = executable } });
+        var store = new ShortcutStore(Path.Combine(root, "fetch.db"));
+        var model = new MainViewModel(store, settings);
+        var first = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Fetch repo", "", nested, null, PreferredMode: LaunchMode.GitExtensions);
+        var second = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Other repo", "", directory, null, PreferredMode: LaunchMode.GitExtensions);
+        var plain = new Shortcut(Guid.NewGuid(), ShortcutKind.Folders, "Ordinary folder", "", ordinary, null, PreferredMode: LaunchMode.GitExtensions);
+        model.SaveShortcut(first);
+        model.SaveShortcut(second);
+        model.SaveShortcut(plain);
+
+        var events = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var launches = new List<LaunchPlan>();
+        var errors = new List<string>();
+        var fetches = 0;
+        var fail = false;
+        var acceptsLaunch = false;
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? fetchedRoot = null;
+        using var window = new MainWindow(model,
+            launch: plan =>
+            {
+                Check(Thread.CurrentThread.GetApartmentState() == ApartmentState.STA &&
+                      System.Windows.Application.Current.Dispatcher.CheckAccess(),
+                      "Git Extensions launches on the WPF dispatcher");
+                launches.Add(plan);
+                events.Enqueue("open");
+                return acceptsLaunch;
+            },
+            fetchGit: async (repository, token) =>
+            {
+                fetchedRoot = repository;
+                Interlocked.Increment(ref fetches);
+                events.Enqueue("fetch");
+                await gate.Task.WaitAsync(token);
+                if (fail) throw new InvalidOperationException("Controlled Git fetch failure");
+                events.Enqueue("fetched");
+            },
+            showError: errors.Add)
+        {
+            ShowActivated = false, Left = -10000, Top = -10000
+        };
+        window.Show();
+        var radio = (RadioButton)window.FindName("FolderGitExtensionsRadio");
+        var check = (CheckBox)window.FindName("GitFetchCheckBox");
+        var filter = (TextBox)window.FindName("FilterBox");
+        var overlay = (Grid)window.FindName("RecentBusyOverlay");
+        var progress = (ProgressBar)window.FindName("RecentBusyProgress");
+        var message = (TextBlock)window.FindName("BusyMessage");
+        void Select(Shortcut entry)
+        {
+            model.SelectedRow = model.VisibleRows.Single(row => row.Id == entry.Id);
+            PumpBindings();
+        }
+        void DoubleClickRadio()
+        {
+            var args = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+            { RoutedEvent = Control.MouseDoubleClickEvent };
+            radio.RaiseEvent(args);
+            PumpBindings();
+        }
+        void AssertChecked(bool expected, string description)
+        {
+            PumpBindings();
+            Check(model.FetchBeforeOpen == expected && check.IsChecked == expected, description);
+        }
+
+        Select(first);
+        Check(check.Visibility == Visibility.Visible && !model.FetchBeforeOpen &&
+              radio.IsChecked == true, "Fetch appears unchecked for the saved Git Extensions mode");
+        window.TrySelectMode(Key.D1, ModifierKeys.Alt);
+        PumpBindings();
+        Check(check.Visibility == Visibility.Collapsed && !model.FetchBeforeOpen,
+              "Fetch is hidden in other opening modes");
+        Check(window.TrySelectMode(Key.D5, ModifierKeys.Alt), "First Alt+5 selects Git Extensions");
+        AssertChecked(false, "First Alt+5 alone does not enable Fetch");
+        window.TrySelectMode(Key.D5, ModifierKeys.Alt, isRepeat: true);
+        AssertChecked(false, "Keyboard auto-repeat does not enable Fetch");
+        Check(window.TrySelectMode(Key.D5, ModifierKeys.Alt), "Repeated Alt+5 selects Fetch");
+        AssertChecked(true, "A second Alt+5 checks Fetch");
+        window.TrySelectMode(Key.NumPad5, ModifierKeys.Alt);
+        AssertChecked(true, "Repeated numeric-keypad Alt+5 keeps Fetch checked rather than toggling it off");
+        Check(fetches == 0 && launches.Count == 0, "Changing the toolbar never starts fetching or launching");
+        Select(second);
+        AssertChecked(false, "Selecting a different shortcut with the same Git Extensions preference clears Fetch");
+        DoubleClickRadio();
+        AssertChecked(true, "Double-clicking the Git Extensions radio enables Fetch through the real WPF event");
+        Select(first);
+        AssertChecked(false, "Returning to the original shortcut does not restore a Fetch preference");
+        check.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+        AssertChecked(true, "Manual checkbox editing updates the model");
+        window.TrySelectMode(Key.D3, ModifierKeys.Alt);
+        AssertChecked(false, "Changing the opening mode clears Fetch");
+        Check(check.Visibility == Visibility.Collapsed, "Fetch is hidden after changing the mode");
+        DoubleClickRadio();
+        AssertChecked(true, "Double-clicking an inactive Git Extensions radio selects it and enables Fetch");
+        model.Filter = "Fetch repo";
+        PumpBindings();
+        AssertChecked(false, "Changing the filter clears the temporary Fetch choice");
+        Check(model.SelectedEntry is null && check.Visibility == Visibility.Visible &&
+              model.ResolveKeyboardTarget(true)?.Id == first.Id, "An implicit filtered Git Extensions target exposes Fetch");
+        window.TrySelectMode(Key.D5, ModifierKeys.Alt);
+        AssertChecked(true, "Alt+5 enables Fetch for the implicit first result");
+        model.SelectedTab = 1;
+        PumpBindings();
+        Check(!model.FetchBeforeOpen && check.Visibility == Visibility.Collapsed,
+              "Changing tabs clears and hides Fetch");
+        model.SelectedTab = 0;
+        PumpBindings();
+        AssertChecked(false, "Returning to Folders does not restore Fetch");
+        window.TryFocusFilter(Key.F3, ModifierKeys.None);
+        window.TrySelectMode(Key.D5, ModifierKeys.Alt);
+        AssertChecked(true, "The implicit filtered result can be armed again");
+
+        Check(window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter) &&
+              window.IsFetchingGit && overlay.Visibility == Visibility.Visible && progress.IsIndeterminate &&
+              message.Text == "Fetching Git repository…",
+              "An elevated Git Extensions request starts a nonblocking fetch and busy overlay");
+        PumpUntil(() => Volatile.Read(ref fetches) == 1);
+        Check(fetchedRoot == directory && launches.Count == 0 &&
+              events.ToArray().SequenceEqual(new[] { "fetch" }), "Fetch uses the repository root, not its nested shortcut path, before any launch");
+        window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.Shift, false, filter);
+        window.ActivateClickedShortcut(first, MouseButton.Left, ModifierKeys.None);
+        Check(fetches == 1 && launches.Count == 0, "Duplicate keyboard and mouse launches are suppressed while fetching");
+        gate.TrySetResult(true);
+        PumpUntil(() => !window.IsFetchingGit);
+        Check(events.ToArray().SequenceEqual(new[] { "fetch", "fetched", "open" }) && launches.Count == 1,
+              "Fetch completion precedes exactly one launch");
+        Check(launches[0].FileName == executable && launches[0].Elevated &&
+              launches[0].GitRepositoryRoot == directory &&
+              launches[0].Arguments.SequenceEqual(new[] { "browse", directory }),
+              "The requested elevated Git Extensions launch keeps the captured repository plan");
+        Check(overlay.Visibility == Visibility.Collapsed && !progress.IsIndeterminate &&
+              store.Load().Shortcuts.Single(x => x.Id == first.Id).LastLaunchUtcTicks is null,
+              "A rejected fetched launch closes the overlay without updating history");
+
+        fail = true;
+        gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        gate.TrySetResult(true);
+        window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter);
+        PumpUntil(() => !window.IsFetchingGit);
+        Check(fetches == 2 && launches.Count == 1 && errors.Count == 1 &&
+              errors[0].Contains("Controlled Git fetch failure") && window.IsVisible &&
+              model.FetchBeforeOpen && overlay.Visibility == Visibility.Collapsed,
+              "A failed fetch leaves the launcher visible and offers opening without Fetch");
+        fail = false;
+        check.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+        PumpBindings();
+        window.TryHandleLaunchShortcut(Key.Enter, ModifierKeys.None, false, filter);
+        Check(fetches == 2 && launches.Count == 2 && !launches[^1].Elevated,
+              "Unchecked Fetch preserves the immediate launch path");
+
+        model.Filter = "";
+        PumpBindings();
+        Select(plain);
+        window.TrySelectMode(Key.D5, ModifierKeys.Alt);
+        window.ActivateClickedShortcut(plain, MouseButton.Left, ModifierKeys.None);
+        Check(fetches == 2 && launches.Count == 3 && launches[^1].GitRepositoryRoot is null &&
+              launches[^1].FileName.EndsWith("explorer.exe", StringComparison.OrdinalIgnoreCase),
+              "A non-repository uses Explorer without fetching even when Fetch is checked");
+        Select(second);
+        window.TrySelectMode(Key.D5, ModifierKeys.Alt);
+        gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        window.ActivateClickedShortcut(second, MouseButton.Right, ModifierKeys.None);
+        PumpUntil(() => Volatile.Read(ref fetches) == 3);
+        window.Hide();
+        window.Show();
+        PumpUntil(() => !window.IsFetchingGit);
+        Check(launches.Count == 3 && errors.Count == 1 && !model.FetchBeforeOpen &&
+              overlay.Visibility == Visibility.Collapsed,
+              "Hiding cancels an active fetch and prevents a stale launch after reopening");
+
+        Select(second);
+        DoubleClickRadio();
+        gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        acceptsLaunch = true;
+        window.ActivateClickedShortcut(second, MouseButton.Left, ModifierKeys.None);
+        PumpUntil(() => Volatile.Read(ref fetches) == 4);
+        Check(window.IsVisible && launches.Count == 3, "Double-click launch also waits for Fetch");
+        gate.TrySetResult(true);
+        PumpUntil(() => !window.IsFetchingGit);
+        Check(launches.Count == 4 && !window.IsVisible && !model.FetchBeforeOpen &&
+              store.Load().Shortcuts.Single(x => x.Id == second.Id).LastLaunchUtcTicks is not null,
+              "Successful fetched launch hides the launcher, clears Fetch and updates history");
+        Check(store.Load().Shortcuts.All(x => x.PreferredMode == LaunchMode.GitExtensions),
+              "Fetch does not change saved shortcut modes");
+    }
+
+    private static void CheckGitFetchProcess(string root)
+    {
+        var repo = Path.Combine(root, "git process repository");
+        var plan = GitFetchService.CreateStartInfo(@"C:\Program Files\Git\cmd\git.exe", repo);
+        Check(plan.WorkingDirectory == repo && !plan.UseShellExecute && plan.CreateNoWindow &&
+              plan.ArgumentList.SequenceEqual(new[] { "-C", repo, "fetch" }) &&
+              plan.RedirectStandardOutput && plan.RedirectStandardError && plan.RedirectStandardInput &&
+              plan.Environment["GIT_TERMINAL_PROMPT"] == "0" &&
+              !plan.Environment.ContainsKey("GIT_DIR") && !plan.Environment.ContainsKey("GIT_WORK_TREE"),
+              "Git fetch uses separate arguments, no shell or interactive terminal, and the selected repository");
+        string git;
+        try { git = GitFetchService.ResolveGitExecutable(); }
+        catch (FileNotFoundException)
+        {
+            Console.WriteLine("SKIP: Git for Windows is not installed; process integration test requires git.exe");
+            return;
+        }
+        var remote = Directory.CreateDirectory(Path.Combine(root, "fetch-local-remote.git")).FullName;
+        var writer = Directory.CreateDirectory(Path.Combine(root, "fetch-local-writer")).FullName;
+        Directory.CreateDirectory(repo);
+        string Run(string workingDirectory, params string[] arguments)
+        {
+            var info = GitFetchService.CreateStartInfo(git, workingDirectory);
+            info.ArgumentList.Clear();
+            foreach (var argument in arguments) info.ArgumentList.Add(argument);
+            using var process = System.Diagnostics.Process.Start(info)!;
+            process.StandardInput.Close();
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(20000))
+            {
+                process.Kill(entireProcessTree: true);
+                throw new Exception("Local Git test exceeded deadline.");
+            }
+            var result = output.GetAwaiter().GetResult().Trim();
+            var details = error.GetAwaiter().GetResult();
+            if (process.ExitCode != 0) throw new Exception("Local Git fixture failed: " + details);
+            return result;
+        }
+        try
+        {
+            Run(remote, "init", "--bare", "--initial-branch=main");
+            Run(writer, "init", "--initial-branch=main");
+            Run(writer, "-c", "user.name=Smoke test", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false",
+                "commit", "--allow-empty", "-m", "initial");
+            Run(writer, "remote", "add", "origin", remote);
+            Run(writer, "push", "-u", "origin", "main");
+            Run(repo, "clone", remote, ".");
+            var initial = Run(repo, "rev-parse", "HEAD");
+            Run(writer, "-c", "user.name=Smoke test", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false",
+                "commit", "--allow-empty", "-m", "next");
+            Run(writer, "push", "origin", "main");
+            var next = Run(writer, "rev-parse", "HEAD");
+            GitFetchService.FetchAsync(repo, CancellationToken.None).GetAwaiter().GetResult();
+            Check(initial != next && Run(repo, "rev-parse", "refs/remotes/origin/main") == next &&
+                  Run(repo, "rev-parse", "HEAD") == initial && Run(repo, "status", "--porcelain") == "",
+                  "Real git fetch updates remote-tracking refs from a local remote without changing HEAD or the working tree");
+            Run(repo, "remote", "set-url", "origin", Path.Combine(root, "missing-local-remote.git"));
+            var failed = false;
+            try { GitFetchService.FetchAsync(repo, CancellationToken.None).GetAwaiter().GetResult(); }
+            catch (InvalidOperationException ex) { failed = ex.Message.Contains("Git fetch failed (exit code"); }
+            Check(failed, "A real Git process failure is reported rather than silently treated as success");
+            using var cancel = new CancellationTokenSource();
+            cancel.Cancel();
+            var cancelled = false;
+            try { GitFetchService.FetchAsync(repo, cancel.Token).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { cancelled = true; }
+            Check(cancelled, "A cancelled fetch request does not start Git");
+        }
+        finally
+        {
+            // Git for Windows marks loose objects read-only. Clear that
+            // attribute only inside these isolated test repositories so the
+            // suite's existing temporary-directory cleanup can succeed.
+            foreach (var directory in new[] { remote, writer, repo })
+                foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+                    if ((File.GetAttributes(file) & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+        }
     }
 
     private static void CheckFilterRecentShortcut(string root)

@@ -6,7 +6,12 @@ using System.Text;
 namespace BadWolfLauncher.Core;
 
 public sealed record LaunchPlan(string FileName, IReadOnlyList<string> Arguments, string? WorkingDirectory,
-    bool Elevated, string? RawArguments = null);
+    bool Elevated, string? RawArguments = null)
+{
+    // Only actual Git Extensions repository plans have this metadata.
+    // Explorer fallback must never trigger a fetch.
+    public string? GitRepositoryRoot { get; init; }
+}
 
 public interface IProgramResolver
 {
@@ -106,7 +111,8 @@ public sealed class LaunchPlanner(IProgramResolver programs)
                 // folder follows the existing non-elevated Explorer behavior.
                 return repository is null
                     ? Folder(path, LaunchMode.Explorer, elevated)
-                    : new(programs.Resolve(mode), new[] { "browse", repository }, repository, elevated);
+                    : new LaunchPlan(programs.Resolve(mode), new[] { "browse", repository }, repository, elevated)
+                    { GitRepositoryRoot = repository };
             case LaunchMode.TotalCommander:
                 return new(programs.Resolve(mode), new[] { "/N", "/L=" + path }, path, elevated);
             case LaunchMode.PowerShell:
