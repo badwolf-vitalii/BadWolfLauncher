@@ -6,9 +6,11 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -28,6 +30,8 @@ public partial class MainWindow : Window, IDisposable
     private readonly MainViewModel _model;
     private readonly LaunchPlanner _planner;
     private readonly Func<LaunchPlan, bool> _launch;
+    private readonly Func<string, CancellationToken, Task> _fetchGit;
+    private readonly Action<string>? _showError;
     private readonly WebsiteForegroundHandoff? _websiteFocus;
     private readonly WebsiteFaviconService? _favicons;
     private readonly HashSet<string> _pendingFaviconOrigins = new(StringComparer.Ordinal);
@@ -54,17 +58,23 @@ public partial class MainWindow : Window, IDisposable
     private bool _disposed;
     private bool _loadingRecentFiles;
     private bool _discardRecentFiles;
+    private CancellationTokenSource? _gitFetchCancellation;
     private int _visibilityGeneration;
 
     internal bool IsLoadingRecentFiles => _loadingRecentFiles;
+    internal bool IsFetchingGit => _gitFetchCancellation is not null;
+    private bool IsBusy => _loadingRecentFiles || IsFetchingGit;
 
     internal MainWindow(MainViewModel model, Func<LaunchPlan, bool>? launch = null,
         Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>>? recentDocuments = null,
-        WebsiteForegroundHandoff? websiteFocus = null, WebsiteFaviconService? favicons = null)
+        WebsiteForegroundHandoff? websiteFocus = null, WebsiteFaviconService? favicons = null,
+        Func<string, CancellationToken, Task>? fetchGit = null, Action<string>? showError = null)
     {
         _model = model;
         _favicons = favicons;
         _launch = launch ?? WindowsLauncher.Launch;
+        _fetchGit = fetchGit ?? GitFetchService.FetchAsync;
+        _showError = showError;
         // Injected launch delegates in smoke tests must not activate a real
         // browser. Production uses the native adapter.
         _websiteFocus = websiteFocus ?? (launch is null ? new WebsiteForegroundHandoff(new NativeWebsiteFocusApi()) : null);
@@ -204,7 +214,7 @@ public partial class MainWindow : Window, IDisposable
                     DispatcherPriority.Input, new Action(() =>
                     {
                         var allowed = _windowsKey?.IsForegroundWindow == true && IsVisible && !_disposed && !_exiting;
-                        _winDiagnostics?.Write($"UI queued toggle allowed={allowed} active={IsActive} busy={_loadingRecentFiles} dragging={_dragging} {_windowsKey?.WindowState}");
+                        _winDiagnostics?.Write($"UI queued toggle allowed={allowed} active={IsActive} busy={IsBusy} dragging={_dragging} {_windowsKey?.WindowState}");
                         if (allowed) ToggleRecentOrder();
                     })), _winDiagnostics, QueueModifierActivation, _model.Settings.EnableModifierHotkey,
                     () => _hotkey?.Registration,
@@ -304,6 +314,8 @@ public partial class MainWindow : Window, IDisposable
         if (!IsVisible)
         {
             if (_loadingRecentFiles) _discardRecentFiles = true;
+            _gitFetchCancellation?.Cancel();
+            _model.FetchBeforeOpen = false;
             CancelFilterFocus();
             return;
         }
@@ -329,7 +341,7 @@ public partial class MainWindow : Window, IDisposable
         _pendingFilterFocus = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
             _pendingFilterFocus = null;
-            if (IsVisible && !_disposed && !_exiting && !_loadingRecentFiles &&
+            if (IsVisible && !_disposed && !_exiting && !IsBusy &&
                 !OwnedWindows.Cast<Window>().Any(window => window.IsVisible))
                 FocusFilter();
         }));
@@ -427,7 +439,7 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        if (_loadingRecentFiles)
+        if (IsBusy)
         {
             e.Handled = true;
             return;
@@ -461,7 +473,7 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        if (TrySelectMode(key, modifiers))
+        if (TrySelectMode(key, modifiers, e.IsRepeat))
         {
             e.Handled = true;
             return;
@@ -579,7 +591,7 @@ public partial class MainWindow : Window, IDisposable
         }
     }
 
-    internal bool TrySelectMode(Key key, ModifierKeys modifiers)
+    internal bool TrySelectMode(Key key, ModifierKeys modifiers, bool isRepeat = false)
     {
         if (modifiers != ModifierKeys.Alt) return false;
         var index = key switch
@@ -597,15 +609,28 @@ public partial class MainWindow : Window, IDisposable
         };
         var modes = LaunchModes.Available(_model.Kind);
         if (index < 0 || index >= modes.Count) return false;
-        _model.CurrentMode = modes[index];
+        if (isRepeat || IsBusy) return true;
+        var mode = modes[index];
+        if (mode == LaunchMode.GitExtensions && _model.CurrentMode == mode)
+            _model.FetchBeforeOpen = true;
+        else
+            _model.CurrentMode = mode;
         return true;
+    }
+
+    private void GitExtensionsRadio_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left || _model.Kind != ShortcutKind.Folders || IsBusy) return;
+        _model.CurrentMode = LaunchMode.GitExtensions;
+        _model.FetchBeforeOpen = true;
+        e.Handled = true;
     }
 
     internal int ZoomPercent => _model.Settings.ZoomPercent;
 
     private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (_loadingRecentFiles || TryZoomWheel(e.Delta, Keyboard.Modifiers))
+        if (IsBusy || TryZoomWheel(e.Delta, Keyboard.Modifiers))
             e.Handled = true;
     }
 
@@ -689,7 +714,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal void ToggleRecentOrder()
     {
-        if (_dragging || _loadingRecentFiles || _disposed || _exiting) return;
+        if (_dragging || IsBusy || _disposed || _exiting) return;
         var focused = FocusManager.GetFocusedElement(this) as DependencyObject;
         var fromLibrary = ReferenceEquals(focused, LibraryList) ||
             (focused is not null && ItemsControl.ContainerFromElement(LibraryList, focused) is ListBoxItem);
@@ -710,7 +735,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal bool TryNavigateShortcuts(Key key, ModifierKeys modifiers, DependencyObject? focusedElement)
     {
-        if (_dragging || _loadingRecentFiles || modifiers != ModifierKeys.None ||
+        if (_dragging || IsBusy || modifiers != ModifierKeys.None ||
             key is not (Key.Up or Key.Down or Key.Left or Key.Right))
             return false;
 
@@ -793,7 +818,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void ShowRecentFiles(Shortcut entry)
     {
-        if (_dragging || _loadingRecentFiles || _disposed || _exiting || !IsVisible) return;
+        if (_dragging || IsBusy || _disposed || _exiting || !IsVisible) return;
         _lastClicked = null;
         _lastButton = null;
         _dragCandidate = null;
@@ -832,6 +857,13 @@ public partial class MainWindow : Window, IDisposable
     private void SetRecentBusy(bool busy)
     {
         _loadingRecentFiles = busy;
+        SetBusyOverlay(busy, "Loading recent files…");
+    }
+
+    private void SetBusyOverlay(bool busy, string message)
+    {
+        BusyMessage.Text = message;
+        AutomationProperties.SetName(RecentBusyProgress, message);
         RecentBusyOverlay.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         RecentBusyProgress.IsIndeterminate = busy;
     }
@@ -875,7 +907,7 @@ public partial class MainWindow : Window, IDisposable
 
         // A held Enter must not repeatedly launch a target, including after
         // a cancelled UAC prompt. Shift+Enter on a website is also consumed.
-        if (!isRepeat && !_dragging && !_loadingRecentFiles)
+        if (!isRepeat && !_dragging && !IsBusy)
         {
             _lastClicked = null;
             _lastButton = null;
@@ -894,7 +926,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void Entry_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (_loadingRecentFiles) { e.Handled = true; return; }
+        if (IsBusy) { e.Handled = true; return; }
         if (sender is not ListBoxItem item || item.DataContext is not TreeRowViewModel row) return;
         // The expand/collapse button owns its own gesture.
         if (FindAncestor<ButtonBase>(e.OriginalSource as DependencyObject, item) is not null)
@@ -929,7 +961,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal void ActivateClickedShortcut(Shortcut entry, MouseButton button, ModifierKeys modifiers)
     {
-        if (_loadingRecentFiles) return;
+        if (IsBusy) return;
         if (entry.Kind == ShortcutKind.Applications && button == MouseButton.Left &&
             modifiers == ModifierKeys.Alt)
         {
@@ -1099,14 +1131,67 @@ public partial class MainWindow : Window, IDisposable
 
     private void TryLaunch(Shortcut entry, bool elevated, bool fromFilter = false)
     {
+        if (IsBusy) return;
         TryOperation(() =>
         {
             var plan = _planner.Create(entry, _model.ModeForLaunch(entry, fromFilter), elevated);
             if (entry.Kind == ShortcutKind.Websites)
                 LaunchWebsite(entry, plan);
+            else if (plan.GitRepositoryRoot is string repository && _model.ShouldFetchGit(entry, fromFilter))
+                _ = FetchThenLaunchAsync(entry, plan, repository, fromFilter);
             else if (LaunchAndRecord(entry, plan))
                 HideLauncher();
         });
+    }
+
+    private async Task FetchThenLaunchAsync(Shortcut entry, LaunchPlan plan, string repository, bool fromFilter)
+    {
+        if (IsBusy || _disposed || _exiting || !IsVisible) return;
+        var cancellation = new CancellationTokenSource();
+        _gitFetchCancellation = cancellation;
+        var generation = _visibilityGeneration;
+        CancelFilterFocus();
+        SetBusyOverlay(true, "Fetching Git repository…");
+
+        Exception? error = null;
+        try
+        {
+            // Resolve and start Git off the dispatcher, and wait for its
+            // exit before opening Git Extensions. Fetch is never elevated.
+            await Task.Run(() => _fetchGit(repository, cancellation.Token), cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex) { error = ex; }
+
+        var cancelled = cancellation.IsCancellationRequested;
+        _gitFetchCancellation = null;
+        cancellation.Dispose();
+        if (_disposed || _exiting) return;
+        SetBusyOverlay(false, "Fetching Git repository…");
+
+        // A hide/reopen (including Esc or Alt+Tab) invalidates the launch.
+        // Never open a stale repository or display a stale failure dialog.
+        var target = _model.ResolveKeyboardTarget(fromFilter);
+        if (cancelled || !IsVisible || generation != _visibilityGeneration ||
+            target?.Id != entry.Id || target.Target != entry.Target ||
+            !_model.ShouldFetchGit(entry, fromFilter))
+        {
+            if (IsVisible) RequestFilterFocus();
+            return;
+        }
+
+        if (error is not null)
+        {
+            ShowError(error.Message + "\n\nUncheck Fetch to open the repository without fetching.");
+            RequestFilterFocus();
+            return;
+        }
+
+        TryOperation(() =>
+        {
+            if (LaunchAndRecord(entry, plan)) HideLauncher();
+        });
+        if (IsVisible) RequestFilterFocus();
     }
 
     internal void LaunchWebsite(Shortcut entry, LaunchPlan plan)
@@ -1309,7 +1394,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void ShowSettings()
     {
-        if (_loadingRecentFiles || OwnedWindows.Cast<Window>().Any(x => x.IsVisible)) return;
+        if (IsBusy || OwnedWindows.Cast<Window>().Any(x => x.IsVisible)) return;
         TryOperation(() => new SettingsEditor(_model.Settings, ApplySettings) { Owner = this }.ShowDialog());
     }
 
@@ -1385,6 +1470,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void ShowError(string message)
     {
+        if (_showError is not null) { _showError(message); return; }
         if (IsVisible) MessageBox.Show(this, message, "BadWolfLauncher", MessageBoxButton.OK, MessageBoxImage.Warning);
         else MessageBox.Show(message, "BadWolfLauncher", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
@@ -1394,6 +1480,7 @@ public partial class MainWindow : Window, IDisposable
         if (_disposed) return;
         _disposed = true;
         _favicons?.Dispose();
+        _gitFetchCancellation?.Cancel();
         SetRecentBusy(false);
         CancelFilterFocus();
         IsVisibleChanged -= Window_IsVisibleChanged;

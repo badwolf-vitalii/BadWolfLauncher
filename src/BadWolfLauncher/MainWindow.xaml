@@ -310,8 +310,24 @@
                             <RadioButton Style="{StaticResource CompactRadio}" x:Name="FolderPowerShellRadio" Content="PowerShell" AutomationProperties.AcceleratorKey="Alt+4" ToolTip="Open PowerShell in folder (Alt+4)" GroupName="Folders"
                                 IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=PowerShell}"/>
                             <RadioButton Style="{StaticResource CompactRadio}" x:Name="FolderGitExtensionsRadio" Content="Git Extensions" AutomationProperties.AcceleratorKey="Alt+5" GroupName="Folders"
-                                ToolTip="Browse the Git repository; otherwise open the folder in Explorer. (Alt+5)"
+                                ToolTip="Browse the Git repository; otherwise open the folder in Explorer. (Alt+5) Press Alt+5 again or double-click to enable Fetch."
+                                MouseDoubleClick="GitExtensionsRadio_MouseDoubleClick"
                                 IsChecked="{Binding CurrentMode, Mode=TwoWay, Converter={StaticResource ModeConverter}, ConverterParameter=GitExtensions}"/>
+                            <CheckBox x:Name="GitFetchCheckBox" Content="Fetch" FontSize="13" VerticalAlignment="Center" Margin="0,0,12,2"
+                                      AutomationProperties.Name="Fetch before opening Git Extensions"
+                                      IsChecked="{Binding FetchBeforeOpen, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                      ToolTip="Run git fetch before opening Git Extensions. Double-click Git Extensions or press Alt+5 again to enable. Selecting a different shortcut clears Fetch.">
+                                <CheckBox.Style>
+                                    <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ShowGitFetch}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </CheckBox.Style>
+                            </CheckBox>
                         </WrapPanel>
                         <WrapPanel Margin="0,3,0,0">
                             <WrapPanel.Style>
@@ -497,7 +513,7 @@
                     Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}"
                     BorderThickness="1" CornerRadius="12" Padding="30,24" Margin="12">
                 <StackPanel Width="260">
-                    <TextBlock Text="Loading recent files…" FontSize="18" FontWeight="SemiBold"
+                    <TextBlock x:Name="BusyMessage" Text="Loading recent files…" FontSize="18" FontWeight="SemiBold"
                                Foreground="{DynamicResource Ink}" HorizontalAlignment="Center" TextWrapping="Wrap"/>
                     <ProgressBar x:Name="RecentBusyProgress" Height="6" Margin="0,18,0,0"
                                  Foreground="{DynamicResource Accent}" Background="{DynamicResource GroupSurface}"

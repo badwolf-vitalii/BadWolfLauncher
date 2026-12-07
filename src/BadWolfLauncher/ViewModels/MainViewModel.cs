@@ -56,6 +56,7 @@ internal sealed class MainViewModel : NotifyModel
     private LauncherState _state;
     private int _selectedTab;
     private bool _sortByRecent;
+    private bool _fetchBeforeOpen;
     private string _filter = "";
     private IReadOnlyList<TreeRowViewModel> _visibleRows = Array.Empty<TreeRowViewModel>();
     private TreeRowViewModel? _selectedRow;
@@ -81,6 +82,7 @@ internal sealed class MainViewModel : NotifyModel
         set
         {
             if (value is < 0 or > 3 || _selectedTab == value) return;
+            FetchBeforeOpen = false;
             SelectedRow = null;
             _selectedTab = value;
             // Keep the shared search query when changing categories.
@@ -91,6 +93,7 @@ internal sealed class MainViewModel : NotifyModel
             Changed(nameof(Modes));
             Changed(nameof(ShowModes));
             Changed(nameof(CurrentMode));
+            Changed(nameof(ShowGitFetch));
             Changed(nameof(LaunchHint));
             Refresh();
         }
@@ -120,11 +123,16 @@ internal sealed class MainViewModel : NotifyModel
         var selected = SelectedRow?.Id;
         var target = ResolveKeyboardTarget(true)?.Id;
         var mode = CurrentMode;
+        var fetch = FetchBeforeOpen;
         _sortByRecent = !_sortByRecent;
         Changed(nameof(SortByRecent));
         Changed(nameof(SortModeLabel));
         Refresh(selected);
-        if (target is Guid id && ResolveKeyboardTarget(true)?.Id == id) CurrentMode = mode;
+        if (target is Guid id && ResolveKeyboardTarget(true)?.Id == id)
+        {
+            CurrentMode = mode;
+            FetchBeforeOpen = fetch;
+        }
     }
 
     public void RecordLaunch(Guid id, long? utcTicks = null)
@@ -146,10 +154,32 @@ internal sealed class MainViewModel : NotifyModel
         set
         {
             if (!LaunchModes.IsAllowed(Kind, value) || _modes[SelectedTab] == value) return;
+            if (value != LaunchMode.GitExtensions) FetchBeforeOpen = false;
             _modes[SelectedTab] = value;
+            Changed();
+            Changed(nameof(ShowGitFetch));
+        }
+    }
+
+    public bool ShowGitFetch => Kind == ShortcutKind.Folders && CurrentMode == LaunchMode.GitExtensions;
+
+    // This belongs to the current toolbar target, not the saved shortcut
+    // or settings. Selecting another card or resetting the search clears it.
+    public bool FetchBeforeOpen
+    {
+        get => _fetchBeforeOpen;
+        set
+        {
+            var next = value && ShowGitFetch;
+            if (_fetchBeforeOpen == next) return;
+            _fetchBeforeOpen = next;
             Changed();
         }
     }
+
+    public bool ShouldFetchGit(Shortcut entry, bool fromFilter) =>
+        FetchBeforeOpen && ShowGitFetch && entry.Kind == ShortcutKind.Folders &&
+        ResolveKeyboardTarget(fromFilter)?.Id == entry.Id;
 
     // Enter, Shift+Enter and Alt+Enter resolve the same visible target.
     // Outside the filter, never implicitly launch an unselected shortcut.
@@ -165,8 +195,10 @@ internal sealed class MainViewModel : NotifyModel
     {
         // With no selected shortcut, the toolbar reflects the first visible
         // shortcut's preference, i.e. the target of Enter from the filter.
+        FetchBeforeOpen = false;
         _modes[SelectedTab] = ResolveKeyboardTarget(true)?.EffectiveMode ?? LaunchModes.DefaultFor(Kind);
         Changed(nameof(CurrentMode));
+        Changed(nameof(ShowGitFetch));
     }
 
     // The toolbar is a temporary override for the selected shortcut or the
