@@ -487,7 +487,25 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        if (modifiers != ModifierKeys.Control) return;
+        if (TrySwitchTab(key, modifiers))
+            e.Handled = true;
+    }
+
+    internal bool TrySwitchTab(Key key, ModifierKeys modifiers)
+    {
+        var count = Tabs.Items.Count;
+        if (key == Key.Tab &&
+            (modifiers == ModifierKeys.Control || modifiers == (ModifierKeys.Control | ModifierKeys.Shift)))
+        {
+            if (count == 0) return false;
+            var direction = modifiers == ModifierKeys.Control ? 1 : -1;
+            // Keep the existing shared filter and focus behavior by using
+            // the same SelectedTab setter as the numbered shortcuts.
+            _model.SelectedTab = (_model.SelectedTab + count + direction) % count;
+            return true;
+        }
+
+        if (modifiers != ModifierKeys.Control) return false;
         var tab = key switch
         {
             Key.D1 or Key.NumPad1 => 0,
@@ -496,11 +514,9 @@ public partial class MainWindow : Window, IDisposable
             Key.D4 or Key.NumPad4 => 3,
             _ => -1
         };
-        if (tab >= 0)
-        {
-            _model.SelectedTab = tab;
-            e.Handled = true;
-        }
+        if (tab < 0 || tab >= count) return false;
+        _model.SelectedTab = tab;
+        return true;
     }
 
     internal enum LibraryAction { AddShortcut, AddGroup, Delete, Copy, Earlier, Later, Settings }
