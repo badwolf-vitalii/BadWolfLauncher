@@ -23,6 +23,17 @@ public static class LauncherZoom
         percent >= Minimum && percent <= Maximum && (percent - Minimum) % Step == 0;
 }
 
+public static class LauncherBackgroundTransparency
+{
+    public const int Minimum = 0;
+    public const int Maximum = 100;
+    public const int Default = 0;
+
+    public static bool IsValid(int percent) => percent >= Minimum && percent <= Maximum;
+
+    public static bool AllowsClickThrough(int percent, bool requested) => percent == Maximum && requested;
+}
+
 public static class LaunchModes
 {
     public static IReadOnlyList<LaunchMode> Available(ShortcutKind kind) => kind switch
@@ -343,6 +354,8 @@ public sealed record LauncherSettings
 {
     public LauncherTheme Theme { get; init; } = LauncherTheme.Dark;
     public int ZoomPercent { get; init; } = LauncherZoom.Default;
+    public int BackgroundTransparencyPercent { get; init; } = LauncherBackgroundTransparency.Default;
+    public bool AllowBackgroundClickThrough { get; init; }
     public bool StartWithWindows { get; init; } = true;
     public bool EnableModifierHotkey { get; init; } = true;
     public bool HideOnAltTab { get; init; }

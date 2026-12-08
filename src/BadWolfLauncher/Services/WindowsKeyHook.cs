@@ -19,6 +19,10 @@ internal sealed class WindowsKeyHook : IDisposable
     private readonly Action _toggle;
     private readonly Action? _activate;
     private readonly Action? _altTab;
+    private readonly Action? _backgroundClick;
+    private readonly HookProc _mouseCallback;
+    private IntPtr _mouseHook;
+    private bool _backgroundClickEnabled;
     private readonly AltTabGesture _altTabGesture = new();
     private readonly Func<RegisteredHotkey?>? _readHotkey;
     private readonly Action<RegisteredHotkey, uint, bool>? _activateHotkey;
@@ -39,12 +43,14 @@ internal sealed class WindowsKeyHook : IDisposable
         Action? activate = null, bool modifierEnabled = false,
         Func<RegisteredHotkey?>? readHotkey = null,
         Action<RegisteredHotkey, uint, bool>? activateHotkey = null,
-        Action? altTab = null)
+        Action? altTab = null, Action? backgroundClick = null)
     {
         _window = window;
         _toggle = toggle;
         _activate = activate;
         _altTab = altTab;
+        _backgroundClick = backgroundClick;
+        _mouseCallback = MouseCallback;
         _readHotkey = readHotkey;
         _activateHotkey = activateHotkey;
         _modifierEnabled = modifierEnabled;
@@ -78,8 +84,10 @@ internal sealed class WindowsKeyHook : IDisposable
                     _diagnostics?.Write($"HOOK thread exit: unhook={removed}");
                 }
                 _hook = IntPtr.Zero;
+                RemoveMouseHook();
                 _capturing = false;
                 GC.KeepAlive(_callback);
+                GC.KeepAlive(_mouseCallback);
             }
         })
         {
@@ -103,8 +111,100 @@ internal sealed class WindowsKeyHook : IDisposable
         if (_disposed) return;
         if (!_thread.IsAlive || _dispatcher.HasShutdownStarted)
             throw new InvalidOperationException("The Windows-key hook thread is no longer running.");
-        _dispatcher.Invoke(InstallOrRefresh, DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(2));
+        _dispatcher.Invoke(() =>
+        {
+            InstallOrRefresh();
+            RefreshMouseHook();
+        }, DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(2));
     }
+
+    // The mouse observer shares the dedicated message-loop thread but has
+    // its own lifecycle. It is installed only for a visible click-through
+    // launcher; registration failure must not break keyboard shortcuts.
+    internal void SetBackgroundClickEnabled(bool enabled)
+    {
+        if (_disposed || _backgroundClick is null) return;
+        if (!_thread.IsAlive || _dispatcher.HasShutdownStarted) return;
+        _dispatcher.Invoke(() =>
+        {
+            if (_backgroundClickEnabled == enabled && (!enabled || _mouseHook != IntPtr.Zero)) return;
+            _backgroundClickEnabled = enabled;
+            RefreshMouseHook();
+        }, DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(2));
+    }
+
+    private void RefreshMouseHook()
+    {
+        if (!_backgroundClickEnabled)
+        {
+            RemoveMouseHook();
+            return;
+        }
+        var next = SetWindowsHookEx(14, _mouseCallback, GetModuleHandle(null), 0);
+        if (next == IntPtr.Zero)
+        {
+            var error = Marshal.GetLastWin32Error();
+            _diagnostics?.Write($"HOOK background click observer install failed: {error}");
+            System.Diagnostics.Trace.TraceWarning("Background click observer could not be installed: " + error);
+            return;
+        }
+        RemoveMouseHook();
+        _mouseHook = next;
+    }
+
+    private void RemoveMouseHook()
+    {
+        if (_mouseHook != IntPtr.Zero) UnhookWindowsHookEx(_mouseHook);
+        _mouseHook = IntPtr.Zero;
+    }
+
+    private IntPtr MouseCallback(int code, IntPtr message, IntPtr data)
+    {
+        // Only button-down edges matter. Never suppress input or record mouse
+        // movements/positions. Native hit testing already accounts for the
+        // zero-alpha pixels of the layered launcher and other windows.
+        if (code >= 0 && !_disposed && _backgroundClickEnabled &&
+            IsMouseButtonDown(message.ToInt32()) && GetForegroundWindow() == _window &&
+            IsWindowVisible(_window) && IsWindowEnabled(_window))
+        {
+            try
+            {
+                var point = Marshal.PtrToStructure<MousePoint>(data);
+                if (GetWindowRect(_window, out var rect) &&
+                    point.X >= rect.Left && point.X < rect.Right &&
+                    point.Y >= rect.Top && point.Y < rect.Bottom)
+                {
+                    var target = WindowFromPoint(point);
+                    // Native child windows/popups and owned dialogs belong to
+                    // the launcher and must not trigger dismissal.
+                    if (target != IntPtr.Zero && target != _window && GetAncestor(target, 3) != _window)
+                        _backgroundClick?.Invoke();
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceError("Could not queue background click: " + ex.Message);
+            }
+        }
+        return CallNextHookEx(_mouseHook, code, message, data);
+    }
+
+    internal static bool IsMouseButtonDown(int message) => message is 0x0201 or 0x0204 or 0x0207 or 0x020B;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MousePoint { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseRect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(MousePoint point);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hwnd, out MouseRect rect);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowEnabled(IntPtr hwnd);
 
     internal void SetModifierEnabled(bool enabled)
     {

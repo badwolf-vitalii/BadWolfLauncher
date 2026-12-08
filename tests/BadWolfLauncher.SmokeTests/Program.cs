@@ -64,12 +64,21 @@ try
     Check(settingsStore.Load().Hotkey.Key == "Space", "Default hotkey");
     Check(settingsStore.Load().Theme == LauncherTheme.Dark, "Dark appearance is enabled by default");
     Check(settingsStore.Load().ZoomPercent == 100, "Default interface scale is 100 percent");
+    Check(settingsStore.Load().BackgroundTransparencyPercent == 0, "Default background is opaque");
+    Check(!settingsStore.Load().AllowBackgroundClickThrough, "Click-through is opt-in");
     Check(settingsStore.Load().EnableModifierHotkey, "Ctrl+Alt+Win enabled by default");
     Check(settingsStore.Load().StartWithWindows, "Automatic startup enabled by default");
     Check(!settingsStore.Load().HideOnAltTab, "Alt+Tab hiding is opt-in");
     File.WriteAllText(settingsPath, "{}");
     Check(settingsStore.Load().Theme == LauncherTheme.Dark, "Existing settings without appearance use Dark");
     Check(settingsStore.Load().ZoomPercent == LauncherZoom.Default, "Historic settings without zoom retain normal size");
+    Check(settingsStore.Load().BackgroundTransparencyPercent == 0, "Historic settings without transparency retain the opaque background");
+    Check(!settingsStore.Load().AllowBackgroundClickThrough, "Older settings default to click-through disabled");
+    foreach (var invalidTransparency in new[] { -1, 101 })
+    {
+        File.WriteAllText(settingsPath, $"{{\"BackgroundTransparencyPercent\":{invalidTransparency}}}");
+        Throws<InvalidDataException>(() => settingsStore.Load());
+    }
     File.WriteAllText(settingsPath, "{\"ZoomPercent\":999}");
     Throws<InvalidDataException>(() => settingsStore.Load());
     File.WriteAllText(settingsPath, "{}");
@@ -79,12 +88,26 @@ try
     var settings = new LauncherSettings { StartWithWindows = false, Hotkey = new() { Key = "F8", Alt = false, Shift = true } };
     settings.ProgramPaths[LaunchMode.Firefox] = exe;
     settings.ProgramPaths[LaunchMode.GitExtensions] = exe;
-    settings = settings with { Theme = LauncherTheme.Light, ZoomPercent = 130 };
+    settings = settings with { Theme = LauncherTheme.Light, ZoomPercent = 130, BackgroundTransparencyPercent = 37 };
     settingsStore.Save(settings);
     Check(settingsStore.Load().Hotkey == settings.Hotkey &&
         settingsStore.Load().ProgramPaths[LaunchMode.Firefox] == exe, "Settings persistence");
     Check(!settingsStore.Load().StartWithWindows, "Disabled startup survives settings reload");
     Check(settingsStore.Load().ZoomPercent == 130, "Interface scale persists independently of theme and hotkeys");
+    Check(settingsStore.Load().BackgroundTransparencyPercent == 37, "Background transparency persists as an independent setting");
+    foreach (var transparency in new[] { 0, 100 })
+    {
+        settingsStore.Save(settings with { BackgroundTransparencyPercent = transparency });
+        Check(settingsStore.Load().BackgroundTransparencyPercent == transparency, "Transparency endpoint round-trips: " + transparency);
+    }
+    settingsStore.Save(settings with { BackgroundTransparencyPercent = 100, AllowBackgroundClickThrough = true });
+    Check(settingsStore.Load().AllowBackgroundClickThrough &&
+          settingsStore.Load().BackgroundTransparencyPercent == 100, "Click-through preference survives restart");
+    Check(LauncherBackgroundTransparency.AllowsClickThrough(100, true) &&
+          !LauncherBackgroundTransparency.AllowsClickThrough(100, false) &&
+          !LauncherBackgroundTransparency.AllowsClickThrough(99, true) &&
+          !LauncherBackgroundTransparency.AllowsClickThrough(0, true),
+          "Click-through requires both maximum transparency and explicit opt-in");
     Check(LauncherZoom.IsValid(LauncherZoom.Minimum) && LauncherZoom.IsValid(LauncherZoom.Maximum) &&
           !LauncherZoom.IsValid(LauncherZoom.Minimum - 1) && !LauncherZoom.IsValid(105),
           "Interface scale has bounded ten-percent increments");
@@ -320,6 +343,8 @@ static void CheckSettingsArchive(string root, string exe)
     {
         Theme = LauncherTheme.Light,
         ZoomPercent = 140,
+        BackgroundTransparencyPercent = 100,
+        AllowBackgroundClickThrough = true,
         StartWithWindows = false,
         EnableModifierHotkey = false,
         HideOnAltTab = true,
@@ -349,6 +374,8 @@ static void CheckSettingsArchive(string root, string exe)
         var restored = imported.Settings ?? throw new InvalidOperationException("Missing imported settings");
         Check(imported.Version == 3 && restored.Theme == settings.Theme &&
               restored.ZoomPercent == settings.ZoomPercent && restored.StartWithWindows == settings.StartWithWindows &&
+              restored.BackgroundTransparencyPercent == settings.BackgroundTransparencyPercent &&
+              restored.AllowBackgroundClickThrough == settings.AllowBackgroundClickThrough &&
               restored.EnableModifierHotkey == settings.EnableModifierHotkey && restored.Hotkey == settings.Hotkey &&
               restored.HideOnAltTab == settings.HideOnAltTab,
               "All general settings and hotkey modifiers round-trip");
@@ -366,6 +393,21 @@ static void CheckSettingsArchive(string root, string exe)
             File.WriteAllText(archivePath, legacy.ToJsonString());
             Check(ShortcutExchange.Import(archivePath).Settings is null,
                   $"Version {version} archive leaves settings unchanged");
+        }
+
+        var oldArchive = json.DeepClone();
+        oldArchive["Settings"]!.AsObject().Remove("BackgroundTransparencyPercent");
+        oldArchive["Settings"]!.AsObject().Remove("AllowBackgroundClickThrough");
+        File.WriteAllText(archivePath, oldArchive.ToJsonString());
+        var oldSettings = ShortcutExchange.Import(archivePath).Settings!;
+        Check(oldSettings.BackgroundTransparencyPercent == 0 && !oldSettings.AllowBackgroundClickThrough,
+              "Older version 3 archives default to an opaque background without click-through");
+        foreach (var transparency in new[] { -1, 101 })
+        {
+            var invalidTransparency = json.DeepClone();
+            invalidTransparency["Settings"]!["BackgroundTransparencyPercent"] = transparency;
+            File.WriteAllText(archivePath, invalidTransparency.ToJsonString());
+            Throws<InvalidDataException>(() => ShortcutExchange.Import(archivePath));
         }
 
         var invalid = json.DeepClone();
