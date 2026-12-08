@@ -30,6 +30,8 @@ public static class LauncherBackgroundTransparency
     public const int Default = 0;
 
     public static bool IsValid(int percent) => percent >= Minimum && percent <= Maximum;
+
+    public static bool AllowsClickThrough(int percent, bool requested) => percent == Maximum && requested;
 }
 
 public static class LaunchModes
@@ -353,6 +355,7 @@ public sealed record LauncherSettings
     public LauncherTheme Theme { get; init; } = LauncherTheme.Dark;
     public int ZoomPercent { get; init; } = LauncherZoom.Default;
     public int BackgroundTransparencyPercent { get; init; } = LauncherBackgroundTransparency.Default;
+    public bool AllowBackgroundClickThrough { get; init; }
     public bool StartWithWindows { get; init; } = true;
     public bool EnableModifierHotkey { get; init; } = true;
     public bool HideOnAltTab { get; init; }

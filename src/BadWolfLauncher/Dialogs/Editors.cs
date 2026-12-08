@@ -385,7 +385,7 @@ internal sealed class SettingsEditor : EditorWindow
     }
 
     public SettingsEditor(LauncherSettings settings, Action<LauncherSettings> save,
-        Action<int>? previewTransparency = null) : base("BadWolfLauncher settings", 660)
+        Action<int, bool>? previewTransparency = null) : base("BadWolfLauncher settings", 660)
     {
         var startWithWindows = new CheckBox
         {
@@ -452,13 +452,37 @@ internal sealed class SettingsEditor : EditorWindow
         DockPanel.SetDock(transparencyValue, Dock.Right);
         transparencyRow.Children.Add(transparencyValue);
         transparencyRow.Children.Add(transparency);
+        var clickThrough = new CheckBox
+        {
+            Name = "BackgroundClickThroughCheckBox",
+            Content = "Allow click-through on transparent background",
+            IsEnabled = settings.BackgroundTransparencyPercent == LauncherBackgroundTransparency.Maximum,
+            IsChecked = LauncherBackgroundTransparency.AllowsClickThrough(
+                settings.BackgroundTransparencyPercent, settings.AllowBackgroundClickThrough),
+            Margin = new Thickness(0, 8, 0, 0),
+            ToolTip = "Available at 100% transparency. Clicks in fully transparent areas go to the window behind the launcher."
+        };
+        void PreviewTransparency()
+        {
+            var percent = (int)Math.Round(transparency.Value);
+            previewTransparency?.Invoke(percent, LauncherBackgroundTransparency.AllowsClickThrough(
+                percent, clickThrough.IsChecked == true));
+        }
         transparency.ValueChanged += (_, e) =>
         {
             var value = (int)Math.Round(e.NewValue);
             transparencyValue.Text = $"{value}%";
-            previewTransparency?.Invoke(value);
+            clickThrough.IsEnabled = value == LauncherBackgroundTransparency.Maximum;
+            if (!clickThrough.IsEnabled) clickThrough.IsChecked = false;
+            PreviewTransparency();
         };
-        AddField("Background transparency", transparencyRow);
+        clickThrough.Checked += (_, _) => PreviewTransparency();
+        clickThrough.Unchecked += (_, _) => PreviewTransparency();
+
+        var transparencyOptions = new StackPanel();
+        transparencyOptions.Children.Add(transparencyRow);
+        transparencyOptions.Children.Add(clickThrough);
+        AddField("Background transparency", transparencyOptions);
 
         var ctrl = new CheckBox { Content = "Ctrl", IsChecked = settings.Hotkey.Ctrl, Margin = new Thickness(0, 0, 18, 0) };
         var alt = new CheckBox { Content = "Alt", IsChecked = settings.Hotkey.Alt, Margin = new Thickness(0, 0, 18, 0) };
@@ -543,6 +567,8 @@ internal sealed class SettingsEditor : EditorWindow
                 Theme = theme.SelectedItem is LauncherTheme selectedTheme ? selectedTheme : settings.Theme,
                 ZoomPercent = _zoomChoice.SelectedValue is int percent ? percent : settings.ZoomPercent,
                 BackgroundTransparencyPercent = (int)Math.Round(transparency.Value),
+                AllowBackgroundClickThrough = LauncherBackgroundTransparency.AllowsClickThrough(
+                    (int)Math.Round(transparency.Value), clickThrough.IsChecked == true),
                 EnableModifierHotkey = modifierHotkey.IsChecked == true,
                 HideOnAltTab = hideOnAltTab.IsChecked == true,
                 StartWithWindows = startWithWindows.IsChecked == true

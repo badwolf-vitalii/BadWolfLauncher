@@ -85,7 +85,7 @@ public partial class MainWindow : Window, IDisposable
         HeaderVersion.Text = VersionLabel;
         UpdateThemeButton();
         DataContext = model;
-        ApplyBackgroundTransparency(model.Settings.BackgroundTransparencyPercent);
+        ApplyBackgroundTransparency(model.Settings.BackgroundTransparencyPercent, model.Settings.AllowBackgroundClickThrough);
         ApplyZoom();
         _model.Error += ShowError;
         _model.PropertyChanged += Model_PropertyChanged;
@@ -1422,15 +1422,18 @@ public partial class MainWindow : Window, IDisposable
         ThemeButton.Content = _model.Settings.Theme == LauncherTheme.Dark ? "☀ Light" : "☾ Dark";
     }
 
-    internal void ApplyBackgroundTransparency(int percent)
+    internal void ApplyBackgroundTransparency(int percent, bool allowClickThrough)
     {
         if (!LauncherBackgroundTransparency.IsValid(percent))
             throw new ArgumentOutOfRangeException(nameof(percent));
 
-        // A completely zero-alpha pixel in a layered HWND can pass mouse input
-        // through to the window behind it. Retain one alpha level at 100% so
-        // the launcher still owns its full-screen input surface.
-        MainBackdrop.Opacity = Math.Max(1.0 / 255.0, 1.0 - percent / 100.0);
+        // Layered-window hit testing skips zero-alpha pixels. Never use
+        // WS_EX_TRANSPARENT or Window.Opacity: those would also disable
+        // interaction with the launcher controls. Keep one alpha level
+        // unless the user explicitly opts in at maximum transparency.
+        MainBackdrop.Opacity = LauncherBackgroundTransparency.AllowsClickThrough(percent, allowClickThrough)
+            ? 0.0
+            : Math.Max(1.0 / 255.0, 1.0 - percent / 100.0);
     }
 
     internal SettingsEditor CreateSettingsEditor(Action<LauncherSettings> save)
@@ -1439,7 +1442,8 @@ public partial class MainWindow : Window, IDisposable
         // Cancel, Escape, the title-bar close button and a failed save must
         // never leave an unsaved preview active after the dialog is closed.
         // On success the model already holds the newly saved setting.
-        editor.Closed += (_, _) => ApplyBackgroundTransparency(_model.Settings.BackgroundTransparencyPercent);
+        editor.Closed += (_, _) => ApplyBackgroundTransparency(_model.Settings.BackgroundTransparencyPercent,
+            _model.Settings.AllowBackgroundClickThrough);
         return editor;
     }
 
@@ -1506,7 +1510,7 @@ public partial class MainWindow : Window, IDisposable
             throw;
         }
         ApplyTheme();
-        ApplyBackgroundTransparency(_model.Settings.BackgroundTransparencyPercent);
+        ApplyBackgroundTransparency(_model.Settings.BackgroundTransparencyPercent, _model.Settings.AllowBackgroundClickThrough);
         _zoomWheelRemainder = 0;
         ApplyZoom();
     }

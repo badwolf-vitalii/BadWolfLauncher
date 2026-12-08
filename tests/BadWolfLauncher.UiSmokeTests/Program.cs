@@ -3319,6 +3319,9 @@ internal static class Program
         var editor = window.CreateSettingsEditor(model.SaveSettings);
         var slider = LogicalDescendants(editor).OfType<Slider>().Single(x => x.Name == "BackgroundTransparencySlider");
         var value = LogicalDescendants(editor).OfType<TextBlock>().Single(x => x.Name == "BackgroundTransparencyValue");
+        var clickThrough = LogicalDescendants(editor).OfType<CheckBox>().Single(x => x.Name == "BackgroundClickThroughCheckBox");
+        Check(!clickThrough.IsEnabled && clickThrough.IsChecked == false,
+              "Click-through starts disabled and unchecked below 100 percent");
         Check(slider.Minimum == 0 && slider.Maximum == 100 && slider.Value == 30 &&
               slider.IsSnapToTickEnabled && slider.TickFrequency == 1 && value.Text == "30%",
               "Settings shows the stored transparency with a percentage slider");
@@ -3331,13 +3334,33 @@ internal static class Program
         slider.Value = 100;
         Check(Math.Abs(backdrop.Opacity - 1.0 / 255.0) < 0.0001 && window.Opacity == 1,
               "Maximum transparency retains a nonzero hit-test alpha and opaque controls");
+        Check(clickThrough.IsEnabled && clickThrough.IsChecked == false,
+              "Click-through becomes available at 100 percent without enabling itself");
+        clickThrough.IsChecked = true;
+        Check(backdrop.Opacity == 0 && window.Opacity == 1 && header.Opacity == 1 &&
+              !store.Load().AllowBackgroundClickThrough,
+              "Opt-in previews zero-alpha background without fading the controls or persisting");
+        CheckBackgroundAlpha(layout, 0);
+        clickThrough.IsChecked = false;
+        Check(Math.Abs(backdrop.Opacity - 1.0 / 255.0) < 0.0001,
+              "Unchecking click-through immediately restores the input-blocking backdrop");
+        CheckBackgroundAlpha(layout, 1);
+        clickThrough.IsChecked = true;
+        slider.Value = 99;
+        Check(!clickThrough.IsEnabled && clickThrough.IsChecked == false && backdrop.Opacity > 0,
+              "Reducing transparency automatically clears and disables click-through");
+        slider.Value = 100;
+        Check(clickThrough.IsEnabled && clickThrough.IsChecked == false &&
+              Math.Abs(backdrop.Opacity - 1.0 / 255.0) < 0.0001,
+              "Returning to 100 percent does not silently re-enable click-through");
         slider.Value = 0;
         Check(backdrop.Opacity == 1 && value.Text == "0%", "Zero transparency restores the opaque background");
-        slider.Value = 75;
+        slider.Value = 100;
+        clickThrough.IsChecked = true;
         editor.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(editor.Close));
         Check(editor.ShowDialog() != true && Math.Abs(backdrop.Opacity - 0.7) < 0.0001 &&
-              store.Load().BackgroundTransparencyPercent == 30,
-              "Closing an unsaved dialog rolls back the preview");
+              store.Load().BackgroundTransparencyPercent == 30 && !store.Load().AllowBackgroundClickThrough,
+              "Closing an unsaved dialog rolls back both transparency and click-through");
 
         editor = window.CreateSettingsEditor(model.SaveSettings);
         slider = LogicalDescendants(editor).OfType<Slider>().Single(x => x.Name == "BackgroundTransparencySlider");
@@ -3366,6 +3389,142 @@ internal static class Program
             new ShortcutStore(Path.Combine(root, "transparency-restart.db")), store), launch: _ => true);
         Check(Math.Abs(((Border)restarted.FindName("MainBackdrop")).Opacity - 0.45) < 0.0001,
               "A new main window restores the saved transparency");
+
+        editor = window.CreateSettingsEditor(model.SaveSettings);
+        slider = LogicalDescendants(editor).OfType<Slider>().Single(x => x.Name == "BackgroundTransparencySlider");
+        clickThrough = LogicalDescendants(editor).OfType<CheckBox>().Single(x => x.Name == "BackgroundClickThroughCheckBox");
+        slider.Value = 100;
+        clickThrough.IsChecked = true;
+        save = LogicalDescendants(editor).OfType<Button>().Single(x => Equals(x.Content, "Save"));
+        editor.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
+        Check(editor.ShowDialog() == true && store.Load().BackgroundTransparencyPercent == 100 &&
+              store.Load().AllowBackgroundClickThrough && backdrop.Opacity == 0,
+              "Saving 100 percent transparency with click-through persists both preferences");
+
+        using var clickThroughRestart = new MainWindow(new MainViewModel(
+            new ShortcutStore(Path.Combine(root, "clickthrough-restart.db")), store), launch: _ => true);
+        Check(((Border)clickThroughRestart.FindName("MainBackdrop")).Opacity == 0,
+              "Click-through is restored on restart");
+        editor = window.CreateSettingsEditor(model.SaveSettings);
+        slider = LogicalDescendants(editor).OfType<Slider>().Single(x => x.Name == "BackgroundTransparencySlider");
+        clickThrough = LogicalDescendants(editor).OfType<CheckBox>().Single(x => x.Name == "BackgroundClickThroughCheckBox");
+        Check(slider.Value == 100 && clickThrough.IsEnabled && clickThrough.IsChecked == true,
+              "Reopened Settings shows the saved click-through state");
+        slider.Value = 80;
+        editor.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(editor.Close));
+        Check(editor.ShowDialog() != true && backdrop.Opacity == 0 && store.Load().AllowBackgroundClickThrough,
+              "Cancel restores previously saved click-through");
+        window.ApplyBackgroundTransparency(80, true);
+        Check(Math.Abs(backdrop.Opacity - 0.2) < 0.0001,
+              "A true click-through setting cannot bypass the 100 percent threshold");
+        window.ApplyBackgroundTransparency(100, true);
+
+        editor = window.CreateSettingsEditor(model.SaveSettings);
+        slider = LogicalDescendants(editor).OfType<Slider>().Single(x => x.Name == "BackgroundTransparencySlider");
+        slider.Value = 80;
+        save = LogicalDescendants(editor).OfType<Button>().Single(x => Equals(x.Content, "Save"));
+        editor.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
+        Check(editor.ShowDialog() == true && store.Load().BackgroundTransparencyPercent == 80 &&
+              !store.Load().AllowBackgroundClickThrough && Math.Abs(backdrop.Opacity - 0.2) < 0.0001,
+              "Saving less than 100 percent clears the stored click-through choice");
+
+        if (Environment.GetEnvironmentVariable("BADWOLF_TEST_NATIVE_WIN_KEY") == "1")
+            CheckNativeBackgroundHitTest(window);
+    }
+
+    private static void CheckBackgroundAlpha(Grid layout, byte expected)
+    {
+        layout.UpdateLayout();
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(layout.ActualWidth),
+            (int)Math.Ceiling(layout.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(layout);
+        byte AlphaAt(int x, int y)
+        {
+            var pixel = new byte[4];
+            bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+            return pixel[3];
+        }
+        Check(AlphaAt(2, bitmap.PixelHeight / 2) == expected &&
+              AlphaAt(5, 10) == 255, "Rendered empty backdrop alpha is " + expected + " while the header is opaque");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeHitPoint
+    {
+        public int X, Y;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "WindowFromPoint")]
+    private static extern IntPtr NativeWindowFromPoint(NativeHitPoint point);
+
+    private static void CheckNativeBackgroundHitTest(MainWindow window)
+    {
+        // Query native hit testing on two controlled overlapping windows;
+        // never inject a mouse click or interact with another application.
+        var behind = new Window
+        {
+            WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+            ShowActivated = false, ShowInTaskbar = false, Topmost = true,
+            Background = Brushes.White, Width = 900, Height = 600,
+            Left = 20, Top = 20
+        };
+        window.Hide();
+        window.Left = 20;
+        window.Top = 20;
+        window.Width = 800;
+        window.Height = 500;
+        window.Topmost = true;
+        behind.Show();
+        try
+        {
+            window.ApplyBackgroundTransparency(100, false);
+            window.Show();
+            window.UpdateLayout();
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            var behindHwnd = new System.Windows.Interop.WindowInteropHelper(behind).Handle;
+            IntPtr At(double x, double y)
+            {
+                var point = window.PointToScreen(new Point(x, y));
+                return NativeWindowFromPoint(new NativeHitPoint { X = (int)Math.Round(point.X), Y = (int)Math.Round(point.Y) });
+            }
+            bool WaitForHit(Func<bool> condition)
+            {
+                if (condition()) return true;
+                var deadline = System.Diagnostics.Stopwatch.StartNew();
+                var frame = new DispatcherFrame();
+                var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(10) };
+                timer.Tick += (_, _) =>
+                {
+                    if (condition() || deadline.ElapsedMilliseconds >= 1500) frame.Continue = false;
+                };
+                timer.Start();
+                try { Dispatcher.PushFrame(frame); }
+                finally { timer.Stop(); }
+                return condition();
+            }
+            var emptyY = window.ActualHeight / 2;
+            PumpBindings();
+            if (!WaitForHit(() => At(2, emptyY) == hwnd && At(5, 10) == hwnd))
+            {
+                Console.WriteLine("SKIP: Native click-through hit test (controlled windows are not topmost on the interactive desktop)");
+                return;
+            }
+            Check(At(2, emptyY) == hwnd, "Native hit testing blocks clicks with click-through disabled at 100 percent");
+            window.ApplyBackgroundTransparency(100, true);
+            Check(WaitForHit(() => At(2, emptyY) == behindHwnd) && At(5, 10) == hwnd,
+                  "Native hit testing passes empty pixels through while retaining opaque controls");
+            window.ApplyBackgroundTransparency(99, true);
+            Check(WaitForHit(() => At(2, emptyY) == hwnd), "Native hit testing blocks clicks below maximum transparency");
+        }
+        finally
+        {
+            window.Hide();
+            window.Topmost = false;
+            window.ApplyBackgroundTransparency(80, false);
+            behind.Close();
+        }
     }
 
     private static void CheckRenderedLibrary(string root)
