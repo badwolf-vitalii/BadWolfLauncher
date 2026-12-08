@@ -60,6 +60,8 @@ public partial class MainWindow : Window, IDisposable
     private bool _discardRecentFiles;
     private CancellationTokenSource? _gitFetchCancellation;
     private int _visibilityGeneration;
+    private bool _backgroundClickThrough;
+    private int _backgroundClickGeneration;
 
     internal bool IsLoadingRecentFiles => _loadingRecentFiles;
     internal bool IsFetchingGit => _gitFetchCancellation is not null;
@@ -220,12 +222,13 @@ public partial class MainWindow : Window, IDisposable
                     })), _winDiagnostics, QueueModifierActivation, _model.Settings.EnableModifierHotkey,
                     () => _hotkey?.Registration,
                     (registration, time, forwarded) => _hotkey?.ReportHookMatch(registration, time, forwarded),
-                    QueueAltTab);
+                    QueueAltTab, QueueBackgroundClick);
             }
             else
             {
                 _windowsKey.Refresh();
             }
+            SyncBackgroundClickObserver();
             SortOrderButton.ToolTip = "Toggle custom/recent launch order (Windows key).";
         }
         catch (Exception ex)
@@ -276,6 +279,40 @@ public partial class MainWindow : Window, IDisposable
         return true;
     }
 
+    private void SyncBackgroundClickObserver()
+    {
+        try { _windowsKey?.SetBackgroundClickEnabled(IsVisible && _backgroundClickThrough && !_disposed && !_exiting); }
+        catch (Exception ex)
+        {
+            _winDiagnostics?.Write("UI background click observer: " + ex.Message);
+            System.Diagnostics.Trace.TraceWarning("Background click observer: " + ex.Message);
+        }
+    }
+
+    private void QueueBackgroundClick()
+    {
+        // The native observer identifies the target before Windows transfers
+        // focus. Let Windows deliver the original click, then hide on the UI
+        // dispatcher without requiring the launcher to still be active.
+        var visibility = Volatile.Read(ref _visibilityGeneration);
+        var appearance = Volatile.Read(ref _backgroundClickGeneration);
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (visibility == Volatile.Read(ref _visibilityGeneration) &&
+                appearance == Volatile.Read(ref _backgroundClickGeneration))
+                TryHideOnBackgroundClick();
+        }));
+    }
+
+    internal bool TryHideOnBackgroundClick()
+    {
+        if (!_backgroundClickThrough || !IsVisible || _disposed || _exiting ||
+            _dragging || IsBusy || Mouse.Captured is not null ||
+            OwnedWindows.Cast<Window>().Any(window => window.IsVisible)) return false;
+        HideLauncher();
+        return true;
+    }
+
     protected override void OnActivated(EventArgs e)
     {
         base.OnActivated(e);
@@ -311,6 +348,7 @@ public partial class MainWindow : Window, IDisposable
     private void Window_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         Interlocked.Increment(ref _visibilityGeneration);
+        SyncBackgroundClickObserver();
         _winDiagnostics?.Write($"UI visibility={IsVisible} active={IsActive} {_windowsKey?.WindowState}");
         if (!IsVisible)
         {
@@ -1431,9 +1469,14 @@ public partial class MainWindow : Window, IDisposable
         // WS_EX_TRANSPARENT or Window.Opacity: those would also disable
         // interaction with the launcher controls. Keep one alpha level
         // unless the user explicitly opts in at maximum transparency.
-        MainBackdrop.Opacity = LauncherBackgroundTransparency.AllowsClickThrough(percent, allowClickThrough)
-            ? 0.0
-            : Math.Max(1.0 / 255.0, 1.0 - percent / 100.0);
+        var clickThrough = LauncherBackgroundTransparency.AllowsClickThrough(percent, allowClickThrough);
+        MainBackdrop.Opacity = clickThrough ? 0.0 : Math.Max(1.0 / 255.0, 1.0 - percent / 100.0);
+        if (_backgroundClickThrough != clickThrough)
+        {
+            _backgroundClickThrough = clickThrough;
+            Interlocked.Increment(ref _backgroundClickGeneration);
+            SyncBackgroundClickObserver();
+        }
     }
 
     internal SettingsEditor CreateSettingsEditor(Action<LauncherSettings> save)

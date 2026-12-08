@@ -3430,6 +3430,28 @@ internal static class Program
               !store.Load().AllowBackgroundClickThrough && Math.Abs(backdrop.Opacity - 0.2) < 0.0001,
               "Saving less than 100 percent clears the stored click-through choice");
 
+        Check(!window.TryHideOnBackgroundClick() && window.IsVisible,
+              "Background click does not hide below 100 percent transparency");
+        window.ApplyBackgroundTransparency(100, false);
+        Check(!window.TryHideOnBackgroundClick() && window.IsVisible,
+              "Background click does not hide when click-through is disabled");
+        window.ApplyBackgroundTransparency(100, true);
+        var owned = new Window { Owner = window, ShowActivated = false, Left = -10000, Top = -10000 };
+        owned.Show();
+        try { Check(!window.TryHideOnBackgroundClick() && window.IsVisible && owned.IsVisible,
+                    "Background click does not hide an open owned editor"); }
+        finally { owned.Close(); }
+        Check(!window.TryHideOnAltTab() && window.IsVisible,
+              "Click-through does not change the independent Alt+Tab setting");
+        Check(window.TryHideOnBackgroundClick() && !window.IsVisible,
+              "Background click hides the launcher without closing it");
+        Check(!window.TryHideOnBackgroundClick(), "Background click does nothing while hidden");
+        window.Show();
+        window.ApplyBackgroundTransparency(80, false);
+        Check(new[] { 0x0201, 0x0204, 0x0207, 0x020B }.All(WindowsKeyHook.IsMouseButtonDown) &&
+              new[] { 0x0200, 0x0202, 0x0205, 0x0208, 0x020A, 0x020C, 0x020E }.All(x => !WindowsKeyHook.IsMouseButtonDown(x)),
+              "Mouse observer only handles button-down edges, not movement, wheel or release");
+
         if (Environment.GetEnvironmentVariable("BADWOLF_TEST_NATIVE_WIN_KEY") == "1")
             CheckNativeBackgroundHitTest(window);
     }
@@ -3458,11 +3480,18 @@ internal static class Program
 
     [DllImport("user32.dll", EntryPoint = "WindowFromPoint")]
     private static extern IntPtr NativeWindowFromPoint(NativeHitPoint point);
+    [DllImport("user32.dll", EntryPoint = "GetCursorPos")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool NativeGetCursorPos(out NativeHitPoint point);
+    [DllImport("user32.dll", EntryPoint = "SetCursorPos")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool NativeSetCursorPos(int x, int y);
 
     private static void CheckNativeBackgroundHitTest(MainWindow window)
     {
-        // Query native hit testing on two controlled overlapping windows;
-        // never inject a mouse click or interact with another application.
+        // Opt-in native delivery test on an isolated CI desktop. Query hit
+        // testing on two controlled windows; inject only after confirming
+        // the intended test HWND is the actual mouse target.
         var behind = new Window
         {
             WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
@@ -3517,6 +3546,61 @@ internal static class Program
                   "Native hit testing passes empty pixels through while retaining opaque controls");
             window.ApplyBackgroundTransparency(99, true);
             Check(WaitForHit(() => At(2, emptyY) == hwnd), "Native hit testing blocks clicks below maximum transparency");
+
+            window.Activate();
+            if (!WaitForHit(() => NativeForegroundWindow() == hwnd))
+            {
+                Console.WriteLine("SKIP: Native background dismissal (no interactive foreground test window)");
+                return;
+            }
+            window.EnsureWindowsKeyHook();
+            Check(NativeGetCursorPos(out var originalCursor), "Read cursor position for native mouse test");
+            var clicks = 0;
+            behind.PreviewMouseDown += (_, _) => clicks++;
+            try
+            {
+                void Click(double x, double y, IntPtr expectedTarget)
+                {
+                    var p = window.PointToScreen(new Point(x, y));
+                    var sx = (int)Math.Round(p.X);
+                    var sy = (int)Math.Round(p.Y);
+                    Check(NativeSetCursorPos(sx, sy), "Move cursor to controlled test window");
+                    Check(NativeForegroundWindow() == hwnd &&
+                          NativeWindowFromPoint(new NativeHitPoint { X = sx, Y = sy }) == expectedTarget,
+                          "Native mouse test confirms the controlled foreground and click target");
+                    var task = Task.Run(() => NativeSendInput(2, new[]
+                    {
+                        new NativeInput { Type = 0, Data = new NativeInputUnion { Mouse = new NativeMouseInput { Flags = 2 } } },
+                        new NativeInput { Type = 0, Data = new NativeInputUnion { Mouse = new NativeMouseInput { Flags = 4 } } }
+                    }, Marshal.SizeOf<NativeInput>()));
+                    PumpUntil(() => task.IsCompleted);
+                    Check(task.GetAwaiter().GetResult() == 2, "Native mouse test submits both click edges");
+                }
+
+                window.ApplyBackgroundTransparency(100, false);
+                Check(WaitForHit(() => At(2, emptyY) == hwnd), "Disabled click-through retains the launcher target");
+                Click(2, emptyY, hwnd);
+                PumpBindings();
+                Check(window.IsVisible && clicks == 0, "Clicking blocked background does not hide or reach the other window");
+
+                window.ApplyBackgroundTransparency(100, true);
+                Check(WaitForHit(() => At(2, emptyY) == behindHwnd), "Enabled click-through exposes the underlying test window");
+                Click(5, 10, hwnd);
+                PumpBindings();
+                Check(window.IsVisible && clicks == 0, "Clicking the opaque header does not hide the launcher");
+
+                Click(2, emptyY, behindHwnd);
+                PumpUntil(() => !window.IsVisible && clicks == 1);
+                Check(!window.IsVisible && clicks == 1,
+                      "Native click-through delivers the original click exactly once and hides the launcher");
+                window.Show();
+                window.Activate();
+                Check(WaitForHit(() => NativeForegroundWindow() == hwnd), "Launcher can reopen after background dismissal");
+                behind.Activate();
+                Check(WaitForHit(() => NativeForegroundWindow() == behindHwnd) && window.IsVisible,
+                      "A focus change without a mouse click does not dismiss the launcher");
+            }
+            finally { NativeSetCursorPos(originalCursor.X, originalCursor.Y); }
         }
         finally
         {
