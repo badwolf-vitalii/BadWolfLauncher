@@ -85,6 +85,7 @@ public partial class MainWindow : Window, IDisposable
         HeaderVersion.Text = VersionLabel;
         UpdateThemeButton();
         DataContext = model;
+        ApplyBackgroundTransparency(model.Settings.BackgroundTransparencyPercent);
         ApplyZoom();
         _model.Error += ShowError;
         _model.PropertyChanged += Model_PropertyChanged;
@@ -1421,10 +1422,31 @@ public partial class MainWindow : Window, IDisposable
         ThemeButton.Content = _model.Settings.Theme == LauncherTheme.Dark ? "☀ Light" : "☾ Dark";
     }
 
+    internal void ApplyBackgroundTransparency(int percent)
+    {
+        if (!LauncherBackgroundTransparency.IsValid(percent))
+            throw new ArgumentOutOfRangeException(nameof(percent));
+
+        // A completely zero-alpha pixel in a layered HWND can pass mouse input
+        // through to the window behind it. Retain one alpha level at 100% so
+        // the launcher still owns its full-screen input surface.
+        MainBackdrop.Opacity = Math.Max(1.0 / 255.0, 1.0 - percent / 100.0);
+    }
+
+    internal SettingsEditor CreateSettingsEditor(Action<LauncherSettings> save)
+    {
+        var editor = new SettingsEditor(_model.Settings, save, ApplyBackgroundTransparency) { Owner = this };
+        // Cancel, Escape, the title-bar close button and a failed save must
+        // never leave an unsaved preview active after the dialog is closed.
+        // On success the model already holds the newly saved setting.
+        editor.Closed += (_, _) => ApplyBackgroundTransparency(_model.Settings.BackgroundTransparencyPercent);
+        return editor;
+    }
+
     private void ShowSettings()
     {
         if (IsBusy || OwnedWindows.Cast<Window>().Any(x => x.IsVisible)) return;
-        TryOperation(() => new SettingsEditor(_model.Settings, ApplySettings) { Owner = this }.ShowDialog());
+        TryOperation(() => CreateSettingsEditor(ApplySettings).ShowDialog());
     }
 
     private void ApplySettings(LauncherSettings settings) =>
@@ -1484,6 +1506,7 @@ public partial class MainWindow : Window, IDisposable
             throw;
         }
         ApplyTheme();
+        ApplyBackgroundTransparency(_model.Settings.BackgroundTransparencyPercent);
         _zoomWheelRemainder = 0;
         ApplyZoom();
     }

@@ -384,7 +384,8 @@ internal sealed class SettingsEditor : EditorWindow
         _zoomChoice.SelectedValue = percent;
     }
 
-    public SettingsEditor(LauncherSettings settings, Action<LauncherSettings> save) : base("BadWolfLauncher settings", 660)
+    public SettingsEditor(LauncherSettings settings, Action<LauncherSettings> save,
+        Action<int>? previewTransparency = null) : base("BadWolfLauncher settings", 660)
     {
         var startWithWindows = new CheckBox
         {
@@ -422,6 +423,42 @@ internal sealed class SettingsEditor : EditorWindow
             ToolTip = "Scale the interface. Ctrl+mouse wheel also changes zoom; Ctrl+0 resets it."
         };
         AddField("Interface scale", _zoomChoice);
+
+        var transparency = new Slider
+        {
+            Name = "BackgroundTransparencySlider",
+            Minimum = LauncherBackgroundTransparency.Minimum,
+            Maximum = LauncherBackgroundTransparency.Maximum,
+            Value = settings.BackgroundTransparencyPercent,
+            SmallChange = 1,
+            LargeChange = 10,
+            TickFrequency = 1,
+            IsSnapToTickEnabled = true,
+            IsMoveToPointEnabled = true,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "0% is opaque; 100% is visually transparent. Only the main window background changes."
+        };
+        System.Windows.Automation.AutomationProperties.SetName(transparency, "Background transparency");
+        var transparencyValue = new TextBlock
+        {
+            Name = "BackgroundTransparencyValue",
+            Text = $"{(int)transparency.Value}%",
+            Width = 52,
+            Margin = new Thickness(12, 0, 0, 0),
+            TextAlignment = TextAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var transparencyRow = new DockPanel();
+        DockPanel.SetDock(transparencyValue, Dock.Right);
+        transparencyRow.Children.Add(transparencyValue);
+        transparencyRow.Children.Add(transparency);
+        transparency.ValueChanged += (_, e) =>
+        {
+            var value = (int)Math.Round(e.NewValue);
+            transparencyValue.Text = $"{value}%";
+            previewTransparency?.Invoke(value);
+        };
+        AddField("Background transparency", transparencyRow);
 
         var ctrl = new CheckBox { Content = "Ctrl", IsChecked = settings.Hotkey.Ctrl, Margin = new Thickness(0, 0, 18, 0) };
         var alt = new CheckBox { Content = "Alt", IsChecked = settings.Hotkey.Alt, Margin = new Thickness(0, 0, 18, 0) };
@@ -505,6 +542,7 @@ internal sealed class SettingsEditor : EditorWindow
                 Hotkey = hotkey,
                 Theme = theme.SelectedItem is LauncherTheme selectedTheme ? selectedTheme : settings.Theme,
                 ZoomPercent = _zoomChoice.SelectedValue is int percent ? percent : settings.ZoomPercent,
+                BackgroundTransparencyPercent = (int)Math.Round(transparency.Value),
                 EnableModifierHotkey = modifierHotkey.IsChecked == true,
                 HideOnAltTab = hideOnAltTab.IsChecked == true,
                 StartWithWindows = startWithWindows.IsChecked == true

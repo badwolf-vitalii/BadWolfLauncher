@@ -24,7 +24,8 @@ public sealed class SettingsStore
     {
         if (settings is null || settings.Hotkey is null || settings.ProgramPaths is null ||
             string.IsNullOrWhiteSpace(settings.Hotkey.Key) || !Enum.IsDefined(settings.Theme) ||
-            !LauncherZoom.IsValid(settings.ZoomPercent))
+            !LauncherZoom.IsValid(settings.ZoomPercent) ||
+            !LauncherBackgroundTransparency.IsValid(settings.BackgroundTransparencyPercent))
             throw new InvalidDataException("The launcher settings are invalid.");
     }
 

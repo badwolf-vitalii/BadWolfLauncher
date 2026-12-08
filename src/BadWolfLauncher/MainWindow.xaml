@@ -5,6 +5,7 @@
         xmlns:local="clr-namespace:BadWolfLauncher"
         xmlns:controls="clr-namespace:BadWolfLauncher.Controls"
         Title="BadWolfLauncher" WindowStyle="None" ResizeMode="NoResize"
+        AllowsTransparency="True" Background="Transparent"
         Icon="/BadWolfLauncher;component/Assets/BadWolfLauncher.ico"
         ShowInTaskbar="False" WindowStartupLocation="Manual" Width="1100" Height="700"
         Style="{StaticResource {x:Type Window}}" PreviewKeyDown="Window_PreviewKeyDown"
@@ -185,7 +186,7 @@
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
-            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Background" Value="{DynamicResource Surface}"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
@@ -214,12 +215,14 @@
             </Style.Triggers>
         </Style>
     </Window.Resources>
-    <Grid x:Name="RootLayout" Background="{DynamicResource Surface}" SizeChanged="RootLayout_SizeChanged">
+    <Grid x:Name="RootLayout" Background="Transparent" SizeChanged="RootLayout_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
+        <!-- Fade only the backdrop, never the controls or the window itself. -->
+        <Border x:Name="MainBackdrop" Grid.RowSpan="3" Background="{DynamicResource Surface}" IsHitTestVisible="False"/>
         <ScrollViewer x:Name="TopControls" Grid.Row="0" Focusable="False"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
@@ -384,7 +387,7 @@
                     </Border.Style>
                     <TextBlock Text="↖  Drop here to move to root" FontWeight="SemiBold"/>
                 </Border>
-                <StackPanel VerticalAlignment="Center">
+                <StackPanel VerticalAlignment="Center" Background="{DynamicResource Surface}">
                     <TextBlock Text="{Binding LibrarySummary}" FontWeight="SemiBold" FontSize="14"/>
                     <TextBlock Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap">
                         <TextBlock.Style>
@@ -481,14 +484,17 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"
-                            Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}">
+                <Border VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"
+                        Background="{DynamicResource Surface}" CornerRadius="12" Padding="18"
+                        Visibility="{Binding IsEmpty, Converter={StaticResource BoolVisibility}}">
+                <StackPanel>
                     <Border Width="62" Height="62" Background="{DynamicResource GroupSurface}" CornerRadius="16" HorizontalAlignment="Center" Margin="0,0,0,14">
                         <TextBlock Text="+" FontSize="34" Foreground="{DynamicResource AccentInk}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <TextBlock Text="No shortcuts to display" FontSize="21" FontWeight="SemiBold" HorizontalAlignment="Center"/>
                     <TextBlock Text="Add a shortcut or group, or change the filter." Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
                 </StackPanel>
+                </Border>
             </Grid>
         </Grid>
         <Border Grid.Row="2" Padding="18,6" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,1,0,0">

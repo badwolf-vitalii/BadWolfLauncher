@@ -456,6 +456,7 @@ internal static class Program
             CheckShortcutLabels(window);
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
+            CheckBackgroundTransparency(root);
             CheckFilterAndKeyboardLaunch(root);
             CheckFilterOpenWith(root);
             CheckGitFetch(root);
@@ -3291,6 +3292,80 @@ internal static class Program
         Check(window.ZoomPercent == LauncherZoom.Default && model.Settings.ZoomPercent == 100 &&
               layout.LayoutTransform.Value.M11 == 1,
               "Reset restores and saves the original interface scale");
+    }
+
+    private static void CheckBackgroundTransparency(string root)
+    {
+        var store = new SettingsStore(Path.Combine(root, "transparency-settings.json"));
+        store.Save(new LauncherSettings { BackgroundTransparencyPercent = 30 });
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "transparency-library.db")), store);
+        using var window = new MainWindow(model, launch: _ => true)
+        {
+            ShowActivated = false, Left = -10000, Top = -10000
+        };
+        window.Show();
+        window.UpdateLayout();
+        PumpBindings();
+        var backdrop = (Border)window.FindName("MainBackdrop");
+        var layout = (Grid)window.FindName("RootLayout");
+        var header = (Border)window.FindName("HeaderBand");
+        Check(window.AllowsTransparency && window.WindowStyle == WindowStyle.None &&
+              ColorOf(window.Background).A == 0 && Math.Abs(backdrop.Opacity - 0.7) < 0.0001,
+              "The native layered main window uses the saved backdrop transparency");
+        Check(window.Opacity == 1 && layout.Opacity == 1 && header.Opacity == 1 &&
+              ColorOf(header.Background).A == 255 && !backdrop.IsHitTestVisible,
+              "Only the backdrop fades; content and the header remain opaque");
+
+        var editor = window.CreateSettingsEditor(model.SaveSettings);
+        var slider = LogicalDescendants(editor).OfType<Slider>().Single(x => x.Name == "BackgroundTransparencySlider");
+        var value = LogicalDescendants(editor).OfType<TextBlock>().Single(x => x.Name == "BackgroundTransparencyValue");
+        Check(slider.Minimum == 0 && slider.Maximum == 100 && slider.Value == 30 &&
+              slider.IsSnapToTickEnabled && slider.TickFrequency == 1 && value.Text == "30%",
+              "Settings shows the stored transparency with a percentage slider");
+        slider.Value = 75;
+        Check(Math.Abs(backdrop.Opacity - 0.25) < 0.0001 && value.Text == "75%" &&
+              store.Load().BackgroundTransparencyPercent == 30 && model.Settings.BackgroundTransparencyPercent == 30,
+              "Dragging the slider previews the background without saving");
+        Check(!editor.AllowsTransparency && editor.Opacity == 1,
+              "Settings remains opaque while previewing the main background");
+        slider.Value = 100;
+        Check(Math.Abs(backdrop.Opacity - 1.0 / 255.0) < 0.0001 && window.Opacity == 1,
+              "Maximum transparency retains a nonzero hit-test alpha and opaque controls");
+        slider.Value = 0;
+        Check(backdrop.Opacity == 1 && value.Text == "0%", "Zero transparency restores the opaque background");
+        slider.Value = 75;
+        editor.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(editor.Close));
+        Check(editor.ShowDialog() != true && Math.Abs(backdrop.Opacity - 0.7) < 0.0001 &&
+              store.Load().BackgroundTransparencyPercent == 30,
+              "Closing an unsaved dialog rolls back the preview");
+
+        editor = window.CreateSettingsEditor(model.SaveSettings);
+        slider = LogicalDescendants(editor).OfType<Slider>().Single(x => x.Name == "BackgroundTransparencySlider");
+        slider.Value = 55;
+        var save = LogicalDescendants(editor).OfType<Button>().Single(x => Equals(x.Content, "Save"));
+        editor.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
+        Check(editor.ShowDialog() == true && store.Load().BackgroundTransparencyPercent == 55 &&
+              Math.Abs(backdrop.Opacity - 0.45) < 0.0001,
+              "Save persists the previewed percentage without reverting it");
+
+        var originalColor = ColorOf(backdrop.Background);
+        ThemeManager.Apply(LauncherTheme.Light);
+        PumpBindings();
+        Check(ColorOf(backdrop.Background) != originalColor && Math.Abs(backdrop.Opacity - 0.45) < 0.0001 &&
+              ColorOf(header.Background).A == 255,
+              "Changing theme updates the backdrop color without resetting transparency");
+        ThemeManager.Apply(LauncherTheme.Dark);
+        PumpBindings();
+        Check(ColorOf(backdrop.Background) == originalColor && Math.Abs(backdrop.Opacity - 0.45) < 0.0001,
+              "Dark theme restores its own backdrop color at the same transparency");
+        window.Hide();
+        window.Show();
+        Check(Math.Abs(backdrop.Opacity - 0.45) < 0.0001, "Hide and show preserve background transparency");
+        using var restarted = new MainWindow(new MainViewModel(
+            new ShortcutStore(Path.Combine(root, "transparency-restart.db")), store), launch: _ => true);
+        Check(Math.Abs(((Border)restarted.FindName("MainBackdrop")).Opacity - 0.45) < 0.0001,
+              "A new main window restores the saved transparency");
     }
 
     private static void CheckRenderedLibrary(string root)
