@@ -1495,26 +1495,54 @@ public partial class MainWindow : Window, IDisposable
         _powerActionPending = true;
         PowerButton.IsEnabled = false;
         var busyOverlay = false;
+        var generation = _visibilityGeneration;
+        var accepted = false;
+        Exception? error = null;
         try
         {
             var confirmation = WindowsPowerActions.ConfirmationMessage(action);
             if (confirmation is not null && !_confirmPowerAction(confirmation)) return false;
             if (_disposed || _exiting || !IsVisible) return false;
-            var generation = Volatile.Read(ref _visibilityGeneration);
+            generation = _visibilityGeneration;
             CancelFilterFocus();
             SetBusyOverlay(true, WindowsPowerActions.DisplayName(action) + "…");
             busyOverlay = true;
-            await _executePowerAction(action);
-            // Do not hide a different visibility session on a delayed result.
-            if (!_disposed && !_exiting && generation == Volatile.Read(ref _visibilityGeneration))
-                HideLauncher();
-            return true;
+            await _executePowerAction(action).ConfigureAwait(false);
+            accepted = true;
         }
-        catch (Exception ex)
+        catch (Exception ex) { error = ex; }
+        finally
         {
-            if (!_disposed && !_exiting)
-                ShowError(WindowsPowerActions.DisplayName(action) + " failed.\n\n" + ex.Message);
-            return false;
+            // Callers (including adapters and tests) need not have an
+            // ambient WPF synchronization context. Complete all UI work
+            // on the dispatcher even if the request finishes on a worker.
+            if (Dispatcher.CheckAccess())
+                CompletePowerAction(action, generation, busyOverlay, accepted, error);
+            else if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+            {
+                try
+                {
+                    await Dispatcher.InvokeAsync(() =>
+                        CompletePowerAction(action, generation, busyOverlay, accepted, error),
+                        DispatcherPriority.Normal).Task.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { }
+            }
+        }
+        return accepted;
+    }
+
+    private void CompletePowerAction(SystemPowerAction action, int generation, bool busyOverlay,
+        bool accepted, Exception? error)
+    {
+        try
+        {
+            if (_disposed || _exiting) return;
+            // Do not hide a different visibility session on a delayed result.
+            if (accepted && generation == _visibilityGeneration)
+                HideLauncher();
+            else if (error is not null)
+                ShowError(WindowsPowerActions.DisplayName(action) + " failed.\n\n" + error.Message);
         }
         finally
         {
