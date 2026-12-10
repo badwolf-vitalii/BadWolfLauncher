@@ -32,6 +32,9 @@ public partial class MainWindow : Window, IDisposable
     private readonly Func<LaunchPlan, bool> _launch;
     private readonly Func<string, CancellationToken, Task> _fetchGit;
     private readonly Action<string>? _showError;
+    private readonly Func<SystemPowerAction, Task> _executePowerAction;
+    private readonly Func<string, bool> _confirmPowerAction;
+    private bool _powerActionPending;
     private readonly WebsiteForegroundHandoff? _websiteFocus;
     private readonly WebsiteFaviconService? _favicons;
     private readonly HashSet<string> _pendingFaviconOrigins = new(StringComparer.Ordinal);
@@ -65,18 +68,21 @@ public partial class MainWindow : Window, IDisposable
 
     internal bool IsLoadingRecentFiles => _loadingRecentFiles;
     internal bool IsFetchingGit => _gitFetchCancellation is not null;
-    private bool IsBusy => _loadingRecentFiles || IsFetchingGit;
+    private bool IsBusy => _loadingRecentFiles || IsFetchingGit || _powerActionPending;
 
     internal MainWindow(MainViewModel model, Func<LaunchPlan, bool>? launch = null,
         Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>>? recentDocuments = null,
         WebsiteForegroundHandoff? websiteFocus = null, WebsiteFaviconService? favicons = null,
-        Func<string, CancellationToken, Task>? fetchGit = null, Action<string>? showError = null)
+        Func<string, CancellationToken, Task>? fetchGit = null, Action<string>? showError = null,
+        Func<SystemPowerAction, Task>? executePowerAction = null, Func<string, bool>? confirmPowerAction = null)
     {
         _model = model;
         _favicons = favicons;
         _launch = launch ?? WindowsLauncher.Launch;
         _fetchGit = fetchGit ?? GitFetchService.FetchAsync;
         _showError = showError;
+        _executePowerAction = executePowerAction ?? WindowsPowerActions.ExecuteAsync;
+        _confirmPowerAction = confirmPowerAction ?? Confirm;
         // Injected launch delegates in smoke tests must not activate a real
         // browser. Production uses the native adapter.
         _websiteFocus = websiteFocus ?? (launch is null ? new WebsiteForegroundHandoff(new NativeWebsiteFocusApi()) : null);
@@ -181,6 +187,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void HideLauncher()
     {
+        PowerButton.ContextMenu.IsOpen = false;
         _lastClicked = null;
         _lastButton = null;
         _dragCandidate = null;
@@ -352,6 +359,7 @@ public partial class MainWindow : Window, IDisposable
         _winDiagnostics?.Write($"UI visibility={IsVisible} active={IsActive} {_windowsKey?.WindowState}");
         if (!IsVisible)
         {
+            PowerButton.ContextMenu.IsOpen = false;
             if (_loadingRecentFiles) _discardRecentFiles = true;
             CancelGitFetch();
             _model.FetchBeforeOpen = false;
@@ -471,6 +479,10 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
+        // A popup owns its navigation and Escape. Never dispatch a library
+        // shortcut from a power-menu key event.
+        if (PowerButton.ContextMenu.IsOpen) return;
+
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
@@ -487,6 +499,16 @@ public partial class MainWindow : Window, IDisposable
         var modifiers = Keyboard.Modifiers;
         // Alt combinations are reported as Key.System by WPF.
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        // Enter normally opens a library shortcut even outside the filter.
+        // When the power button has focus, Enter/Down open its menu instead.
+        if (PowerButton.IsKeyboardFocusWithin && modifiers == ModifierKeys.None &&
+            key is Key.Enter or Key.Down)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) OpenPowerMenu();
+            return;
+        }
 
         if (TryNavigateShortcuts(key, modifiers, Keyboard.FocusedElement as DependencyObject))
         {
@@ -1436,6 +1458,76 @@ public partial class MainWindow : Window, IDisposable
     }
 
     private void ClearFilter_Click(object sender, RoutedEventArgs e) => _model.Filter = "";
+    private bool CanUsePowerMenu() => IsVisible && !_disposed && !_exiting && !_dragging &&
+        !IsBusy && !OwnedWindows.Cast<Window>().Any(window => window.IsVisible);
+
+    private void PowerButton_Click(object sender, RoutedEventArgs e) => OpenPowerMenu();
+
+    private void PowerButton_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (!CanUsePowerMenu()) { e.Handled = true; return; }
+        CancelFilterFocus();
+        PowerButton.ContextMenu.Placement = PlacementMode.Top;
+        PowerButton.ContextMenu.PlacementTarget = PowerButton;
+    }
+
+    private void OpenPowerMenu()
+    {
+        if (!CanUsePowerMenu()) return;
+        CancelFilterFocus();
+        var menu = PowerButton.ContextMenu;
+        menu.PlacementTarget = PowerButton;
+        menu.Placement = PlacementMode.Top;
+        menu.IsOpen = true;
+    }
+
+    private async void PowerMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string tag } &&
+            Enum.TryParse<SystemPowerAction>(tag, out var action) && Enum.IsDefined(action))
+            await TryExecutePowerActionAsync(action);
+    }
+
+    internal async Task<bool> TryExecutePowerActionAsync(SystemPowerAction action)
+    {
+        if (!Enum.IsDefined(action) || !CanUsePowerMenu()) return false;
+        PowerButton.ContextMenu.IsOpen = false;
+        _powerActionPending = true;
+        PowerButton.IsEnabled = false;
+        var busyOverlay = false;
+        try
+        {
+            var confirmation = WindowsPowerActions.ConfirmationMessage(action);
+            if (confirmation is not null && !_confirmPowerAction(confirmation)) return false;
+            if (_disposed || _exiting || !IsVisible) return false;
+            var generation = Volatile.Read(ref _visibilityGeneration);
+            CancelFilterFocus();
+            SetBusyOverlay(true, WindowsPowerActions.DisplayName(action) + "…");
+            busyOverlay = true;
+            await _executePowerAction(action);
+            // Do not hide a different visibility session on a delayed result.
+            if (!_disposed && !_exiting && generation == Volatile.Read(ref _visibilityGeneration))
+                HideLauncher();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && !_exiting)
+                ShowError(WindowsPowerActions.DisplayName(action) + " failed.\n\n" + ex.Message);
+            return false;
+        }
+        finally
+        {
+            _powerActionPending = false;
+            if (!_disposed && !_exiting)
+            {
+                if (busyOverlay) SetBusyOverlay(false, "");
+                PowerButton.IsEnabled = true;
+                if (IsVisible) RequestFilterFocus();
+            }
+        }
+    }
+
     private void Hide_Click(object sender, RoutedEventArgs e) => HideLauncher();
     private void Settings_Click(object sender, RoutedEventArgs e) => ExecuteLibraryAction(LibraryAction.Settings);
 

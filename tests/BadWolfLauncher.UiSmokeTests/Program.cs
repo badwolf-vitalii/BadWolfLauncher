@@ -457,6 +457,7 @@ internal static class Program
             CheckLibraryShortcuts(window, model, root);
             CheckZoom(window, model, root);
             CheckBackgroundTransparency(root);
+            CheckPowerMenu(root);
             CheckFilterAndKeyboardLaunch(root);
             CheckFilterOpenWith(root);
             CheckGitFetch(root);
@@ -3611,6 +3612,117 @@ internal static class Program
         }
     }
 
+    private static void CheckPowerMenu(string root)
+    {
+        // Never run real power/session commands in automated tests.
+        var requests = new List<SystemPowerAction>();
+        var confirmations = new List<string>();
+        var errors = new List<string>();
+        var approve = false;
+        var fail = false;
+        TaskCompletionSource<bool>? pending = null;
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "power-menu.db")),
+            new SettingsStore(Path.Combine(root, "power-menu-settings.json")));
+        using var window = new MainWindow(model, launch: _ => throw new InvalidOperationException("Unexpected shortcut launch"),
+            showError: errors.Add,
+            executePowerAction: action =>
+            {
+                requests.Add(action);
+                return fail ? Task.FromException(new InvalidOperationException("Windows denied the request")) :
+                    pending?.Task ?? Task.CompletedTask;
+            },
+            confirmPowerAction: message => { confirmations.Add(message); return approve; })
+        {
+            ShowActivated = false, Left = -10000, Top = -10000
+        };
+        window.Show();
+        window.UpdateLayout();
+        PumpBindings();
+        var button = (Button)window.FindName("PowerButton");
+        var zoom = (TextBlock)window.FindName("FooterKeyboardHint");
+        var layout = (FrameworkElement)window.Content;
+        var menu = button.ContextMenu;
+        var items = menu.Items.OfType<MenuItem>().ToArray();
+        Check(button.IsVisible && button.TranslatePoint(new Point(), layout).X >=
+              zoom.TranslatePoint(new Point(), layout).X + zoom.ActualWidth &&
+              System.Windows.Automation.AutomationProperties.GetName(button) == "Power and user session",
+              "Power button is visible and accessible immediately to the right of Zoom");
+        Check(items.Select(x => x.Header as string).SequenceEqual(
+              new[] { "Shut down", "Restart", "Sleep", "Hibernate", "Switch user", "Sign out" }) &&
+              items.Select(x => (SystemPowerAction)Enum.Parse(typeof(SystemPowerAction), (string)x.Tag))
+                  .SequenceEqual(Enum.GetValues<SystemPowerAction>()),
+              "Power menu exposes exactly the six requested Windows actions");
+
+        foreach (var theme in new[] { LauncherTheme.Light, LauncherTheme.Dark })
+        {
+            ThemeManager.Apply(theme);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpBindings();
+            Check(menu.IsOpen && ReferenceEquals(menu.PlacementTarget, button) &&
+                  menu.Placement == System.Windows.Controls.Primitives.PlacementMode.Top,
+                  theme + " power menu opens above the footer button");
+            Check(ColorOf(menu.Background) == ColorOf((Brush)window.FindResource("InputSurface")) &&
+                  Contrast(ColorOf(items[0].Foreground), ColorOf(menu.Background)) >= 4.5,
+                  theme + " power menu has themed, readable foreground and background");
+            menu.IsOpen = false;
+        }
+
+        foreach (var action in new[] { SystemPowerAction.ShutDown, SystemPowerAction.Restart, SystemPowerAction.SignOut })
+        {
+            var item = items.Single(x => Equals(x.Tag, action.ToString()));
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(window.IsVisible && requests.Count == 0 &&
+                  confirmations[^1].Contains("Save", StringComparison.Ordinal),
+                  action + " is cancelled safely without sending a Windows request");
+        }
+        Check(confirmations.Count == 3, "Exactly the three destructive actions require confirmation");
+        approve = true;
+        foreach (var action in Enum.GetValues<SystemPowerAction>())
+        {
+            if (!window.IsVisible) window.Show();
+            var before = requests.Count;
+            var item = items.Single(x => Equals(x.Tag, action.ToString()));
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(requests.Count == before + 1 && requests[^1] == action && !window.IsVisible,
+                  action + " menu item dispatches its own action once and hides after acceptance");
+        }
+        Check(confirmations.Count == 6, "Sleep, Hibernate and Switch user do not prompt for destructive confirmation");
+
+        window.Show();
+        fail = true;
+        Check(!window.TryExecutePowerActionAsync(SystemPowerAction.Hibernate).GetAwaiter().GetResult() &&
+              window.IsVisible && button.IsEnabled && errors.Count == 1 &&
+              errors[0].Contains("Windows denied the request", StringComparison.Ordinal),
+              "A failed power action reports the error and keeps the launcher usable");
+        fail = false;
+        pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = window.TryExecutePowerActionAsync(SystemPowerAction.Sleep);
+        Check(!operation.IsCompleted && !button.IsEnabled &&
+              !window.TryExecutePowerActionAsync(SystemPowerAction.Restart).GetAwaiter().GetResult(),
+              "An in-progress power request blocks duplicate actions without blocking the dispatcher");
+        pending.SetResult(true);
+        PumpUntil(() => operation.IsCompleted);
+        Check(operation.GetAwaiter().GetResult() && !window.IsVisible && button.IsEnabled,
+              "Asynchronous completion hides the launcher and restores the power button");
+
+        // Test the production command mapping without starting a process.
+        foreach (var (action, expected) in new[]
+        {
+            (SystemPowerAction.ShutDown, new[] { "/s", "/t", "0" }),
+            (SystemPowerAction.Restart, new[] { "/r", "/t", "0" }),
+            (SystemPowerAction.SignOut, new[] { "/l" })
+        })
+        {
+            var plan = WindowsPowerActions.CreateShutdownStartInfo(action)!;
+            Check(plan.FileName == Path.Combine(Environment.SystemDirectory, "shutdown.exe") &&
+                  !plan.UseShellExecute && plan.CreateNoWindow && plan.ArgumentList.SequenceEqual(expected),
+                  action + " uses the absolute Windows executable, exact local arguments and no force flag");
+        }
+        foreach (var action in new[] { SystemPowerAction.Sleep, SystemPowerAction.Hibernate, SystemPowerAction.SwitchUser })
+            Check(WindowsPowerActions.CreateShutdownStartInfo(action) is null,
+                  action + " uses a dedicated native operation rather than a shutdown/logoff command");
+    }
+
     private static void CheckRenderedLibrary(string root)
     {
         var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "preview.db")),
@@ -3669,6 +3781,13 @@ internal static class Program
             Check(leftEdge + launchHint.ActualWidth + 16 <= rightEdge &&
                   launchHint.ActualHeight >= 16 && keyboardHint.ActualHeight >= 16,
                   $"Rendered {width}px footer keeps launch and keyboard hints separate");
+
+            var powerButton = (Button)preview.FindName("PowerButton");
+            var powerEdge = powerButton.TranslatePoint(new Point(), rootVisual).X;
+            Check(powerEdge >= rightEdge + keyboardHint.ActualWidth &&
+                  powerEdge + powerButton.ActualWidth <= width &&
+                  powerButton.ActualWidth >= 28,
+                  $"Rendered {width}px footer keeps the power button to the right of Zoom");
 
             var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(rootVisual);
