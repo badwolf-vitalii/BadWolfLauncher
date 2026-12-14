@@ -51,7 +51,7 @@ public static class LaunchModes
 
 public sealed record Shortcut(Guid Id, ShortcutKind Kind, string Name, string Description, string Target, Guid? GroupId,
     int SortOrder = 0, LaunchMode? PreferredMode = null, string? LaunchArguments = null,
-    long? LastLaunchUtcTicks = null, string? Tags = null)
+    long? LastLaunchUtcTicks = null, string? Tags = null, string? ProtectedNotes = null)
 {
     [JsonIgnore]
     public LaunchMode EffectiveMode => PreferredMode ?? LaunchModes.DefaultFor(Kind);

@@ -128,6 +128,15 @@ internal sealed class EntryEditor : EditorWindow
     private readonly TextBox _name = new() { Name = "NameBox" };
     private readonly TextBox _description = new();
     private readonly TextBox _tags = new() { Name = "TagsBox" };
+    private readonly TextBox _notes = new()
+    {
+        Name = "ShortcutNotesBox", AcceptsReturn = true, AcceptsTab = true,
+        TextWrapping = TextWrapping.Wrap, VerticalContentAlignment = VerticalAlignment.Top,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Height = 128,
+        IsUndoEnabled = false, Visibility = Visibility.Collapsed
+    };
+    private bool _notesLoaded;
+    private string? _originalNotes;
     private readonly TextBox _target = new() { Name = "TargetBox" };
     private readonly TextBox _arguments = new() { Name = "ArgumentsBox" };
     private readonly ComboBox _group = new() { DisplayMemberPath = "Name" };
@@ -177,6 +186,50 @@ internal sealed class EntryEditor : EditorWindow
         AddField("Short description (optional)", _description);
         _tags.ToolTip = "Optional search keywords, for example: work, development, SQL.";
         AddField("Tags (optional)", _tags);
+        var notesPanel = new StackPanel();
+        var notesToggle = new Button
+        {
+            Name = "ShortcutNotesToggle", Content = "Show / edit notes",
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 6)
+        };
+        var notesStatus = new TextBlock
+        {
+            Text = existing?.ProtectedNotes is null ? "No saved notes." : "Encrypted notes saved.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6)
+        };
+        notesStatus.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        notesPanel.Children.Add(notesToggle);
+        notesPanel.Children.Add(notesStatus);
+        notesPanel.Children.Add(_notes);
+        notesToggle.Click += (_, _) =>
+        {
+            if (_notes.Visibility == Visibility.Visible)
+            {
+                _notes.Visibility = Visibility.Collapsed;
+                notesToggle.Content = "Show / edit notes";
+                return;
+            }
+            if (!_notesLoaded)
+            {
+                try
+                {
+                    _originalNotes = ShortcutNotesProtection.Unprotect(existing?.ProtectedNotes);
+                    _notes.Text = _originalNotes;
+                    _notesLoaded = true;
+                }
+                catch (Exception)
+                {
+                    notesStatus.Text = "These notes cannot be decrypted by the current Windows user. The encrypted data will be preserved when saving the shortcut.";
+                    return;
+                }
+            }
+            notesStatus.Text = "Private notes are encrypted for this Windows user when saved. They are not searchable.";
+            _notes.Visibility = Visibility.Visible;
+            notesToggle.Content = "Hide notes";
+            _notes.Focus();
+        };
+        AddField("Private notes (optional)", notesPanel);
+        Closed += (_, _) => { _notes.Clear(); _originalNotes = null; };
         if (kind == ShortcutKind.Applications)
         {
             _arguments.ToolTip = "Enter the application's command-line arguments, including any required quotes. For example: --profile \"Work profile\". Existing .lnk shortcuts use their own arguments.";
@@ -252,7 +305,10 @@ internal sealed class EntryEditor : EditorWindow
                 ? chosen : (LaunchMode?)null;
             Result = new Shortcut(copy ? Guid.NewGuid() : existing?.Id ?? Guid.NewGuid(), kind, name, _description.Text.Trim(),
                 target, (_group.SelectedItem as GroupChoice)?.Id, PreferredMode: preferredMode, LaunchArguments: arguments,
-                Tags: string.IsNullOrWhiteSpace(_tags.Text) ? null : _tags.Text.Trim());
+                Tags: string.IsNullOrWhiteSpace(_tags.Text) ? null : _tags.Text.Trim(),
+                ProtectedNotes: _notesLoaded && _notes.Text != _originalNotes
+                    ? ShortcutNotesProtection.Protect(_notes.Text)
+                    : existing?.ProtectedNotes);
         });
         Loaded += (_, _) =>
         {

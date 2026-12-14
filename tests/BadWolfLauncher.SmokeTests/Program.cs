@@ -58,6 +58,7 @@ try
     CheckSettingsArchive(root, exe);
     CheckRecentLaunchOrder(root, folder, file, exe);
     CheckTags(root, folder, file);
+    CheckProtectedNotes(root);
 
     var settingsPath = Path.Combine(root, "settings.json");
     var settingsStore = new SettingsStore(settingsPath);
@@ -236,7 +237,7 @@ static void CheckRecentLaunchOrder(string root, string folder, string file, stri
     {
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN tags; ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; PRAGMA user_version=3;";
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN protected_notes; ALTER TABLE shortcuts DROP COLUMN tags; ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; PRAGMA user_version=3;";
         command.ExecuteNonQuery();
     }
     store = new ShortcutStore(dbPath);
@@ -280,6 +281,36 @@ static void CheckRecentLaunchOrder(string root, string folder, string file, stri
           "A subsequent successful launch moves an item to the front");
 }
 
+static void CheckProtectedNotes(string root)
+{
+    var db = Path.Combine(root, "notes.db");
+    var store = new ShortcutStore(db);
+    var entry = new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Notes test", "", "https://example.com", null);
+    store.Save(LauncherState.Empty.SaveShortcut(entry));
+    using (var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + db + ";Pooling=False"))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN protected_notes; PRAGMA user_version=5;";
+        command.ExecuteNonQuery();
+    }
+    store = new ShortcutStore(db);
+    Check(store.Load().Shortcuts.Single() == entry, "Schema 6 migration preserves old shortcuts without notes");
+    var updated = entry with { ProtectedNotes = "dpapi:opaque-test-ciphertext" };
+    store.Save(LauncherState.Empty.SaveShortcut(updated));
+    Check(store.Load().Shortcuts.Single() == updated, "Protected notes persist with the shortcut");
+    var archive = Path.Combine(root, "notes-archive.json");
+    ShortcutExchange.Export(archive, store.Load(), new LauncherSettings());
+    Check(ShortcutExchange.Import(archive).Data.Shortcuts.Single().ProtectedNotes == updated.ProtectedNotes,
+          "Archives preserve the opaque notes payload");
+    Check(!store.Load().Filter(ShortcutKind.Websites, "opaque-test-ciphertext").Any(),
+          "Private notes do not participate in search");
+    Check(LauncherState.Empty.Merge(store.Load()).Shortcuts.Single().ProtectedNotes == updated.ProtectedNotes,
+          "Merging keeps protected notes on copied shortcuts");
+    store.Save(LauncherState.Empty.SaveShortcut(updated with { ProtectedNotes = null }));
+    Check(store.Load().Shortcuts.Single().ProtectedNotes is null, "Clearing protected notes persists");
+}
+
 static void CheckTags(string root, string folder, string file)
 {
     var dbPath = Path.Combine(root, "tags.db");
@@ -293,7 +324,7 @@ static void CheckTags(string root, string folder, string file)
     {
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN tags; PRAGMA user_version=4;";
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN protected_notes; ALTER TABLE shortcuts DROP COLUMN tags; PRAGMA user_version=4;";
         command.ExecuteNonQuery();
     }
     store = new ShortcutStore(dbPath);
@@ -447,7 +478,7 @@ static void CheckApplicationArguments(string root, string exe, string file)
     {
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN tags; ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; ALTER TABLE shortcuts DROP COLUMN launch_arguments; PRAGMA user_version=2;";
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN protected_notes; ALTER TABLE shortcuts DROP COLUMN tags; ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; ALTER TABLE shortcuts DROP COLUMN launch_arguments; PRAGMA user_version=2;";
         command.ExecuteNonQuery();
     }
     store = new ShortcutStore(dbPath);
@@ -513,7 +544,7 @@ static void CheckLaunchPreferences(string root, string folder, string file, stri
     {
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN tags; ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; ALTER TABLE shortcuts DROP COLUMN launch_arguments; ALTER TABLE shortcuts DROP COLUMN preferred_mode; PRAGMA user_version=1;";
+        command.CommandText = "ALTER TABLE shortcuts DROP COLUMN protected_notes; ALTER TABLE shortcuts DROP COLUMN tags; ALTER TABLE shortcuts DROP COLUMN last_launch_utc_ticks; ALTER TABLE shortcuts DROP COLUMN launch_arguments; ALTER TABLE shortcuts DROP COLUMN preferred_mode; PRAGMA user_version=1;";
         command.ExecuteNonQuery();
     }
     store = new ShortcutStore(dbPath);

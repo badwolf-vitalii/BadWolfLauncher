@@ -458,6 +458,7 @@ internal static class Program
             CheckZoom(window, model, root);
             CheckBackgroundTransparency(root);
             CheckPowerMenu(root);
+            CheckShortcutNotes(root);
             CheckFilterAndKeyboardLaunch(root);
             CheckFilterOpenWith(root);
             CheckGitFetch(root);
@@ -3610,6 +3611,51 @@ internal static class Program
             window.ApplyBackgroundTransparency(80, false);
             behind.Close();
         }
+    }
+
+    private static void CheckShortcutNotes(string root)
+    {
+        const string privateText = "  Example test secret !@#\r\nUnicode: \u0407 \u00E8\n  ";
+        var encrypted = ShortcutNotesProtection.Protect(privateText)!;
+        Check(encrypted.StartsWith("dpapi:", StringComparison.Ordinal) && !encrypted.Contains("Example test secret") &&
+              ShortcutNotesProtection.Unprotect(encrypted) == privateText,
+              "Windows DPAPI encrypts and restores multiline private notes");
+        Check(ShortcutNotesProtection.Protect("") is null && ShortcutNotesProtection.Unprotect(null) == "",
+              "Empty notes have no encrypted payload");
+        var entry = new Shortcut(Guid.NewGuid(), ShortcutKind.Websites, "Notes", "", "https://example.com", null,
+            ProtectedNotes: encrypted);
+        var editor = new EntryEditor(ShortcutKind.Websites, entry, Array.Empty<ShortcutGroup>());
+        var notes = LogicalDescendants(editor).OfType<TextBox>().Single(x => x.Name == "ShortcutNotesBox");
+        var toggle = LogicalDescendants(editor).OfType<Button>().Single(x => x.Name == "ShortcutNotesToggle");
+        Check(notes.Visibility == Visibility.Collapsed && notes.Text.Length == 0,
+              "Private notes are hidden and not decrypted when opening the editor");
+        toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(notes.Visibility == Visibility.Visible && notes.Text == privateText,
+              "Show notes decrypts the saved text only on demand");
+        notes.Text = "  Edited test note\nsecond line  ";
+        var save = LogicalDescendants(editor).OfType<Button>().Single(x => Equals(x.Content, "Save"));
+        editor.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
+        Check(editor.ShowDialog() == true && editor.Result is not null &&
+              ShortcutNotesProtection.Unprotect(editor.Result.ProtectedNotes) == "  Edited test note\nsecond line  ",
+              "Saving the editor encrypts the edited text without trimming it");
+        var store = new ShortcutStore(Path.Combine(root, "private-notes.db"));
+        store.Save(LauncherState.Empty.SaveShortcut(editor.Result!));
+        var archive = Path.Combine(root, "private-notes.json");
+        ShortcutExchange.Export(archive, store.Load(), new LauncherSettings());
+        Check(!File.ReadAllText(archive).Contains("Edited test note", StringComparison.Ordinal) &&
+              ShortcutNotesProtection.Unprotect(ShortcutExchange.Import(archive).Data.Shortcuts.Single().ProtectedNotes)
+                  == "  Edited test note\nsecond line  ",
+              "Database and archive store encrypted notes, not plaintext");
+        var unavailable = entry with { ProtectedNotes = "dpapi:invalid" };
+        editor = new EntryEditor(ShortcutKind.Websites, unavailable, Array.Empty<ShortcutGroup>());
+        toggle = LogicalDescendants(editor).OfType<Button>().Single(x => x.Name == "ShortcutNotesToggle");
+        toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        save = LogicalDescendants(editor).OfType<Button>().Single(x => Equals(x.Content, "Save"));
+        editor.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
+        Check(editor.ShowDialog() == true && editor.Result?.ProtectedNotes == unavailable.ProtectedNotes,
+              "Undecryptable notes are preserved when other shortcut fields are saved");
     }
 
     private static void CheckPowerMenu(string root)
