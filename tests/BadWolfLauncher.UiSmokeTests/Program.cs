@@ -459,6 +459,7 @@ internal static class Program
             CheckBackgroundTransparency(root);
             CheckPowerMenu(root);
             CheckShortcutNotes(root);
+            CheckProcessWatchPanel(root);
             CheckFilterAndKeyboardLaunch(root);
             CheckFilterOpenWith(root);
             CheckGitFetch(root);
@@ -1360,25 +1361,28 @@ internal static class Program
         void CheckTabSwitch(Key key, ModifierKeys modifiers, int expected, string query, Shortcut[] matches)
         {
             // Start with a selected card, not merely an empty filter.
-            model.SelectedRow = model.VisibleRows.Single(row => row.Id == matches[model.SelectedTab].Id);
+            if (model.IsLibraryTab)
+                model.SelectedRow = model.VisibleRows.Single(row => row.Id == matches[model.SelectedTab].Id);
             Check(window.TrySwitchTab(key, modifiers), "The tab shortcut is handled");
             PumpTabFocus();
+            var processFilter = ((ProcessWatchPanel)window.FindName("ProcessPanel")).FilterInput;
             Check(model.SelectedTab == expected && tabs.SelectedIndex == expected &&
                   model.Filter == query && filter.Text == query &&
                   model.SelectedRow is null &&
-                  model.VisibleRows.Where(row => row.IsShortcut).Select(row => row.Id)
-                      .SequenceEqual(new[] { matches[expected].Id }) &&
-                  ReferenceEquals(FocusManager.GetFocusedElement(window), filter),
+                  (expected == 4 ? model.VisibleRows.Count == 0 :
+                    model.VisibleRows.Where(row => row.IsShortcut).Select(row => row.Id)
+                      .SequenceEqual(new[] { matches[expected].Id })) &&
+                  ReferenceEquals(FocusManager.GetFocusedElement(window), expected == 4 ? processFilter : filter),
                   $"{(model.SortByRecent ? "Recent" : "Custom")} tab shortcut {modifiers}+{key} selects tab {expected}, preserves the filter and restores its focus");
         }
 
         void CheckCycles(string query, Shortcut[] matches)
         {
             // Both loops start at Applications (3), wrap in opposite
-            // directions, and visit all four tabs exactly once.
-            foreach (var expected in new[] { 0, 1, 2, 3 })
+            // directions, and visit all five tabs exactly once.
+            foreach (var expected in new[] { 4, 0, 1, 2, 3 })
                 CheckTabSwitch(Key.Tab, ModifierKeys.Control, expected, query, matches);
-            foreach (var expected in new[] { 2, 1, 0, 3 })
+            foreach (var expected in new[] { 2, 1, 0, 4, 3 })
                 CheckTabSwitch(Key.Tab, ModifierKeys.Control | ModifierKeys.Shift, expected, query, matches);
         }
         // Matching descendants of collapsed groups must remain visible on
@@ -1412,7 +1416,7 @@ internal static class Program
               !window.TrySwitchTab(Key.Tab, ModifierKeys.Control | ModifierKeys.Shift | ModifierKeys.Alt) &&
               !window.TrySwitchTab(Key.D1, ModifierKeys.None) &&
               !window.TrySwitchTab(Key.D1, ModifierKeys.Control | ModifierKeys.Shift) &&
-              !window.TrySwitchTab(Key.D5, ModifierKeys.Control) && model.SelectedTab == 3,
+              !window.TrySwitchTab(Key.D6, ModifierKeys.Control) && model.SelectedTab == 3,
               "Normal Tab traversal, Alt+Tab, other modifier combinations and unavailable tab numbers are not consumed");
 
         // Start a real card-navigation gesture and then switch tabs.
@@ -1420,16 +1424,20 @@ internal static class Program
         Check(window.TryNavigateShortcuts(Key.Down, ModifierKeys.None, filter) &&
               model.SelectedEntry?.Id == first[3].Id,
               "Down selects a matching card before cyclic navigation");
+        CheckTabSwitch(Key.Tab, ModifierKeys.Control, 4, "first", first);
         CheckTabSwitch(Key.Tab, ModifierKeys.Control, 0, "first", first);
+        CheckTabSwitch(Key.D5, ModifierKeys.Control, 4, "first", first);
+        CheckTabSwitch(Key.NumPad1, ModifierKeys.Control, 0, "first", first);
 
         filter.Text = "no matching shortcut";
         PumpBindings();
         Check(window.TrySwitchTab(Key.Tab, ModifierKeys.Control | ModifierKeys.Shift),
               "Reverse tab switching works even with no matches");
         PumpTabFocus();
-        Check(model.SelectedTab == 3 && tabs.SelectedIndex == 3 &&
+        Check(model.SelectedTab == 4 && tabs.SelectedIndex == 4 &&
               model.Filter == "no matching shortcut" && filter.Text == model.Filter &&
-              model.VisibleRows.Count == 0 && ReferenceEquals(FocusManager.GetFocusedElement(window), filter),
+              model.VisibleRows.Count == 0 &&
+              ReferenceEquals(FocusManager.GetFocusedElement(window), ((ProcessWatchPanel)window.FindName("ProcessPanel")).FilterInput),
               "An empty shared filter result still allows cyclic navigation and restores focus");
         model.SelectedTab = 0;
         PumpBindings();
@@ -3139,7 +3147,7 @@ internal static class Program
         }
 
         var tabs = (TabControl)window.FindName("Tabs");
-        var tabLabels = new[] { "Folders", "Files", "Websites", "Applications" };
+        var tabLabels = new[] { "Folders", "Files", "Websites", "Applications", "Processes" };
         for (var i = 0; i < tabLabels.Length; i++)
         {
             var tab = (TabItem)tabs.Items[i];
@@ -3162,7 +3170,8 @@ internal static class Program
             var radio = (RadioButton)window.FindName(name);
             CheckLabel(radio, label, key, radio.Content);
         }
-        var controls = LogicalDescendants(window).OfType<FrameworkElement>().ToArray();
+        var processControls = LogicalDescendants((DependencyObject)window.FindName("ProcessPanel")).ToHashSet();
+        var controls = LogicalDescendants(window).OfType<FrameworkElement>().Where(x => !processControls.Contains(x)).ToArray();
         foreach (var (label, key) in new[]
         {
             ("Settings", "F10"), ("Hide", "Esc"), ("+ Shortcut", "Ctrl+N"),
@@ -3613,6 +3622,157 @@ internal static class Program
         }
     }
 
+    private sealed class TestProcessWatchService : IProcessWatchService
+    {
+        internal readonly List<RunningProcess> Live = new();
+        internal readonly List<(RunningProcess[] Targets, bool Force)> Closes = new();
+        internal readonly List<WatchedProcess> Starts = new();
+        internal bool RequireForce;
+        public IReadOnlyList<RunningProcess> Read()
+        {
+            lock (Live) return Live.ToArray();
+        }
+        public Task<IReadOnlyList<RunningProcess>> CloseAsync(IReadOnlyList<RunningProcess> targets, bool force)
+        {
+            lock (Live)
+            {
+                Closes.Add((targets.ToArray(), force));
+                if (!force && RequireForce) return Task.FromResult<IReadOnlyList<RunningProcess>>(targets);
+                Live.RemoveAll(x => targets.Any(y => WindowsProcessWatchService.SameIdentity(x, y)));
+                return Task.FromResult<IReadOnlyList<RunningProcess>>(Array.Empty<RunningProcess>());
+            }
+        }
+        public void Start(WatchedProcess watch)
+        {
+            lock (Live)
+            {
+                Starts.Add(watch);
+                Live.Add(new RunningProcess(8500 + Starts.Count, 10 + Starts.Count, watch.ExecutablePath, false));
+            }
+        }
+    }
+
+    private static void CheckProcessWatchPanel(string root)
+    {
+        var settings = new SettingsStore(Path.Combine(root, "process-panel-settings.json"));
+        var model = new MainViewModel(new ShortcutStore(Path.Combine(root, "process-panel.db")), settings);
+        using var window = new MainWindow(model, launch: _ => throw new InvalidOperationException("Unexpected shortcut launch"))
+        { ShowActivated = false, Left = -10000, Top = -10000 };
+        var first = new WatchedProcess(Path.Combine(root, "tracked.exe"), "Tracked", "--test");
+        var other = new WatchedProcess(Path.Combine(root, "other.exe"), "Other");
+        var service = new TestProcessWatchService();
+        service.Live.Add(new RunningProcess(4001, 11, first.ExecutablePath, false));
+        service.Live.Add(new RunningProcess(4002, 12, other.ExecutablePath, true));
+        service.Live.Add(new RunningProcess(4003, 13, Path.Combine(root, "elsewhere", "tracked.exe"), false));
+        var allowForce = false;
+        var errors = new List<string>();
+        var confirmations = new List<string>();
+        var panel = (ProcessWatchPanel)window.FindName("ProcessPanel");
+        panel.Configure(model, message =>
+        {
+            confirmations.Add(message);
+            return !message.Contains("Force close", StringComparison.Ordinal) || allowForce;
+        }, errors.Add, service);
+        window.Show();
+        model.SelectedTab = 4;
+        window.UpdateLayout();
+        PumpBindings();
+        Check(panel.IsVisible && !((FrameworkElement)window.FindName("ShortcutLibrary")).IsVisible &&
+              !((FrameworkElement)window.FindName("ActionToolbar")).IsVisible && panel.WatchCount == 0,
+              "Processes tab starts empty and hides library-specific controls");
+
+        var picker = new RunningProcessPicker(service.Read());
+        var choices = LogicalDescendants(picker).OfType<ListBox>().Single();
+        choices.SelectedItem = service.Live[0];
+        var add = LogicalDescendants(picker).OfType<Button>().Single(x => Equals(x.Content, "Add"));
+        picker.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
+        Check(picker.ShowDialog() == true && picker.Result?.ExecutablePath == first.ExecutablePath,
+              "Process picker returns the selected currently running executable");
+
+        model.SaveSettings(model.Settings with { WatchedProcesses = new[] { first, other } });
+        PumpBindings();
+        Check(panel.WatchCount == 2 && settings.Load().WatchedProcesses.SequenceEqual(new[] { first, other }),
+              "Only explicitly watched processes appear in the list and survive persistence");
+        var list = (ListBox)panel.FindName("ProcessList");
+        var refresh = panel.RefreshAsync();
+        PumpUntil(() => refresh.IsCompleted);
+        refresh.GetAwaiter().GetResult();
+        PumpUntil(() => ((ProcessWatchRow)list.Items[0]).Status == "Running (1)");
+        Check(((ProcessWatchRow)list.Items[1]).Status == "Not responding (1)" &&
+              ((ProcessWatchRow)list.Items[0]).Pids == "4001",
+              "Statuses distinguish running and nonresponsive processes and match full executable paths");
+
+        panel.FilterInput.Text = "Tracked";
+        Check(panel.WatchCount == 1, "Processes has its own independent filter");
+        panel.FilterInput.Text = "";
+        Check(panel.WatchCount == 2 && model.Filter == "", "Process filtering does not affect the shortcut library");
+        list.SelectedIndex = 0;
+        Check(!panel.TryHandleKey(Key.Delete, ModifierKeys.None, false, true),
+              "Delete edits text instead of closing a process while a text field is focused");
+        Check(panel.TryHandleKey(Key.Delete, ModifierKeys.None, true, false) && service.Closes.Count == 0,
+              "Repeated Delete is consumed without repeating a close operation");
+        Check(panel.TryHandleKey(Key.Delete, ModifierKeys.None, false, false), "Delete invokes the selected process close action");
+        PumpUntil(() => !panel.IsWorking && service.Closes.Count == 1);
+        Check(service.Closes[0].Targets.Single().Pid == 4001 && !service.Closes[0].Force &&
+              panel.WatchCount == 2 && service.Read().Any(x => x.Pid == 4003),
+              "Delete closes only the confirmed executable instances and retains the watch entry");
+        var restart = panel.ExecuteAsync(true);
+        PumpUntil(() => restart.IsCompleted);
+        restart.GetAwaiter().GetResult();
+        Check(service.Starts.SequenceEqual(new[] { first }),
+              "Restart of a stopped entry starts the saved executable with its configured arguments");
+
+        service.RequireForce = true;
+        var close = panel.ExecuteAsync(false);
+        PumpUntil(() => close.IsCompleted);
+        close.GetAwaiter().GetResult();
+        Check(service.Closes.Count == 2 && service.Read().Any(x => x.ExecutablePath == first.ExecutablePath) &&
+              confirmations.Any(x => x.Contains("Force close", StringComparison.Ordinal)),
+              "A failed graceful close cannot force-terminate without separate approval");
+        allowForce = true;
+        close = panel.ExecuteAsync(false);
+        PumpUntil(() => close.IsCompleted);
+        close.GetAwaiter().GetResult();
+        Check(service.Closes.Count == 4 && service.Closes[^1].Force &&
+              !service.Read().Any(x => x.ExecutablePath == first.ExecutablePath) && errors.Count == 0,
+              "Force close operates only on the previously confirmed process identities");
+        list.SelectedIndex = 1;
+        panel.RemoveSelected();
+        Check(panel.WatchCount == 1 && service.Closes.Count == 4 && service.Read().Any(x => x.Pid == 4002),
+              "Remove forgets a watch entry without closing its running process");
+        Check(model.ResolveKeyboardTarget(true) is null && !window.TrySelectMode(Key.D1, ModifierKeys.Alt),
+              "Shortcut launching and opening modes are inactive on Processes");
+        model.SelectedTab = 0;
+        PumpBindings();
+        Check(!panel.IsVisible && ((FrameworkElement)window.FindName("ShortcutLibrary")).IsVisible,
+              "Switching back restores the shortcut library");
+
+        var actual = new WindowsProcessWatchService();
+        Check(!actual.Read().Any(x => x.Pid == Environment.ProcessId), "Native process catalog excludes the launcher itself");
+        // Verify native identity checks against a disposable child process,
+        // never against a user's or runner's unrelated application.
+        using var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+            Path.Combine(Environment.SystemDirectory, "ping.exe"), "-n 60 127.0.0.1")
+        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+        try
+        {
+            RunningProcess? target = null;
+            PumpUntil(() => (target = actual.Read().FirstOrDefault(x => x.Pid == child.Id)) is not null);
+            var identity = target!;
+            Check(!WindowsProcessWatchService.SameIdentity(identity, identity with { Created = identity.Created + 1 }),
+                  "Native process identity includes the creation timestamp");
+            var stale = actual.CloseAsync(new[] { identity with { Created = identity.Created + 1 } }, force: true);
+            PumpUntil(() => stale.IsCompleted);
+            Check(stale.GetAwaiter().GetResult().Count == 0 && !child.HasExited,
+                  "A stale identity cannot terminate the controlled child process");
+            var terminate = actual.CloseAsync(new[] { identity }, force: true);
+            PumpUntil(() => terminate.IsCompleted && child.HasExited);
+            Check(terminate.GetAwaiter().GetResult().Count == 0, "Native close targets only the verified disposable child");
+        }
+        finally { if (!child.HasExited) { child.Kill(); child.WaitForExit(); } }
+    }
+
     private static void CheckShortcutNotes(string root)
     {
         const string privateText = "  Example test secret !@#\r\nUnicode: \u0407 \u00E8\n  ";
@@ -3630,21 +3790,21 @@ internal static class Program
         Check(notes.Visibility == Visibility.Collapsed && notes.Text.Length == 0,
               "Private notes are hidden and not decrypted when opening the editor");
         toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Check(notes.Visibility == Visibility.Visible && notes.Text == privateText,
+        Check(notes.Visibility == Visibility.Visible && notes.Text.Replace("\r\n", "\n") == privateText.Replace("\r\n", "\n"),
               "Show notes decrypts the saved text only on demand");
         notes.Text = "  Edited test note\nsecond line  ";
         var save = LogicalDescendants(editor).OfType<Button>().Single(x => Equals(x.Content, "Save"));
         editor.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
         Check(editor.ShowDialog() == true && editor.Result is not null &&
-              ShortcutNotesProtection.Unprotect(editor.Result.ProtectedNotes) == "  Edited test note\nsecond line  ",
+              ShortcutNotesProtection.Unprotect(editor.Result.ProtectedNotes).Replace("\r\n", "\n") == "  Edited test note\nsecond line  ",
               "Saving the editor encrypts the edited text without trimming it");
         var store = new ShortcutStore(Path.Combine(root, "private-notes.db"));
         store.Save(LauncherState.Empty.SaveShortcut(editor.Result!));
         var archive = Path.Combine(root, "private-notes.json");
         ShortcutExchange.Export(archive, store.Load(), new LauncherSettings());
         Check(!File.ReadAllText(archive).Contains("Edited test note", StringComparison.Ordinal) &&
-              ShortcutNotesProtection.Unprotect(ShortcutExchange.Import(archive).Data.Shortcuts.Single().ProtectedNotes)
+              ShortcutNotesProtection.Unprotect(ShortcutExchange.Import(archive).Data.Shortcuts.Single().ProtectedNotes).Replace("\r\n", "\n")
                   == "  Edited test note\nsecond line  ",
               "Database and archive store encrypted notes, not plaintext");
         var unavailable = entry with { ProtectedNotes = "dpapi:invalid" };

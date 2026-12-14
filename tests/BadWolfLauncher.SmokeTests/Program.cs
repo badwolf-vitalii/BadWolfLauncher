@@ -59,6 +59,7 @@ try
     CheckRecentLaunchOrder(root, folder, file, exe);
     CheckTags(root, folder, file);
     CheckProtectedNotes(root);
+    CheckWatchedProcesses(root);
 
     var settingsPath = Path.Combine(root, "settings.json");
     var settingsStore = new SettingsStore(settingsPath);
@@ -279,6 +280,25 @@ static void CheckRecentLaunchOrder(string root, string folder, string file, stri
     store.RecordLaunch(a.Id, now + 20);
     Check(store.Load().InRecentOrder(ShortcutKind.Folders, "").First().Id == a.Id,
           "A subsequent successful launch moves an item to the front");
+}
+
+static void CheckWatchedProcesses(string root)
+{
+    var store = new SettingsStore(Path.Combine(root, "watched-settings.json"));
+    Check(store.Load().WatchedProcesses.Length == 0, "Process watch list is empty by default");
+    var watch = new WatchedProcess(Path.Combine(root, "example.exe"), "Example", "--profile test");
+    store.Save(new LauncherSettings { WatchedProcesses = new[] { watch } });
+    Check(store.Load().WatchedProcesses.SequenceEqual(new[] { watch }), "Explicit process watch list persists");
+    var archive = Path.Combine(root, "watched-archive.json");
+    ShortcutExchange.Export(archive, LauncherState.Empty, store.Load());
+    Check(ShortcutExchange.Import(archive).Settings!.WatchedProcesses.SequenceEqual(new[] { watch }),
+          "Process watch list survives settings archive export/import");
+    Throws<InvalidDataException>(() => store.Save(new LauncherSettings { WatchedProcesses = new[] { watch, watch } }));
+    Throws<InvalidDataException>(() => store.Save(new LauncherSettings
+    {
+        WatchedProcesses = new[] { watch with { ExecutablePath = "relative.exe" } }
+    }));
+    Check(store.Load().WatchedProcesses.SequenceEqual(new[] { watch }), "Invalid watch lists cannot replace saved settings");
 }
 
 static void CheckProtectedNotes(string root)
