@@ -68,7 +68,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal bool IsLoadingRecentFiles => _loadingRecentFiles;
     internal bool IsFetchingGit => _gitFetchCancellation is not null;
-    private bool IsBusy => _loadingRecentFiles || IsFetchingGit || _powerActionPending;
+    private bool IsBusy => _loadingRecentFiles || IsFetchingGit || _powerActionPending || ProcessPanel?.IsWorking == true;
 
     internal MainWindow(MainViewModel model, Func<LaunchPlan, bool>? launch = null,
         Func<Shortcut, System.Collections.Generic.IReadOnlyList<RecentDocument>>? recentDocuments = null,
@@ -93,6 +93,7 @@ public partial class MainWindow : Window, IDisposable
         HeaderVersion.Text = VersionLabel;
         UpdateThemeButton();
         DataContext = model;
+        ProcessPanel.Configure(model, Confirm, ShowError);
         ApplyBackgroundTransparency(model.Settings.BackgroundTransparencyPercent, model.Settings.AllowBackgroundClickThrough);
         ApplyZoom();
         _model.Error += ShowError;
@@ -396,6 +397,11 @@ public partial class MainWindow : Window, IDisposable
 
     private void FocusFilter(bool selectAll = false)
     {
+        if (_model.IsProcessesTab)
+        {
+            ProcessPanel.FocusFilter(selectAll);
+            return;
+        }
         FilterBox.BringIntoView();
         FocusManager.SetFocusedElement(this, FilterBox);
         FilterBox.Focus();
@@ -510,6 +516,18 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
+        if (_model.IsProcessesTab)
+        {
+            if (key == Key.F10 && modifiers == ModifierKeys.None)
+            { if (!e.IsRepeat) ShowSettings(); e.Handled = true; }
+            else if (TrySwitchTab(key, modifiers) || TryFocusFilter(key, modifiers) ||
+                ProcessPanel.TryHandleKey(key, modifiers, e.IsRepeat, Keyboard.FocusedElement is TextBoxBase))
+                e.Handled = true;
+            else if (modifiers == ModifierKeys.Control && (key is Key.D0 or Key.NumPad0))
+            { ResetZoom(); e.Handled = true; }
+            return;
+        }
+
         if (TryNavigateShortcuts(key, modifiers, Keyboard.FocusedElement as DependencyObject))
         {
             e.Handled = true;
@@ -585,6 +603,7 @@ public partial class MainWindow : Window, IDisposable
             Key.D2 or Key.NumPad2 => 1,
             Key.D3 or Key.NumPad3 => 2,
             Key.D4 or Key.NumPad4 => 3,
+            Key.D5 or Key.NumPad5 => 4,
             _ => -1
         };
         if (tab < 0 || tab >= count) return false;
@@ -617,7 +636,8 @@ public partial class MainWindow : Window, IDisposable
         };
     }
 
-    internal bool CanExecuteLibraryAction(LibraryAction action) => !_dragging && (action switch
+    internal bool CanExecuteLibraryAction(LibraryAction action) => !_dragging &&
+        (_model.IsLibraryTab || action == LibraryAction.Settings) && (action switch
     {
         LibraryAction.AddShortcut or LibraryAction.AddGroup or LibraryAction.Settings => true,
         LibraryAction.Delete => _model.HasSelection,
@@ -654,7 +674,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal bool TrySelectMode(Key key, ModifierKeys modifiers, bool isRepeat = false)
     {
-        if (modifiers != ModifierKeys.Alt) return false;
+        if (_model.IsProcessesTab || modifiers != ModifierKeys.Alt) return false;
         var index = key switch
         {
             Key.D1 or Key.NumPad1 => 0,
@@ -775,7 +795,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal void ToggleRecentOrder()
     {
-        if (_dragging || IsBusy || _disposed || _exiting) return;
+        if (_model.IsProcessesTab || _dragging || IsBusy || _disposed || _exiting) return;
         var focused = FocusManager.GetFocusedElement(this) as DependencyObject;
         var fromLibrary = ReferenceEquals(focused, LibraryList) ||
             (focused is not null && ItemsControl.ContainerFromElement(LibraryList, focused) is ListBoxItem);
@@ -796,7 +816,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal bool TryNavigateShortcuts(Key key, ModifierKeys modifiers, DependencyObject? focusedElement)
     {
-        if (_dragging || IsBusy || modifiers != ModifierKeys.None ||
+        if (_model.IsProcessesTab || _dragging || IsBusy || modifiers != ModifierKeys.None ||
             key is not (Key.Up or Key.Down or Key.Left or Key.Right))
             return false;
 
@@ -870,7 +890,7 @@ public partial class MainWindow : Window, IDisposable
     internal bool TryHandleRecentShortcut(Key key, ModifierKeys modifiers, bool isRepeat,
         DependencyObject? focusedElement = null)
     {
-        if (key != Key.Enter || modifiers != ModifierKeys.Alt || _model.Kind != ShortcutKind.Applications)
+        if (_model.IsProcessesTab || key != Key.Enter || modifiers != ModifierKeys.Alt || _model.Kind != ShortcutKind.Applications)
             return false;
         if (!isRepeat && _model.ResolveKeyboardTarget(ReferenceEquals(focusedElement, FilterBox)) is Shortcut entry)
             ShowRecentFiles(entry);
@@ -959,7 +979,7 @@ public partial class MainWindow : Window, IDisposable
     internal bool TryHandleLaunchShortcut(Key key, ModifierKeys modifiers, bool isRepeat,
         DependencyObject? focusedElement)
     {
-        if (key != Key.Enter || modifiers is not (ModifierKeys.None or ModifierKeys.Shift))
+        if (_model.IsProcessesTab || key != Key.Enter || modifiers is not (ModifierKeys.None or ModifierKeys.Shift))
             return false;
 
         var fromFilter = ReferenceEquals(focusedElement, FilterBox);
@@ -1699,6 +1719,7 @@ public partial class MainWindow : Window, IDisposable
         if (_disposed) return;
         _disposed = true;
         _favicons?.Dispose();
+        ProcessPanel.Dispose();
         CancelGitFetch();
         _gitFetchCancellation = null;
         SetRecentBusy(false);
