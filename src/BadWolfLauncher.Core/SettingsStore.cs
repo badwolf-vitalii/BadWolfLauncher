@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 
 namespace BadWolfLauncher.Core;
@@ -25,12 +26,17 @@ public sealed class SettingsStore
         if (settings is null || settings.Hotkey is null || settings.ProgramPaths is null ||
             string.IsNullOrWhiteSpace(settings.Hotkey.Key) || !Enum.IsDefined(settings.Theme) ||
             !LauncherZoom.IsValid(settings.ZoomPercent) ||
-            !LauncherBackgroundTransparency.IsValid(settings.BackgroundTransparencyPercent))
+            !LauncherBackgroundTransparency.IsValid(settings.BackgroundTransparencyPercent) ||
+            settings.WatchedProcesses is null || settings.WatchedProcesses.Any(x => x is null ||
+                string.IsNullOrWhiteSpace(x.Name) || string.IsNullOrWhiteSpace(x.ExecutablePath) ||
+                !Path.IsPathFullyQualified(x.ExecutablePath) || !LaunchPlanner.IsExecutable(x.ExecutablePath) || x.Arguments is null) ||
+            settings.WatchedProcesses.Select(x => x.ExecutablePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != settings.WatchedProcesses.Length)
             throw new InvalidDataException("The launcher settings are invalid.");
     }
 
     public void Save(LauncherSettings settings)
     {
+        Validate(settings);
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

@@ -215,6 +215,7 @@ internal sealed class EntryEditor : EditorWindow
                 {
                     _originalNotes = ShortcutNotesProtection.Unprotect(existing?.ProtectedNotes);
                     _notes.Text = _originalNotes;
+                    _originalNotes = _notes.Text;
                     _notesLoaded = true;
                 }
                 catch (Exception)
@@ -627,7 +628,8 @@ internal sealed class SettingsEditor : EditorWindow
                     (int)Math.Round(transparency.Value), clickThrough.IsChecked == true),
                 EnableModifierHotkey = modifierHotkey.IsChecked == true,
                 HideOnAltTab = hideOnAltTab.IsChecked == true,
-                StartWithWindows = startWithWindows.IsChecked == true
+                StartWithWindows = startWithWindows.IsChecked == true,
+                WatchedProcesses = settings.WatchedProcesses
             };
             foreach (var (mode, box) in paths)
             {
