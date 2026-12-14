@@ -51,7 +51,7 @@ public static class LaunchModes
 
 public sealed record Shortcut(Guid Id, ShortcutKind Kind, string Name, string Description, string Target, Guid? GroupId,
     int SortOrder = 0, LaunchMode? PreferredMode = null, string? LaunchArguments = null,
-    long? LastLaunchUtcTicks = null, string? Tags = null)
+    long? LastLaunchUtcTicks = null, string? Tags = null, string? ProtectedNotes = null)
 {
     [JsonIgnore]
     public LaunchMode EffectiveMode => PreferredMode ?? LaunchModes.DefaultFor(Kind);
@@ -350,6 +350,8 @@ public sealed record HotkeySettings
     public bool Win { get; init; }
 }
 
+public sealed record WatchedProcess(string ExecutablePath, string Name, string Arguments = "");
+
 public sealed record LauncherSettings
 {
     public LauncherTheme Theme { get; init; } = LauncherTheme.Dark;
@@ -361,4 +363,5 @@ public sealed record LauncherSettings
     public bool HideOnAltTab { get; init; }
     public HotkeySettings Hotkey { get; init; } = new();
     public Dictionary<LaunchMode, string> ProgramPaths { get; init; } = new();
+    public WatchedProcess[] WatchedProcesses { get; init; } = Array.Empty<WatchedProcess>();
 }
