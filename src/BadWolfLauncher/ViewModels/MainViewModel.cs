@@ -75,20 +75,25 @@ internal sealed class MainViewModel : NotifyModel
 
     public event Action<string>? Error;
     public LauncherSettings Settings { get; private set; }
-    public ShortcutKind Kind => (ShortcutKind)SelectedTab;
+    // Processes is not a shortcut kind; preserve the four persisted enum values.
+    public bool IsProcessesTab => SelectedTab == 4;
+    public bool IsLibraryTab => !IsProcessesTab;
+    public ShortcutKind Kind => IsProcessesTab ? ShortcutKind.Applications : (ShortcutKind)SelectedTab;
     public int SelectedTab
     {
         get => _selectedTab;
         set
         {
-            if (value is < 0 or > 3 || _selectedTab == value) return;
+            if (value is < 0 or > 4 || _selectedTab == value) return;
             FetchBeforeOpen = false;
             SelectedRow = null;
             _selectedTab = value;
             // Keep the shared search query when changing categories.
             // Refresh applies it to the newly selected tab.
-            _modes[value] = LaunchModes.DefaultFor((ShortcutKind)value);
+            if (IsLibraryTab) _modes[value] = LaunchModes.DefaultFor((ShortcutKind)value);
             Changed();
+            Changed(nameof(IsProcessesTab));
+            Changed(nameof(IsLibraryTab));
             Changed(nameof(Kind));
             Changed(nameof(Modes));
             Changed(nameof(ShowModes));
@@ -116,10 +121,11 @@ internal sealed class MainViewModel : NotifyModel
     public bool IsFiltering => !string.IsNullOrWhiteSpace(Filter);
     public bool SortByRecent => _sortByRecent;
     public string SortModeLabel => SortByRecent ? "Order: Recent" : "Order: Custom";
-    public bool CanArrange => !IsFiltering && !SortByRecent;
+    public bool CanArrange => IsLibraryTab && !IsFiltering && !SortByRecent;
 
     public void ToggleRecentOrder()
     {
+        if (IsProcessesTab) return;
         var selected = SelectedRow?.Id;
         var target = ResolveKeyboardTarget(true)?.Id;
         var mode = CurrentMode;
@@ -144,16 +150,16 @@ internal sealed class MainViewModel : NotifyModel
         _state = next;
         if (SortByRecent) Refresh(SelectedRow?.Id);
     }
-    public bool ShowModes => Kind is ShortcutKind.Folders or ShortcutKind.Files;
+    public bool ShowModes => IsLibraryTab && Kind is (ShortcutKind.Folders or ShortcutKind.Files);
     public IReadOnlyList<ModeOption> Modes => LaunchModes.Available(Kind)
         .Select(x => new ModeOption(x, WindowsLauncher.DisplayName(x))).ToArray();
 
     public LaunchMode CurrentMode
     {
-        get => _modes[SelectedTab];
+        get => IsProcessesTab ? LaunchMode.Default : _modes[SelectedTab];
         set
         {
-            if (!LaunchModes.IsAllowed(Kind, value) || _modes[SelectedTab] == value) return;
+            if (IsProcessesTab || !LaunchModes.IsAllowed(Kind, value) || _modes[SelectedTab] == value) return;
             if (value != LaunchMode.GitExtensions) FetchBeforeOpen = false;
             _modes[SelectedTab] = value;
             Changed();
@@ -185,6 +191,7 @@ internal sealed class MainViewModel : NotifyModel
     // Outside the filter, never implicitly launch an unselected shortcut.
     public Shortcut? ResolveKeyboardTarget(bool fromFilter)
     {
+        if (IsProcessesTab) return null;
         if (!fromFilter) return SelectedEntry;
         var selectedId = SelectedEntry?.Id;
         return VisibleRows.FirstOrDefault(row => row.IsShortcut && row.Id == selectedId)?.Shortcut
@@ -196,7 +203,7 @@ internal sealed class MainViewModel : NotifyModel
         // With no selected shortcut, the toolbar reflects the first visible
         // shortcut's preference, i.e. the target of Enter from the filter.
         FetchBeforeOpen = false;
-        _modes[SelectedTab] = ResolveKeyboardTarget(true)?.EffectiveMode ?? LaunchModes.DefaultFor(Kind);
+        if (IsLibraryTab) _modes[SelectedTab] = ResolveKeyboardTarget(true)?.EffectiveMode ?? LaunchModes.DefaultFor(Kind);
         Changed(nameof(CurrentMode));
         Changed(nameof(ShowGitFetch));
     }
@@ -206,7 +213,7 @@ internal sealed class MainViewModel : NotifyModel
     public LaunchMode ModeForLaunch(Shortcut entry, bool fromFilter = false) =>
         entry.Kind == Kind && ResolveKeyboardTarget(fromFilter)?.Id == entry.Id ? CurrentMode : entry.EffectiveMode;
 
-    public string LaunchHint => Kind == ShortcutKind.Websites
+    public string LaunchHint => IsProcessesTab ? "Del: close selected process  •  Ctrl+N: add  •  F5: refresh" : Kind == ShortcutKind.Websites
         ? "Double left-click to open in your browser."
         : "Double left-click to open normally  •  Double right-click to open as administrator";
 
@@ -366,6 +373,7 @@ internal sealed class MainViewModel : NotifyModel
     {
         _settingsStore.Save(settings);
         Settings = settings;
+        Changed(nameof(Settings));
     }
 
     private void Commit(LauncherState state, Guid? select = null)
@@ -378,6 +386,14 @@ internal sealed class MainViewModel : NotifyModel
     private void Refresh(Guid? select = null)
     {
         SelectedRow = null;
+        if (IsProcessesTab)
+        {
+            VisibleRows = Array.Empty<TreeRowViewModel>();
+            ResetCurrentMode();
+            Changed(nameof(CanArrange));
+            Changed(nameof(CanReorder));
+            return;
+        }
         if (SortByRecent)
         {
             var recent = _state.InRecentOrder(Kind, Filter).Select(entry =>
