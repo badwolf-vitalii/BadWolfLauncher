@@ -3689,7 +3689,7 @@ internal static class Program
         ((TextBox)panel.FindName("ArchiveSearch")).Text = "historic";
         Check(((StackPanel)panel.FindName("ArchiveResults")).Children.OfType<Button>().Count() == 1, "Archive searches note text");
         panel.CloseOverlay();
-        var delete = LogicalDescendants(cards).OfType<Button>().Single(x => Equals(x.Content, "Delete"));
+        var delete = LogicalDescendants(cards).OfType<Button>().Single(x => System.Windows.Automation.AutomationProperties.GetName(x) == "Delete note");
         delete.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(store.Load().ContainsKey(today), "Cancelled note deletion preserves data");
         allowDelete = true;

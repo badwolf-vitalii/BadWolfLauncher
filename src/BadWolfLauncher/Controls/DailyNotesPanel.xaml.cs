@@ -136,7 +136,7 @@ public partial class DailyNotesPanel : UserControl, IDisposable
 
     private void RenderDay()
     {
-        DateButton.Content = _day.ToString("ddd, dd MMM yyyy") + "  ▾";
+        DateLabel.Text = _day.ToString("ddd, dd MMM yyyy");
         PreviousDay.IsEnabled = _day > DateOnly.MinValue;
         NextDay.IsEnabled = _day < DateOnly.MaxValue;
         _editors.Clear();
@@ -162,13 +162,8 @@ public partial class DailyNotesPanel : UserControl, IDisposable
         card.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
         var stack = new StackPanel();
         card.Child = stack;
-        var toolbar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        var delete = MakeButton("Delete", "Delete note", 0);
-        DockPanel.SetDock(delete, Dock.Right);
-        toolbar.Children.Add(delete);
-        var title = new TextBlock { Text = "Note", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        toolbar.Children.Add(title);
-        stack.Children.Add(toolbar);
+        var delete = MakeButton(FindResource("NoteIconDelete"), "Delete note", 0);
+        delete.Style = (Style)FindResource("NoteIconButton");
 
         var text = new TextBox
         {
@@ -179,7 +174,12 @@ public partial class DailyNotesPanel : UserControl, IDisposable
         System.Windows.Automation.AutomationProperties.SetName(text, "Note text");
         stack.Children.Add(text);
 
-        var timing = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        // Keep delete at the right of the timing row instead of dedicating
+        // a separate header row to every note.
+        var footer = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+        DockPanel.SetDock(delete, Dock.Right);
+        footer.Children.Add(delete);
+        var timing = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         var label = new TextBlock { Text = "Duration (optional)", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
         label.SetResourceReference(ForegroundProperty, "Muted");
         timing.Children.Add(label);
@@ -192,7 +192,8 @@ public partial class DailyNotesPanel : UserControl, IDisposable
         timing.Children.Add(duration);
         var validation = new TextBlock { Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
         timing.Children.Add(validation);
-        stack.Children.Add(timing);
+        footer.Children.Add(timing);
+        stack.Children.Add(footer);
 
         var editor = new Editor(text, duration, validation, card);
         _editors.Add(editor);
@@ -254,7 +255,12 @@ public partial class DailyNotesPanel : UserControl, IDisposable
         }
     }
 
-    private void RefreshAddButton() => AddButton.IsEnabled = _loaded && _editors.All(e => !e.Value.IsEmpty);
+    private void RefreshAddButton()
+    {
+        AddButton.IsEnabled = _loaded && _editors.All(e => !e.Value.IsEmpty);
+        AddButton.ToolTip = AddButton.IsEnabled ? "New note (Ctrl+Plus)" : !_loaded
+            ? "Notes could not be loaded" : "Fill the empty note before adding another (Ctrl+Plus)";
+    }
 
     internal void AddNote()
     {
