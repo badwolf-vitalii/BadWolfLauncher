@@ -3305,7 +3305,30 @@ internal static class Program
               "Zoom stops at the upper bound");
         Check(window.TryZoomWheel(-12000, ModifierKeys.Control) && window.ZoomPercent == LauncherZoom.Minimum,
               "Zoom stops at the lower bound");
+        model.SelectedTab = 5;
+        window.UpdateLayout();
+        PumpBindings();
+        var notePanel = (DailyNotesPanel)window.FindName("DailyNotes");
+        var noteText = LogicalDescendants(notePanel).OfType<TextBox>().First(x => x.AcceptsReturn);
+        var noteTransform = noteText.TransformToAncestor(window);
+        var origin = noteTransform.Transform(new Point(0, 0));
+        var unit = noteTransform.Transform(new Point(1, 0));
+        Check(Math.Abs(unit.X - origin.X - 1) < 0.0001 &&
+              Math.Abs(noteText.FontSize - notePanel.FontSize * 0.6) < 0.0001,
+              "Daily note zoom preserves the native caret's unscaled pixel geometry while resizing the font");
+        Check(noteText.CaretBrush is SolidColorBrush caretBrush && caretBrush.Color.A > 0,
+              "The native note caret remains enabled even in an empty editor");
+        var originalNote = noteText.Text;
+        noteText.Text = "asd\r\n";
+        noteText.CaretIndex = noteText.Text.Length;
+        window.UpdateLayout();
+        var firstLine = noteText.GetRectFromCharacterIndex(0);
+        var blankLine = noteText.GetRectFromCharacterIndex(noteText.CaretIndex);
+        Check(!firstLine.IsEmpty && !blankLine.IsEmpty && blankLine.Height > 0 && blankLine.Y > firstLine.Y,
+              "Native caret geometry reaches the next, empty line at minimum zoom");
+        noteText.Text = originalNote;
         window.ResetZoom();
+        model.SelectedTab = 3;
         Check(window.ZoomPercent == LauncherZoom.Default && model.Settings.ZoomPercent == 100 &&
               layout.LayoutTransform.Value.M11 == 1,
               "Reset restores and saves the original interface scale");

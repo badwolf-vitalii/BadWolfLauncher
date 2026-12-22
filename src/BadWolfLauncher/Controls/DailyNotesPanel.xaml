@@ -9,38 +9,6 @@
             <Setter Property="Margin" Value="0,0,6,0"/>
             <Setter Property="FontSize" Value="13"/>
         </Style>
-        <!-- The empty editor has a steady insertion indicator, even during
-             the off phase of the native caret or before the first line is laid out.
-             Non-empty editors retain the normal WPF caret and selection. -->
-        <Style x:Key="DailyNoteText" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TextBox">
-                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7">
-                            <Grid Margin="{TemplateBinding Padding}">
-                                <ScrollViewer x:Name="PART_ContentHost" Focusable="False"/>
-                                <Border x:Name="EmptyCaret" Width="1.5" Height="{TemplateBinding FontSize}"
-                                        Margin="1,2,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
-                                        Background="{TemplateBinding Foreground}" IsHitTestVisible="False"
-                                        Visibility="Collapsed"/>
-                            </Grid>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsKeyboardFocused" Value="True"/>
-                                    <Condition Property="Text" Value=""/>
-                                    <Condition Property="IsReadOnly" Value="False"/>
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="EmptyCaret" Property="Visibility" Value="Visible"/>
-                                <Setter Property="CaretBrush" Value="Transparent"/>
-                            </MultiTrigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
         <!-- Stroke-based vector icons inherit the button foreground in both themes. -->
         <Geometry x:Key="NoteIconLeft">M14,5 L7,12 14,19</Geometry>
         <Geometry x:Key="NoteIconRight">M10,5 L17,12 10,19</Geometry>

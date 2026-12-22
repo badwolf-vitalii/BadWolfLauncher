@@ -779,6 +779,7 @@ public partial class MainWindow : Window, IDisposable
     {
         var scale = ZoomPercent / 100.0;
         RootLayout.LayoutTransform = new ScaleTransform(scale, scale);
+        DailyNotes.ApplyZoom(ZoomPercent);
         FooterKeyboardHint.Text =
             $"Zoom: {ZoomPercent}%";
 

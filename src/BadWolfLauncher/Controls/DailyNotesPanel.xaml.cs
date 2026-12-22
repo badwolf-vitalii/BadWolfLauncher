@@ -39,6 +39,7 @@ public partial class DailyNotesPanel : UserControl, IDisposable
     private bool _dirty;
     private bool _updatingArchive;
     private int _page;
+    private double _editorScale = 1;
 
     private static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
     private static DateOnly FirstOfMonth(DateOnly day) => new(day.Year, day.Month, 1);
@@ -169,11 +170,11 @@ public partial class DailyNotesPanel : UserControl, IDisposable
         var text = new TextBox
         {
             Text = note.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
-            Style = (Style)FindResource("DailyNoteText"),
             MinHeight = 96, MaxHeight = 310, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Padding = new Thickness(8, 6, 8, 6)
         };
         System.Windows.Automation.AutomationProperties.SetName(text, "Note text");
+        ApplyEditorZoom(text);
         stack.Children.Add(text);
 
         // Keep delete at the right of the timing row instead of dedicating
@@ -213,6 +214,27 @@ public partial class DailyNotesPanel : UserControl, IDisposable
             if (_editors.Count == 0) CreateEditor(new DailyNote("", ""));
             RefreshAddButton();
         };
+    }
+
+    // WPF snaps the native caret's two edges to physical pixels. Scaling
+    // the whole editor down can collapse that rectangle to zero width.
+    // Cancel the ancestor transform locally and scale the editor's layout
+    // metrics/font instead, leaving the genuine caret at its native width.
+    internal void ApplyZoom(int percent)
+    {
+        _editorScale = percent / 100.0;
+        foreach (var editor in _editors) ApplyEditorZoom(editor.Text);
+    }
+
+    private void ApplyEditorZoom(TextBox text)
+    {
+        var scale = _editorScale;
+        text.LayoutTransform = scale == 1 ? Transform.Identity : new ScaleTransform(1 / scale, 1 / scale);
+        text.FontSize = FontSize * scale;
+        text.MinHeight = 96 * scale;
+        text.MaxHeight = 310 * scale;
+        text.Padding = new Thickness(8 * scale, 6 * scale, 8 * scale, 6 * scale);
+        text.BorderThickness = new Thickness(scale);
     }
 
     private static void Validate(Editor editor)
