@@ -1,0 +1,154 @@
+<UserControl x:Class="BadWolfLauncher.Controls.DailyNotesPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="{DynamicResource Ink}">
+    <UserControl.Resources>
+        <Style x:Key="NoteButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <!-- Stroke-based vector icons inherit the button foreground in both themes. -->
+        <Geometry x:Key="NoteIconLeft">M14,5 L7,12 14,19</Geometry>
+        <Geometry x:Key="NoteIconRight">M10,5 L17,12 10,19</Geometry>
+        <Geometry x:Key="NoteIconCalendar">M4,5 H20 V21 H4 Z M4,10 H20 M8,3 V7 M16,3 V7 M8,14 H10 M14,14 H16 M8,17 H10 M14,17 H16</Geometry>
+        <Geometry x:Key="NoteIconArchive">M3,4 H21 V8 H3 Z M5,8 V21 H19 V8 M9,12 H15</Geometry>
+        <Geometry x:Key="NoteIconToday">M4,5 H20 V21 H4 Z M4,10 H20 M8,3 V7 M16,3 V7 M9,15 L11,17 15,13</Geometry>
+        <Geometry x:Key="NoteIconClose">M6,6 L18,18 M18,6 L6,18</Geometry>
+        <Geometry x:Key="NoteIconAdd">M12,4 V20 M4,12 H20</Geometry>
+        <Geometry x:Key="NoteIconDelete">M4,6 H20 M9,6 V3 H15 V6 M6,6 L7,21 H17 L18,6 M10,10 V17 M14,10 V17</Geometry>
+        <Geometry x:Key="NoteIconRetry">M20,10 A8,8 0 1 0 19,16 M20,4 V10 H14</Geometry>
+        <DataTemplate x:Key="NoteIconTemplate">
+            <Path Data="{Binding}" Width="20" Height="20" Stretch="Uniform"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+        </DataTemplate>
+        <Style x:Key="NoteIconButton" TargetType="Button" BasedOn="{StaticResource NoteButton}">
+            <Setter Property="Width" Value="38"/>
+            <Setter Property="MinHeight" Value="34"/>
+            <Setter Property="Padding" Value="7"/>
+            <Setter Property="ContentTemplate" Value="{StaticResource NoteIconTemplate}"/>
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+        </Style>
+        <Style x:Key="NoteAddButton" TargetType="Button" BasedOn="{StaticResource NoteIconButton}">
+            <Setter Property="Width" Value="72"/>
+            <Setter Property="MinHeight" Value="44"/>
+            <Setter Property="Background" Value="{DynamicResource Accent}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <Path Data="{Binding}" Width="25" Height="25" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource AccentHover}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource AccentHover}"/>
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource AccentPressed}"/>
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Background" Value="{DynamicResource GroupSurface}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                    <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Border Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}"
+                BorderThickness="1" CornerRadius="10" Padding="9" Margin="0,0,0,10">
+            <WrapPanel>
+                <Button x:Name="PreviousDay" Style="{StaticResource NoteIconButton}" Content="{StaticResource NoteIconLeft}" Click="PreviousDay_Click"
+                        AutomationProperties.Name="Previous day" ToolTip="Previous day"/>
+                <Button x:Name="DateButton" Style="{StaticResource NoteButton}" MinWidth="190" Click="Calendar_Click"
+                        AutomationProperties.Name="Choose date" ToolTip="Open calendar">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <Path Data="{StaticResource NoteIconCalendar}" Width="17" Height="17" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              Margin="0,0,9,0"/>
+                        <TextBlock x:Name="DateLabel" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="NextDay" Style="{StaticResource NoteIconButton}" Content="{StaticResource NoteIconRight}" Click="NextDay_Click"
+                        AutomationProperties.Name="Next day" ToolTip="Next day"/>
+                <Button Style="{StaticResource NoteIconButton}" Content="{StaticResource NoteIconArchive}" Click="Archive_Click" AutomationProperties.Name="Notes archive" ToolTip="Browse and search dates with notes (F3)"/>
+                <Button Style="{StaticResource NoteIconButton}" Content="{StaticResource NoteIconToday}" Click="Today_Click" AutomationProperties.Name="Today" ToolTip="Go to today"/>
+            </WrapPanel>
+        </Border>
+        <ScrollViewer Grid.Row="1" x:Name="NotesScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="NoteCards"/>
+        </ScrollViewer>
+        <DockPanel Grid.Row="2" Margin="0,10,0,0">
+            <Button DockPanel.Dock="Left" x:Name="AddButton" Style="{StaticResource NoteAddButton}" Content="{StaticResource NoteIconAdd}"
+                    Click="Add_Click" ToolTip="New note (Ctrl+Plus)" AutomationProperties.Name="New note" AutomationProperties.AcceleratorKey="Ctrl+Plus"/>
+            <Button DockPanel.Dock="Right" x:Name="RetryButton" Style="{StaticResource NoteIconButton}" Content="{StaticResource NoteIconRetry}" AutomationProperties.Name="Retry save" ToolTip="Retry save"
+                    Visibility="Collapsed" Click="Retry_Click"/>
+            <TextBlock x:Name="SaveStatus" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+        </DockPanel>
+        <Border x:Name="CalendarOverlay" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="10"
+                Background="{DynamicResource Surface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
+                CornerRadius="12" Padding="16" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Width="390">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,10">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource NoteIconButton}" Content="{StaticResource NoteIconClose}" Click="Close_Click" AutomationProperties.Name="Close calendar" ToolTip="Close calendar"/>
+                    <TextBlock Text="Calendar" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </DockPanel>
+                <CheckBox x:Name="OnlyNotes" Content="Only dates with notes" Margin="0,0,0,12"
+                          Checked="CalendarFilter_Changed" Unchecked="CalendarFilter_Changed"/>
+                <DockPanel Margin="0,0,0,8">
+                    <Button DockPanel.Dock="Left" x:Name="PreviousMonth" Style="{StaticResource NoteIconButton}" Content="{StaticResource NoteIconLeft}" Click="PreviousMonth_Click" AutomationProperties.Name="Previous month" ToolTip="Previous month"/>
+                    <Button DockPanel.Dock="Right" x:Name="NextMonth" Style="{StaticResource NoteIconButton}" Content="{StaticResource NoteIconRight}" Click="NextMonth_Click" AutomationProperties.Name="Next month" ToolTip="Next month"/>
+                    <TextBlock x:Name="MonthLabel" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </DockPanel>
+                <UniformGrid x:Name="Weekdays" Columns="7" Margin="0,0,0,3"/>
+                <UniformGrid x:Name="CalendarDays" Columns="7" Rows="6"/>
+                <TextBlock x:Name="CalendarHint" Foreground="{DynamicResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+        <Border x:Name="ArchiveOverlay" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="11"
+                Background="{DynamicResource Surface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
+                CornerRadius="12" Padding="14" Visibility="Collapsed">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <DockPanel Margin="0,0,0,10">
+                    <Button DockPanel.Dock="Right" Style="{StaticResource NoteIconButton}" Content="{StaticResource NoteIconClose}" Click="Close_Click" AutomationProperties.Name="Close archive" ToolTip="Close archive"/>
+                    <TextBlock Text="Notes archive" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </DockPanel>
+                <WrapPanel Grid.Row="1" Margin="0,0,0,10">
+                    <TextBlock Text="Search" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                    <TextBox x:Name="ArchiveSearch" Width="210" MinHeight="30" Margin="0,0,10,4" TextChanged="ArchiveFilter_Changed" AutomationProperties.Name="Search note contents"/>
+                    <TextBlock Text="Month" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                    <ComboBox x:Name="ArchiveMonth" Width="155" MinHeight="30" Margin="0,0,10,4" SelectionChanged="ArchiveFilter_Changed"/>
+                    <CheckBox x:Name="TimedOnly" Content="With duration" VerticalAlignment="Center" Checked="ArchiveFilter_Changed" Unchecked="ArchiveFilter_Changed"/>
+                </WrapPanel>
+                <ScrollViewer Grid.Row="2" x:Name="ArchiveScroll" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="ArchiveResults"/>
+                </ScrollViewer>
+                <DockPanel Grid.Row="3" Margin="0,8,0,0">
+                    <Button DockPanel.Dock="Left" x:Name="PreviousPage" Style="{StaticResource NoteIconButton}" Content="{StaticResource NoteIconLeft}" Click="PreviousPage_Click" AutomationProperties.Name="Previous page" ToolTip="Previous page"/>
+                    <Button DockPanel.Dock="Right" x:Name="NextPage" Style="{StaticResource NoteIconButton}" Content="{StaticResource NoteIconRight}" Click="NextPage_Click" AutomationProperties.Name="Next page" ToolTip="Next page"/>
+                    <TextBlock x:Name="ArchivePage" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                </DockPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

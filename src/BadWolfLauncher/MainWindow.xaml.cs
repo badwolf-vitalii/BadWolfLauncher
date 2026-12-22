@@ -94,6 +94,7 @@ public partial class MainWindow : Window, IDisposable
         UpdateThemeButton();
         DataContext = model;
         ProcessPanel.Configure(model, Confirm, ShowError);
+        DailyNotes.Configure(model.DailyNotesPath, Confirm);
         ApplyBackgroundTransparency(model.Settings.BackgroundTransparencyPercent, model.Settings.AllowBackgroundClickThrough);
         ApplyZoom();
         _model.Error += ShowError;
@@ -397,6 +398,11 @@ public partial class MainWindow : Window, IDisposable
 
     private void FocusFilter(bool selectAll = false)
     {
+        if (_model.IsDailyNotesTab)
+        {
+            DailyNotes.FocusDay();
+            return;
+        }
         if (_model.IsProcessesTab)
         {
             ProcessPanel.FocusFilter(selectAll);
@@ -491,6 +497,7 @@ public partial class MainWindow : Window, IDisposable
 
         if (e.Key == Key.Escape)
         {
+            if (_model.IsDailyNotesTab && DailyNotes.CloseOverlay()) { e.Handled = true; return; }
             e.Handled = true;
             if (!_dragging) HideLauncher();
             return;
@@ -513,6 +520,21 @@ public partial class MainWindow : Window, IDisposable
         {
             e.Handled = true;
             if (!e.IsRepeat) OpenPowerMenu();
+            return;
+        }
+
+        if (_model.IsDailyNotesTab)
+        {
+            if (key == Key.F10 && modifiers == ModifierKeys.None)
+            { if (!e.IsRepeat) ShowSettings(); e.Handled = true; }
+            else if (TrySwitchTab(key, modifiers)) e.Handled = true;
+            else if (key == Key.F3 && modifiers == ModifierKeys.None)
+            { DailyNotes.OpenArchive(); e.Handled = true; }
+            else if ((key == Key.Add && modifiers == ModifierKeys.Control) ||
+                (key == Key.OemPlus && (modifiers == ModifierKeys.Control || modifiers == (ModifierKeys.Control | ModifierKeys.Shift))))
+            { if (!e.IsRepeat) DailyNotes.AddNote(); e.Handled = true; }
+            else if (modifiers == ModifierKeys.Control && (key is Key.D0 or Key.NumPad0))
+            { ResetZoom(); e.Handled = true; }
             return;
         }
 
@@ -604,6 +626,7 @@ public partial class MainWindow : Window, IDisposable
             Key.D3 or Key.NumPad3 => 2,
             Key.D4 or Key.NumPad4 => 3,
             Key.D5 or Key.NumPad5 => 4,
+            Key.D6 or Key.NumPad6 => 5,
             _ => -1
         };
         if (tab < 0 || tab >= count) return false;
@@ -674,7 +697,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal bool TrySelectMode(Key key, ModifierKeys modifiers, bool isRepeat = false)
     {
-        if (_model.IsProcessesTab || modifiers != ModifierKeys.Alt) return false;
+        if (!_model.IsLibraryTab || modifiers != ModifierKeys.Alt) return false;
         var index = key switch
         {
             Key.D1 or Key.NumPad1 => 0,
@@ -756,6 +779,7 @@ public partial class MainWindow : Window, IDisposable
     {
         var scale = ZoomPercent / 100.0;
         RootLayout.LayoutTransform = new ScaleTransform(scale, scale);
+        DailyNotes.ApplyZoom(ZoomPercent);
         FooterKeyboardHint.Text =
             $"Zoom: {ZoomPercent}%";
 
@@ -795,7 +819,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal void ToggleRecentOrder()
     {
-        if (_model.IsProcessesTab || _dragging || IsBusy || _disposed || _exiting) return;
+        if (!_model.IsLibraryTab || _dragging || IsBusy || _disposed || _exiting) return;
         var focused = FocusManager.GetFocusedElement(this) as DependencyObject;
         var fromLibrary = ReferenceEquals(focused, LibraryList) ||
             (focused is not null && ItemsControl.ContainerFromElement(LibraryList, focused) is ListBoxItem);
@@ -816,7 +840,7 @@ public partial class MainWindow : Window, IDisposable
 
     internal bool TryNavigateShortcuts(Key key, ModifierKeys modifiers, DependencyObject? focusedElement)
     {
-        if (_model.IsProcessesTab || _dragging || IsBusy || modifiers != ModifierKeys.None ||
+        if (!_model.IsLibraryTab || _dragging || IsBusy || modifiers != ModifierKeys.None ||
             key is not (Key.Up or Key.Down or Key.Left or Key.Right))
             return false;
 
@@ -890,7 +914,7 @@ public partial class MainWindow : Window, IDisposable
     internal bool TryHandleRecentShortcut(Key key, ModifierKeys modifiers, bool isRepeat,
         DependencyObject? focusedElement = null)
     {
-        if (_model.IsProcessesTab || key != Key.Enter || modifiers != ModifierKeys.Alt || _model.Kind != ShortcutKind.Applications)
+        if (!_model.IsLibraryTab || key != Key.Enter || modifiers != ModifierKeys.Alt || _model.Kind != ShortcutKind.Applications)
             return false;
         if (!isRepeat && _model.ResolveKeyboardTarget(ReferenceEquals(focusedElement, FilterBox)) is Shortcut entry)
             ShowRecentFiles(entry);
@@ -979,7 +1003,7 @@ public partial class MainWindow : Window, IDisposable
     internal bool TryHandleLaunchShortcut(Key key, ModifierKeys modifiers, bool isRepeat,
         DependencyObject? focusedElement)
     {
-        if (_model.IsProcessesTab || key != Key.Enter || modifiers is not (ModifierKeys.None or ModifierKeys.Shift))
+        if (!_model.IsLibraryTab || key != Key.Enter || modifiers is not (ModifierKeys.None or ModifierKeys.Shift))
             return false;
 
         var fromFilter = ReferenceEquals(focusedElement, FilterBox);
@@ -1719,6 +1743,7 @@ public partial class MainWindow : Window, IDisposable
         if (_disposed) return;
         _disposed = true;
         _favicons?.Dispose();
+        DailyNotes.Dispose();
         ProcessPanel.Dispose();
         CancelGitFetch();
         _gitFetchCancellation = null;
@@ -1740,3 +1765,4 @@ public partial class MainWindow : Window, IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
 }
+
