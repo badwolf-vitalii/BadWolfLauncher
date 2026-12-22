@@ -10,6 +10,8 @@ public sealed class SettingsStore
     private readonly string _path;
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
+    public string DataDirectory => Path.GetDirectoryName(_path)!;
+
     public SettingsStore(string path) => _path = Path.GetFullPath(path);
 
     public LauncherSettings Load()
@@ -50,3 +52,4 @@ public sealed class SettingsStore
         }
     }
 }
+

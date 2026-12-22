@@ -320,6 +320,7 @@
                     <TabItem Header="Websites" ToolTip="Switch to Websites (Ctrl+3)" AutomationProperties.AcceleratorKey="Ctrl+3"/>
                     <TabItem Header="Applications" ToolTip="Switch to Applications (Ctrl+4)" AutomationProperties.AcceleratorKey="Ctrl+4"/>
                     <TabItem Header="Processes" ToolTip="Switch to Processes (Ctrl+5)" AutomationProperties.AcceleratorKey="Ctrl+5"/>
+                    <TabItem Header="Daily notes" ToolTip="Switch to Daily notes (Ctrl+6)" AutomationProperties.AcceleratorKey="Ctrl+6"/>
                 </TabControl>
                 <Border x:Name="ActionToolbar" Margin="18,5,18,6" Visibility="{Binding IsLibraryTab, Converter={StaticResource BoolVisibility}}" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}"
                         BorderThickness="1" CornerRadius="8" Padding="7,5">
@@ -550,6 +551,8 @@
         </Grid>
         <controls:ProcessWatchPanel x:Name="ProcessPanel" Grid.Row="1" Margin="18,5,18,10"
                                     Visibility="{Binding IsProcessesTab, Converter={StaticResource BoolVisibility}}"/>
+        <controls:DailyNotesPanel x:Name="DailyNotes" Grid.Row="1" Margin="18,5,18,10"
+                                  Visibility="{Binding IsDailyNotesTab, Converter={StaticResource BoolVisibility}}"/>
         <Border Grid.Row="2" Padding="18,6" Background="{DynamicResource InputSurface}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,1,0,0">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -561,7 +564,7 @@
                            TextWrapping="Wrap" Margin="0,0,18,0" VerticalAlignment="Center"/>
                 <TextBlock x:Name="FooterKeyboardHint" Grid.Column="1"
                            Text="Zoom: 100%"
-                           ToolTip="Windows key: toggle recent/custom order; Down from filter: select first shortcut; arrow keys: navigate cards; Left/Right on group: collapse/expand; Enter: open selected shortcut, or first visible shortcut if none is selected and the filter has focus; Shift+Enter: open as administrator; Alt+Enter: recent files for selected or first visible application from filter; Alt+double left-click: recent files (Applications); Ctrl+1–5: switch tabs; Ctrl+Tab / Ctrl+Shift+Tab: next / previous tab (wrap around); F2: edit; F3: filter; F10: settings; Ctrl+N: add shortcut; Ctrl+Shift+N: add group; Del: delete; Ctrl+C: copy shortcut; Ctrl+Left/Right: reorder; Alt+number: Open with; Ctrl+mouse wheel: zoom; Ctrl+0: reset zoom; Esc: hide."
+                           ToolTip="Windows key: toggle recent/custom order; Down from filter: select first shortcut; arrow keys: navigate cards; Left/Right on group: collapse/expand; Enter: open selected shortcut, or first visible shortcut if none is selected and the filter has focus; Shift+Enter: open as administrator; Alt+Enter: recent files for selected or first visible application from filter; Alt+double left-click: recent files (Applications); Ctrl+1–6: switch tabs; Ctrl+Tab / Ctrl+Shift+Tab: next / previous tab (wrap around); F2: edit; F3: filter; F10: settings; Ctrl+N: add shortcut; Ctrl+Shift+N: add group; Del: delete; Ctrl+C: copy shortcut; Ctrl+Left/Right: reorder; Alt+number: Open with; Ctrl+mouse wheel: zoom; Ctrl+0: reset zoom; Esc: hide."
                            Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Right"
                            VerticalAlignment="Center"/>
                 <Button x:Name="PowerButton" Grid.Column="2" Style="{StaticResource CompactButton}"
@@ -605,3 +608,4 @@
         </Grid>
     </Grid>
 </Window>
+

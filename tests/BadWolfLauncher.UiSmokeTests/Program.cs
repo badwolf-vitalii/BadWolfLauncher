@@ -460,6 +460,7 @@ internal static class Program
             CheckPowerMenu(root);
             CheckShortcutNotes(root);
             CheckProcessWatchPanel(root);
+            CheckDailyNotesPanel(root);
             CheckFilterAndKeyboardLaunch(root);
             CheckFilterOpenWith(root);
             CheckGitFetch(root);
@@ -1369,20 +1370,22 @@ internal static class Program
             Check(model.SelectedTab == expected && tabs.SelectedIndex == expected &&
                   model.Filter == query && filter.Text == query &&
                   model.SelectedRow is null &&
-                  (expected == 4 ? model.VisibleRows.Count == 0 :
+                  (expected >= 4 ? model.VisibleRows.Count == 0 :
                     model.VisibleRows.Where(row => row.IsShortcut).Select(row => row.Id)
                       .SequenceEqual(new[] { matches[expected].Id })) &&
-                  ReferenceEquals(FocusManager.GetFocusedElement(window), expected == 4 ? processFilter : filter),
+                  (expected == 5 ? ((DailyNotesPanel)window.FindName("DailyNotes")).IsKeyboardFocusWithin ||
+                    FocusManager.GetFocusedElement(window) is TextBox noteText && noteText.AcceptsReturn :
+                    ReferenceEquals(FocusManager.GetFocusedElement(window), expected == 4 ? processFilter : filter)),
                   $"{(model.SortByRecent ? "Recent" : "Custom")} tab shortcut {modifiers}+{key} selects tab {expected}, preserves the filter and restores its focus");
         }
 
         void CheckCycles(string query, Shortcut[] matches)
         {
             // Both loops start at Applications (3), wrap in opposite
-            // directions, and visit all five tabs exactly once.
-            foreach (var expected in new[] { 4, 0, 1, 2, 3 })
+            // directions, and visit all six tabs exactly once.
+            foreach (var expected in new[] { 4, 5, 0, 1, 2, 3 })
                 CheckTabSwitch(Key.Tab, ModifierKeys.Control, expected, query, matches);
-            foreach (var expected in new[] { 2, 1, 0, 4, 3 })
+            foreach (var expected in new[] { 2, 1, 0, 5, 4, 3 })
                 CheckTabSwitch(Key.Tab, ModifierKeys.Control | ModifierKeys.Shift, expected, query, matches);
         }
         // Matching descendants of collapsed groups must remain visible on
@@ -1416,7 +1419,7 @@ internal static class Program
               !window.TrySwitchTab(Key.Tab, ModifierKeys.Control | ModifierKeys.Shift | ModifierKeys.Alt) &&
               !window.TrySwitchTab(Key.D1, ModifierKeys.None) &&
               !window.TrySwitchTab(Key.D1, ModifierKeys.Control | ModifierKeys.Shift) &&
-              !window.TrySwitchTab(Key.D6, ModifierKeys.Control) && model.SelectedTab == 3,
+              !window.TrySwitchTab(Key.D7, ModifierKeys.Control) && model.SelectedTab == 3,
               "Normal Tab traversal, Alt+Tab, other modifier combinations and unavailable tab numbers are not consumed");
 
         // Start a real card-navigation gesture and then switch tabs.
@@ -1425,8 +1428,10 @@ internal static class Program
               model.SelectedEntry?.Id == first[3].Id,
               "Down selects a matching card before cyclic navigation");
         CheckTabSwitch(Key.Tab, ModifierKeys.Control, 4, "first", first);
+        CheckTabSwitch(Key.Tab, ModifierKeys.Control, 5, "first", first);
         CheckTabSwitch(Key.Tab, ModifierKeys.Control, 0, "first", first);
         CheckTabSwitch(Key.D5, ModifierKeys.Control, 4, "first", first);
+        CheckTabSwitch(Key.D6, ModifierKeys.Control, 5, "first", first);
         CheckTabSwitch(Key.NumPad1, ModifierKeys.Control, 0, "first", first);
 
         filter.Text = "no matching shortcut";
@@ -1434,10 +1439,10 @@ internal static class Program
         Check(window.TrySwitchTab(Key.Tab, ModifierKeys.Control | ModifierKeys.Shift),
               "Reverse tab switching works even with no matches");
         PumpTabFocus();
-        Check(model.SelectedTab == 4 && tabs.SelectedIndex == 4 &&
+        Check(model.SelectedTab == 5 && tabs.SelectedIndex == 5 &&
               model.Filter == "no matching shortcut" && filter.Text == model.Filter &&
               model.VisibleRows.Count == 0 &&
-              ReferenceEquals(FocusManager.GetFocusedElement(window), ((ProcessWatchPanel)window.FindName("ProcessPanel")).FilterInput),
+              FocusManager.GetFocusedElement(window) is TextBox noteFocus && noteFocus.AcceptsReturn,
               "An empty shared filter result still allows cyclic navigation and restores focus");
         model.SelectedTab = 0;
         PumpBindings();
@@ -3147,7 +3152,7 @@ internal static class Program
         }
 
         var tabs = (TabControl)window.FindName("Tabs");
-        var tabLabels = new[] { "Folders", "Files", "Websites", "Applications", "Processes" };
+        var tabLabels = new[] { "Folders", "Files", "Websites", "Applications", "Processes", "Daily notes" };
         for (var i = 0; i < tabLabels.Length; i++)
         {
             var tab = (TabItem)tabs.Items[i];
@@ -3171,7 +3176,8 @@ internal static class Program
             CheckLabel(radio, label, key, radio.Content);
         }
         var processControls = LogicalDescendants((DependencyObject)window.FindName("ProcessPanel")).ToHashSet();
-        var controls = LogicalDescendants(window).OfType<FrameworkElement>().Where(x => !processControls.Contains(x)).ToArray();
+        var noteControls = LogicalDescendants((DependencyObject)window.FindName("DailyNotes")).ToHashSet();
+        var controls = LogicalDescendants(window).OfType<FrameworkElement>().Where(x => !processControls.Contains(x) && !noteControls.Contains(x)).ToArray();
         foreach (var (label, key) in new[]
         {
             ("Settings", "F10"), ("Hide", "Esc"), ("+ Shortcut", "Ctrl+N"),
@@ -3650,6 +3656,49 @@ internal static class Program
                 Live.Add(new RunningProcess(8500 + Starts.Count, 10 + Starts.Count, watch.ExecutablePath, false));
             }
         }
+    }
+
+    private static void CheckDailyNotesPanel(string root)
+    {
+        var path = Path.Combine(root, "daily-panel.json");
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var store = new DailyNotesStore(path);
+        store.Save(new Dictionary<DateOnly, List<DailyNote>>
+        {
+            [today.AddMonths(-2)] = new() { new("historic note", "1h") }
+        });
+        var allowDelete = false;
+        using var panel = new DailyNotesPanel();
+        panel.Configure(path, _ => allowDelete);
+        var cards = (StackPanel)panel.FindName("NoteCards");
+        var add = (Button)panel.FindName("AddButton");
+        Check(cards.Children.Count == 1 && !add.IsEnabled, "An empty day has a single blank draft");
+        panel.AddNote();
+        Check(cards.Children.Count == 1, "Adding cannot duplicate the blank draft");
+        var inputs = LogicalDescendants(cards).OfType<TextBox>().ToArray();
+        inputs.Single(x => x.AcceptsReturn).Text = "Daily work";
+        inputs.Single(x => !x.AcceptsReturn).Text = "2h 30m";
+        Check(add.IsEnabled && store.Load()[today].Single().Duration == "2h 30m", "Daily edits save immediately");
+        panel.AddNote();
+        Check(cards.Children.Count == 2 && !add.IsEnabled, "A filled note allows one additional draft");
+        ((Button)panel.FindName("PreviousDay")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(cards.Children.Count == 1 && !add.IsEnabled, "Previous day is independent");
+        ((Button)panel.FindName("NextDay")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(LogicalDescendants(cards).OfType<TextBox>().Any(x => x.Text == "Daily work"), "Date navigation restores the note");
+        panel.OpenArchive();
+        ((TextBox)panel.FindName("ArchiveSearch")).Text = "historic";
+        Check(((StackPanel)panel.FindName("ArchiveResults")).Children.OfType<Button>().Count() == 1, "Archive searches note text");
+        panel.CloseOverlay();
+        var delete = LogicalDescendants(cards).OfType<Button>().Single(x => Equals(x.Content, "Delete"));
+        delete.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(store.Load().ContainsKey(today), "Cancelled note deletion preserves data");
+        allowDelete = true;
+        delete.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(!store.Load().ContainsKey(today), "Confirmed deletion removes the last saved note");
+        ((Button)panel.FindName("DateButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ((CheckBox)panel.FindName("OnlyNotes")).IsChecked = true;
+        Check(((System.Windows.Controls.Primitives.UniformGrid)panel.FindName("CalendarDays")).Children.OfType<Button>().Count() == 1,
+            "Filtered calendar contains only days with notes");
     }
 
     private static void CheckProcessWatchPanel(string root)
@@ -4163,3 +4212,4 @@ internal static class Program
         Console.WriteLine("PASS: " + name);
     }
 }
+

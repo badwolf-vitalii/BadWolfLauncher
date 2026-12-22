@@ -77,14 +77,16 @@ internal sealed class MainViewModel : NotifyModel
     public LauncherSettings Settings { get; private set; }
     // Processes is not a shortcut kind; preserve the four persisted enum values.
     public bool IsProcessesTab => SelectedTab == 4;
-    public bool IsLibraryTab => !IsProcessesTab;
-    public ShortcutKind Kind => IsProcessesTab ? ShortcutKind.Applications : (ShortcutKind)SelectedTab;
+    public bool IsDailyNotesTab => SelectedTab == 5;
+    public bool IsLibraryTab => SelectedTab < 4;
+    internal string DailyNotesPath => Path.Combine(_settingsStore.DataDirectory, "daily-notes.json");
+    public ShortcutKind Kind => !IsLibraryTab ? ShortcutKind.Applications : (ShortcutKind)SelectedTab;
     public int SelectedTab
     {
         get => _selectedTab;
         set
         {
-            if (value is < 0 or > 4 || _selectedTab == value) return;
+            if (value is < 0 or > 5 || _selectedTab == value) return;
             FetchBeforeOpen = false;
             SelectedRow = null;
             _selectedTab = value;
@@ -93,6 +95,7 @@ internal sealed class MainViewModel : NotifyModel
             if (IsLibraryTab) _modes[value] = LaunchModes.DefaultFor((ShortcutKind)value);
             Changed();
             Changed(nameof(IsProcessesTab));
+            Changed(nameof(IsDailyNotesTab));
             Changed(nameof(IsLibraryTab));
             Changed(nameof(Kind));
             Changed(nameof(Modes));
@@ -125,7 +128,7 @@ internal sealed class MainViewModel : NotifyModel
 
     public void ToggleRecentOrder()
     {
-        if (IsProcessesTab) return;
+        if (!IsLibraryTab) return;
         var selected = SelectedRow?.Id;
         var target = ResolveKeyboardTarget(true)?.Id;
         var mode = CurrentMode;
@@ -156,10 +159,10 @@ internal sealed class MainViewModel : NotifyModel
 
     public LaunchMode CurrentMode
     {
-        get => IsProcessesTab ? LaunchMode.Default : _modes[SelectedTab];
+        get => !IsLibraryTab ? LaunchMode.Default : _modes[SelectedTab];
         set
         {
-            if (IsProcessesTab || !LaunchModes.IsAllowed(Kind, value) || _modes[SelectedTab] == value) return;
+            if (!IsLibraryTab || !LaunchModes.IsAllowed(Kind, value) || _modes[SelectedTab] == value) return;
             if (value != LaunchMode.GitExtensions) FetchBeforeOpen = false;
             _modes[SelectedTab] = value;
             Changed();
@@ -191,7 +194,7 @@ internal sealed class MainViewModel : NotifyModel
     // Outside the filter, never implicitly launch an unselected shortcut.
     public Shortcut? ResolveKeyboardTarget(bool fromFilter)
     {
-        if (IsProcessesTab) return null;
+        if (!IsLibraryTab) return null;
         if (!fromFilter) return SelectedEntry;
         var selectedId = SelectedEntry?.Id;
         return VisibleRows.FirstOrDefault(row => row.IsShortcut && row.Id == selectedId)?.Shortcut
@@ -213,7 +216,7 @@ internal sealed class MainViewModel : NotifyModel
     public LaunchMode ModeForLaunch(Shortcut entry, bool fromFilter = false) =>
         entry.Kind == Kind && ResolveKeyboardTarget(fromFilter)?.Id == entry.Id ? CurrentMode : entry.EffectiveMode;
 
-    public string LaunchHint => IsProcessesTab ? "Del: close selected process  •  Ctrl+N: add  •  F5: refresh" : Kind == ShortcutKind.Websites
+    public string LaunchHint => IsDailyNotesTab ? "Ctrl+Plus: new note  •  F3: search notes" : IsProcessesTab ? "Del: close selected process  •  Ctrl+N: add  •  F5: refresh" : Kind == ShortcutKind.Websites
         ? "Double left-click to open in your browser."
         : "Double left-click to open normally  •  Double right-click to open as administrator";
 
@@ -386,7 +389,7 @@ internal sealed class MainViewModel : NotifyModel
     private void Refresh(Guid? select = null)
     {
         SelectedRow = null;
-        if (IsProcessesTab)
+        if (!IsLibraryTab)
         {
             VisibleRows = Array.Empty<TreeRowViewModel>();
             ResetCurrentMode();
@@ -446,3 +449,4 @@ internal sealed class MainViewModel : NotifyModel
         }
     }
 }
+

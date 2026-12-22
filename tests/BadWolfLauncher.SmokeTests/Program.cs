@@ -12,6 +12,25 @@ var root = Path.Combine(Path.GetTempPath(), "BadWolfLauncher-tests-" + Guid.NewG
 Directory.CreateDirectory(root);
 try
 {
+    var notesPath = Path.Combine(root, "daily-notes.json");
+    var daily = new DailyNotesStore(notesPath);
+    var noteDate = new DateOnly(2026, 12, 21);
+    Check(daily.Load().Count == 0, "Daily notes start empty");
+    daily.Save(new System.Collections.Generic.Dictionary<DateOnly, System.Collections.Generic.List<DailyNote>>
+    {
+        [noteDate] = new() { new("First line\nSecond line", "2h 30m"), new("", "15m"), new(" ", "") },
+        [noteDate.AddDays(1)] = new() { new("", "") }
+    });
+    var savedNotes = daily.Load();
+    Check(savedNotes.Count == 1 && savedNotes[noteDate].SequenceEqual(new[] { new DailyNote("First line\nSecond line", "2h 30m"), new DailyNote("", "15m") }),
+        "Daily notes persist by date, including time-only notes, excluding empty drafts");
+    savedNotes[noteDate].Clear();
+    daily.Save(savedNotes);
+    Check(daily.Load().Count == 0, "Deleting the last note removes its date from the archive");
+    foreach (var valid in new[] { "", "15m", "4h", "2h 30m", "3d", "1w", "1w 2d 3h 4m" })
+        Check(JiraNoteDuration.IsValid(valid), "Accept Jira duration " + valid);
+    foreach (var invalid in new[] { "15", "w", "-2h", "3x", "2m 1h", "1h 2h", "1.5h" })
+        Check(!JiraNoteDuration.IsValid(invalid), "Reject invalid Jira duration " + invalid);
     var store = new ShortcutStore(Path.Combine(root, "shortcuts.db"));
     Check(store.Load().Shortcuts.Count == 0, "Empty database");
     using (var connection = new SqliteConnection("Data Source=:memory:"))
@@ -832,3 +851,4 @@ sealed class FakeResolver : IProgramResolver
     public string Resolve(LaunchMode mode) => mode.ToString();
     public LaunchPlan ResolveElevatedAssociation(string file) => new("Associated.exe", new[] { file }, null, true);
 }
+
