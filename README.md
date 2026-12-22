@@ -10,7 +10,7 @@ It is designed to run in the background in the Windows system tray and to be acc
 
 Open **Daily notes** with Ctrl+6. The current local date opens by default and advances at midnight when you are viewing today. Use the previous/next day buttons, the date button to open the custom calendar, or **Today**. The calendar marks dates with notes; **Only dates with notes** hides empty days and skips empty months. This filter is off by default.
 
-Each day has multiline notes with an optional Jira-style duration (`15m`, `4h`, `2h 30m`, `3d`, `1w`). Invalid durations are highlighted without discarding entered text. Use **+ New note** or Ctrl+Plus (including the numeric keypad) to add another note when no blank draft exists. Delete requires confirmation. Edits save automatically to a separate local JSON file; unlike private shortcut notes, daily notes are not encrypted.
+Each day has multiline notes with an optional Jira-style duration (`15m`, `4h`, `2h 30m`, `3d`, `1w`). Invalid durations are highlighted without discarding entered text. Use **+ New note** or Ctrl+Plus (including the numeric keypad) to add another note when no blank draft exists. Delete requires confirmation unless the note is an untouched blank draft. Edits save automatically to a separate local JSON file; unlike private shortcut notes, daily notes are not encrypted.
 
 **Archive** (F3) shows dates with non-empty notes, newest first, with text/duration search, month and duration filters and ten dates per page. Select a date to open its notes. Empty drafts are not stored or shown in the calendar/archive.
 

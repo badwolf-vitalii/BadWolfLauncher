@@ -3669,7 +3669,8 @@ internal static class Program
         });
         var allowDelete = false;
         using var panel = new DailyNotesPanel();
-        panel.Configure(path, _ => allowDelete);
+        var confirmations = 0;
+        panel.Configure(path, _ => { confirmations++; return allowDelete; });
         var cards = (StackPanel)panel.FindName("NoteCards");
         var add = (Button)panel.FindName("AddButton");
         Check(cards.Children.Count == 1 && !add.IsEnabled, "An empty day has a single blank draft");
@@ -3681,6 +3682,21 @@ internal static class Program
         Check(add.IsEnabled && store.Load()[today].Single().Duration == "2h 30m", "Daily edits save immediately");
         panel.AddNote();
         Check(cards.Children.Count == 2 && !add.IsEnabled, "A filled note allows one additional draft");
+        Button DraftDelete() => LogicalDescendants((DependencyObject)cards.Children[1]).OfType<Button>()
+            .Single(x => System.Windows.Automation.AutomationProperties.GetName(x) == "Delete note");
+        DraftDelete().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(cards.Children.Count == 1 && confirmations == 0 && add.IsEnabled,
+            "An untouched empty draft is deleted without confirmation");
+        panel.AddNote();
+        var draftText = LogicalDescendants((DependencyObject)cards.Children[1]).OfType<TextBox>().Single(x => x.AcceptsReturn);
+        draftText.Text = "edited";
+        draftText.Text = "";
+        DraftDelete().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(cards.Children.Count == 2 && confirmations == 1, "An edited and cleared draft still requires confirmation");
+        allowDelete = true;
+        DraftDelete().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(cards.Children.Count == 1 && confirmations == 2, "Confirmed deletion removes an edited empty draft");
+        allowDelete = false;
         ((Button)panel.FindName("PreviousDay")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(cards.Children.Count == 1 && !add.IsEnabled, "Previous day is independent");
         ((Button)panel.FindName("NextDay")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

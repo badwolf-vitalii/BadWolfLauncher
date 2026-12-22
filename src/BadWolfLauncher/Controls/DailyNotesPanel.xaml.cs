@@ -17,6 +17,7 @@ public partial class DailyNotesPanel : UserControl, IDisposable
     private sealed record Editor(TextBox Text, TextBox Duration, TextBlock Validation, Border Card)
     {
         public DailyNote Value => new(Text.Text, Duration.Text);
+        public bool WasEdited { get; set; }
     }
 
     private sealed record MonthOption(DateOnly? Month, string Label)
@@ -168,6 +169,7 @@ public partial class DailyNotesPanel : UserControl, IDisposable
         var text = new TextBox
         {
             Text = note.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+            Style = (Style)FindResource("DailyNoteText"),
             MinHeight = 96, MaxHeight = 310, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Padding = new Thickness(8, 6, 8, 6)
         };
@@ -203,7 +205,8 @@ public partial class DailyNotesPanel : UserControl, IDisposable
         duration.TextChanged += (_, _) => EditorChanged(editor);
         delete.Click += (_, _) =>
         {
-            if (!_confirm("Delete this note? This cannot be undone.")) return;
+            if ((editor.WasEdited || !editor.Value.IsEmpty) &&
+                !_confirm("Delete this note? This cannot be undone.")) return;
             _editors.Remove(editor);
             NoteCards.Children.Remove(card);
             UpdateDay();
@@ -223,6 +226,7 @@ public partial class DailyNotesPanel : UserControl, IDisposable
 
     private void EditorChanged(Editor editor)
     {
+        editor.WasEdited = true;
         Validate(editor);
         UpdateDay();
         RefreshAddButton();
